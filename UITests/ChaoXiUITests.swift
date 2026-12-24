@@ -1,0 +1,1293 @@
+import XCTest
+import UIKit
+
+final class ChaoXiUITests: XCTestCase {
+    @MainActor private func boot(extraArguments: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens", "-TestStorage",
+            UUID().uuidString,
+        ]
+        app.launchArguments += extraArguments
+        app.launch()
+        _ = find(app, "tab.today")
+        return app
+    }
+    @MainActor private func capture(_ name: String, delay: Double = 0.36) {
+        Thread.sleep(forTimeInterval: delay)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+    @MainActor private func find(
+        _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
+    ) -> XCUIElement {
+        let control = app.descendants(matching: .any).matching(identifier: id).firstMatch
+        if !control.exists && !control.waitForExistence(timeout: 5) {
+            capture("missing-" + id)
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "tree-" + id
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("Control missing: \(id)", file: file, line: line)
+        }
+        return control
+    }
+    @MainActor private func tap(
+        _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let control = find(app, id, file: file, line: line)
+        if !control.isHittable {
+            let frame = control.frame
+            if frame.midY > app.frame.maxY * 0.75 {
+                app.swipeUp()
+            } else if frame.midY < 0 {
+                app.swipeDown()
+            } else {
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+        }
+        if !control.isHittable {
+            capture("covered-" + id)
+            XCTFail("Covered: " + id, file: file, line: line)
+            return
+        }
+        print("CONTROL \(id) \(control.frame)")
+        control.tap()
+    }
+    @MainActor private func outside(_ app: XCUIApplication) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.19)).tap()
+    }
+    @MainActor private func dismissCard(_ app: XCUIApplication) {
+        let card = find(app, "task.card")
+        // The area above the card stays available even while the keyboard covers the bottom.
+        let point = app.coordinate(withNormalizedOffset: .zero)
+        let y = card.frame.minY - app.frame.minY - 18
+        XCTAssertGreaterThan(y, 48)
+        point.withOffset(CGVector(dx: app.frame.width * 0.42, dy: y)).tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 4), .completed)
+    }
+    @MainActor private func verifyTodayTools(_ app: XCUIApplication, owner: String) {
+        let card = find(app, "task.card")
+        let controls = ["task.time", "task.owner", "task.tags", "task.checks", "task.deadline"]
+        var previous = card.frame.minX
+        let center = find(app, "task.time").frame.midY
+        for id in controls {
+            let button = find(app, id)
+            XCTAssertTrue(button.isHittable && card.frame.contains(button.frame))
+            XCTAssertEqual(button.frame.midY, center, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(button.frame.minX, previous - 1)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            previous = button.frame.maxX
+        }
+        XCTAssertFalse(app.descendants(matching: .any)["task.location"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["task.save"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["task.keyboard"].exists)
+        XCTAssertEqual(find(app, "task.owner").frame.minX, find(app, "task.deadline").frame.minX - 132, accuracy: 2)
+        XCTAssertEqual(find(app, "task.owner").value as? String, owner)
+    }
+    @MainActor func testUpdateCheckWithoutPairing() {
+        let app = boot()
+        tap(app, "settings")
+        let check = find(app, "updates.check")
+        for _ in 0..<6 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        XCTAssertTrue(app.staticTexts["请先在「同步与数据」配对并启用 NAS。"].waitForExistence(timeout: 4))
+        capture("updates-unpaired")
+    }
+    @MainActor func testNASSettingsAndOptionalOfflineFiles() {
+        let app = boot()
+        @MainActor func reach(_ id: String) {
+            let control = find(app, id)
+            for _ in 0..<6 where !control.isHittable { app.swipeUp() }
+            tap(app, id)
+        }
+        reach("settings")
+        reach("settings.advanced")
+        reach("settings.同步与数据")
+        XCTAssertTrue(find(app, "link.address").exists)
+        let addressField = find(app, "link.address")
+        XCTAssertTrue(((addressField.value as? String) ?? "").isEmpty || addressField.value as? String == addressField.placeholderValue)
+        XCTAssertTrue(find(app, "link.test").isEnabled)
+        reach("link.enable")
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "示例资料")).firstMatch.exists)
+        app.alerts.buttons["知道了"].tap()
+        XCTAssertTrue(find(app, "link.feedback").exists)
+        for id in ["sync.user", "sync.address", "sync.send", "sync.configure", "sync.read"] {
+            XCTAssertFalse(app.descendants(matching: .any)[id].exists)
+        }
+        XCTAssertFalse(app.descendants(matching: .any)["settings.导入电脑文件"].exists)
+        reach("sync.files")
+        XCTAssertTrue(find(app, "settings.导入电脑文件").exists)
+    }
+
+    @MainActor func testAppearanceSelectionAndRelaunch() {
+        for args in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]] {
+            let app = boot(extraArguments: args)
+            @MainActor func openSettings() {
+                let link = find(app, "settings")
+                for _ in 0..<4 where !link.isHittable { app.swipeUp() }
+                tap(app, "settings")
+            }
+            openSettings()
+            let picker = find(app, "settings.theme")
+            XCTAssertEqual(picker.value as? String, "晨光")
+            tap(app, "settings.theme")
+            let options = [("forest", "雾青山林"), ("sea", "晴空海岸"), ("sand", "暖砂"),
+                           ("dawn", "晨光"), ("dusk", "淡紫暮光")]
+            for (id, name) in options {
+                let option = find(app, "theme." + id)
+                let before = option.frame
+                XCTAssertGreaterThanOrEqual(before.height, 44)
+                XCTAssertLessThanOrEqual(before.maxX, app.frame.maxX)
+                tap(app, "theme." + id)
+                XCTAssertTrue(option.isSelected)
+                XCTAssertEqual(picker.value as? String, name)
+                XCTAssertEqual(option.frame.midY, before.midY, accuracy: 1)
+                capture("theme-" + id)
+            }
+            tap(app, "back")
+            for id in ["tab.tasks", "tab.journal", "tab.today"] {
+                tap(app, id)
+                XCTAssertTrue(find(app, "add").isHittable)
+                capture("dusk-" + id)
+            }
+            app.terminate()
+            app.launch()
+            _ = find(app, "tab.today")
+            openSettings()
+            XCTAssertEqual(find(app, "settings.theme").value as? String, "淡紫暮光")
+            tap(app, "settings.theme")
+            XCTAssertTrue(find(app, "theme.dusk").isSelected)
+            tap(app, "theme.dawn")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testTodayOwnerFits() {
+        let app = boot()
+        tap(app, "add")
+        _ = find(app, "task.title")
+        tap(app, "task.owner")
+        tap(app, "owner.project.project-0")
+        let section = app.buttons["资料准备"]
+        XCTAssertTrue(section.waitForExistence(timeout: 5))
+        section.tap()
+        capture("today-owner")
+        verifyTodayTools(app, owner: "产品发布 · 资料准备")
+        tap(app, "task.cancel")
+    }
+    private func pageMargin(_ width: CGFloat) -> CGFloat {
+        width >= 390 ? 18 : width > 360 ? 16 : 12
+    }
+    @MainActor private func verifyPageEdges(_ frame: CGRect, in app: XCUIApplication) {
+        let expected = pageMargin(app.frame.width)
+        XCTAssertEqual(frame.minX - app.frame.minX, expected, accuracy: 2)
+        XCTAssertEqual(app.frame.maxX - frame.maxX, expected, accuracy: 2)
+    }
+    @MainActor private func verifyHomeHeading(_ app: XCUIApplication, title: String, large: Bool) {
+        let heading = find(app, "home.title")
+        let hint = find(app, "home.subtitle")
+        XCTAssertEqual(heading.label, title)
+        XCTAssertTrue(hint.label.contains(title == "投资手记" ? "人民币" : "周"))
+        let width = app.frame.width
+        let leading = pageMargin(width)
+        let mark: CGFloat = width <= 360 ? 36 : large ? 40 : 47
+        XCTAssertEqual(heading.frame.minX - app.frame.minX, leading, accuracy: 2)
+        XCTAssertEqual(hint.frame.minX, heading.frame.minX, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(hint.frame.minY, heading.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(max(heading.frame.maxX, hint.frame.maxX),
+                                 app.frame.maxX - leading - mark - 14)
+        let firstID = title == "今天" ? "today.section.title" : title == "待办" ? "tasks.progress.title" : "period.title"
+        let first = find(app, firstID)
+        XCTAssertEqual(first.frame.minX - heading.frame.minX, 13, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(first.frame.minY - hint.frame.maxY, 23)
+        XCTAssertLessThanOrEqual(first.frame.minY - hint.frame.maxY, 46)
+        if !large && width == 430 && app.frame.height == 932 {
+            XCTAssertGreaterThanOrEqual(first.frame.minY - app.frame.minY, 161)
+            XCTAssertLessThanOrEqual(first.frame.minY - app.frame.minY, 179)
+        }
+        capture("home-" + title + (large ? "-large" : "-normal"), delay: 0.1)
+    }
+    @MainActor func testHomeShortcutsClearFixedDock() {
+        for arguments in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]] {
+            let app = boot(extraArguments: arguments)
+            XCTAssertFalse(app.buttons["home.sync"].exists)
+            verifyHomeHeading(app, title: "今天", large: !arguments.isEmpty)
+            let add = find(app, "add")
+            let dock = add.frame
+            let source = find(app, "source")
+            let settings = find(app, "settings")
+            let initial = source.frame
+            for _ in 0..<3 where !source.isHittable || source.frame.maxY > dock.minY - 23 {
+                app.swipeUp()
+            }
+            XCTAssertTrue(source.isHittable && settings.isHittable)
+            XCTAssertEqual(source.frame.width, settings.frame.width, accuracy: 1)
+            XCTAssertEqual(source.frame.midY, settings.frame.midY, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(source.frame.height, 44)
+            XCTAssertLessThanOrEqual(max(source.frame.maxY, settings.frame.maxY), dock.minY - 23)
+            if initial.maxY > dock.minY { XCTAssertLessThan(source.frame.midY, initial.midY) }
+            XCTAssertEqual(add.frame, dock)
+            for id in ["tab.tasks", "tab.journal", "tab.today"] {
+                tap(app, id)
+                if id == "tab.tasks" { verifyHomeHeading(app, title: "待办", large: !arguments.isEmpty) }
+                if id == "tab.journal" { verifyHomeHeading(app, title: "投资手记", large: !arguments.isEmpty) }
+                XCTAssertTrue(add.isHittable)
+                XCTAssertEqual(add.frame, dock)
+            }
+            app.terminate()
+        }
+    }
+    @MainActor func testMobileSyncReceipts() {
+        let app = boot(extraArguments: ["-TestHomeSync"])
+        tap(app, "home.sync")
+        XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 4))
+        for text in ["本机 · iPhone", "电脑 · 家庭", "电脑 · 工作", "离线 · 未确认"] {
+            XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 4), text)
+        }
+        capture("mobile-sync-receipts", delay: 0.1)
+    }
+
+    @MainActor func testHomeSyncStatusAndReturnToEachTab() {
+        for size in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]] {
+            let app = boot(extraArguments: ["-TestHomeSync"] + size)
+            for (tab, title) in [("tab.today", "今天"), ("tab.tasks", "待办"), ("tab.journal", "投资手记")] {
+                if tab != "tab.today" { tap(app, tab) }
+                let sync = find(app, "home.sync")
+                let subtitle = find(app, "home.subtitle")
+                XCTAssertTrue(sync.isHittable)
+                XCTAssertTrue(sync.label.contains("已同步 09:00"))
+                XCTAssertGreaterThanOrEqual(sync.frame.height, 43)
+                let width = app.frame.width
+                let mark: CGFloat = width <= 360 ? 36 : size.isEmpty ? 47 : 40
+                XCTAssertLessThanOrEqual(sync.frame.maxX, app.frame.maxX - pageMargin(width) - mark - 14)
+                if sync.frame.minX < subtitle.frame.maxX {
+                    XCTAssertTrue(!size.isEmpty || width < 390)
+                    XCTAssertGreaterThan(sync.frame.midY, subtitle.frame.maxY)
+                } else {
+                    XCTAssertEqual(sync.frame.midY, subtitle.frame.midY, accuracy: 2)
+                }
+                capture("home-sync-" + title + (size.isEmpty ? "-normal" : "-large"), delay: 0.1)
+                tap(app, "home.sync")
+                XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 3))
+                tap(app, "back")
+                XCTAssertEqual(find(app, "home.title").label, title)
+                XCTAssertTrue(find(app, "home.sync").isHittable)
+            }
+            app.terminate()
+        }
+    }
+    @MainActor func testTodayAndQuickEntry() {
+        let app = boot()
+        capture("01-home")
+        tap(app, "add")
+        let title = find(app, "task.title")
+        capture("06-quick")
+        XCTAssertTrue(title.frame.midY < app.frame.height * 0.48)
+        verifyTodayTools(app, owner: "无归属")
+        title.tap()
+        title.typeText("PhoneDraft")
+        dismissCard(app)
+        let predicate = NSPredicate(format: "label CONTAINS %@", "PhoneDraft")
+        let saved = app.buttons.matching(predicate).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        capture("saved")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 7))
+        tap(app, "home.check.todo-0")
+        tap(app, "undo")
+        XCTAssertTrue(find(app, "home.task.todo-0").exists)
+    }
+    @MainActor private func verifyDockPlacement(_ app: XCUIApplication, selected: String?, left: Bool = false) {
+        let add = find(app, "add")
+        let plus = add.frame
+        let gap = app.frame.maxY - plus.maxY
+        XCTAssertTrue(add.isHittable)
+        XCTAssertEqual(plus.width, 58, accuracy: 1)
+        XCTAssertEqual(plus.height, 58, accuracy: 1)
+        XCTAssertEqual(left ? plus.minX - app.frame.minX : app.frame.maxX - plus.maxX, 16, accuracy: 1)
+        if app.frame.height > 2 * app.frame.width {
+            XCTAssertGreaterThanOrEqual(gap, 20)
+            XCTAssertLessThanOrEqual(gap, 29)
+            if app.frame.width == 430 && app.frame.height == 932 {
+                XCTAssertEqual(gap, 21, accuracy: 1)
+            }
+        } else {
+            XCTAssertEqual(gap, 12, accuracy: 1)
+        }
+        let ids = ["tab.today", "tab.tasks", "tab.journal"]
+        guard let selected else {
+            for id in ids {
+                XCTAssertFalse(app.descendants(matching: .any).matching(identifier: id).firstMatch.exists)
+            }
+            return
+        }
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) { XCTAssertTrue(app.tabBars.firstMatch.exists) }
+        #endif
+        var previous: CGRect?
+        for id in ids {
+            let tab = find(app, id)
+            let rect = tab.frame
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertEqual(tab.isSelected, id == selected)
+            XCTAssertGreaterThanOrEqual(rect.width, 44)
+            XCTAssertGreaterThanOrEqual(rect.height, 44)
+            XCTAssertEqual(rect.midY, plus.midY, accuracy: 5)
+            XCTAssertTrue(left ? rect.minX >= plus.maxX : rect.maxX <= plus.minX)
+            if let previous { XCTAssertLessThan(previous.midX, rect.midX) }
+            previous = rect
+        }
+    }
+
+    @MainActor func testFloatingNavigationAndDetailAdd() {
+        let app = boot()
+        verifyDockPlacement(app, selected: "tab.today")
+        tap(app, "tab.tasks")
+        verifyDockPlacement(app, selected: "tab.tasks")
+        tap(app, "list.today")
+        _ = find(app, "back")
+        verifyDockPlacement(app, selected: nil)
+        tap(app, "back")
+        verifyDockPlacement(app, selected: "tab.tasks")
+        tap(app, "tab.journal")
+        verifyDockPlacement(app, selected: "tab.journal")
+        capture("glass-over-investments")
+        tap(app, "stock.stock-0")
+        _ = find(app, "section.reviews")
+        verifyDockPlacement(app, selected: nil)
+        tap(app, "back")
+        verifyDockPlacement(app, selected: "tab.journal")
+        tap(app, "tab.today")
+        verifyDockPlacement(app, selected: "tab.today")
+    }
+
+    @MainActor private func verifyAnchoredMenu(_ app: XCUIApplication, last: String) {
+        let before = find(app, "add").frame
+        tap(app, "add")
+        let lastRow = find(app, last)
+        let plus = find(app, "add")
+        XCTAssertTrue(plus.isHittable)
+        XCTAssertEqual(plus.frame.midX, before.midX, accuracy: 1)
+        XCTAssertEqual(plus.frame.midY, before.midY, accuracy: 1)
+        XCTAssertLessThanOrEqual(lastRow.frame.maxY, plus.frame.minY - 10)
+        tap(app, "add")
+        let closed = NSPredicate(format: "exists == false")
+        let wait = XCTNSPredicateExpectation(predicate: closed, object: lastRow)
+        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 3), .completed)
+        XCTAssertEqual(find(app, "add").frame.midY, before.midY, accuracy: 1)
+    }
+
+    @MainActor func testMenuAnchorAndDismissal() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        verifyAnchoredMenu(app, last: "new.area")
+        tap(app, "tab.journal")
+        verifyAnchoredMenu(app, last: "new.article")
+        tap(app, "tab.today")
+        tap(app, "settings")
+        tap(app, "side.0")
+        tap(app, "back")
+        tap(app, "tab.tasks")
+        verifyDockPlacement(app, selected: "tab.tasks", left: true)
+        verifyAnchoredMenu(app, last: "new.area")
+    }
+
+    @MainActor func testEveningAndLogbook() {
+        let app = boot()
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "today.evening").firstMatch.exists)
+        let task = find(app, "home.task.todo-0")
+        task.swipeRight()
+        tap(app, "schedule.evening")
+        let evening = find(app, "today.evening")
+        XCTAssertGreaterThan(find(app, "home.task.todo-0").frame.midY, evening.frame.maxY)
+        capture("today-evening")
+        tap(app, "today.all")
+        XCTAssertFalse(app.buttons["pending"].exists)
+        let fullTask = find(app, "task.todo-0")
+        XCTAssertGreaterThan(fullTask.frame.midY, find(app, "today.evening").frame.maxY)
+        tap(app, "check.todo-0")
+        _ = find(app, "undo")
+        XCTAssertFalse(fullTask.exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "today.evening").firstMatch.exists)
+        tap(app, "back")
+        tap(app, "list.logbook")
+        let logged = find(app, "task.todo-0").frame
+        tap(app, "task.todo-0")
+        _ = find(app, "task.card")
+        tap(app, "task.cancel")
+        XCTAssertEqual(find(app, "task.todo-0").frame.midY, logged.midY, accuracy: 2)
+        tap(app, "check.todo-0")
+        tap(app, "back")
+        tap(app, "list.today")
+        XCTAssertGreaterThan(find(app, "task.todo-0").frame.midY, find(app, "today.evening").frame.maxY)
+    }
+
+    @MainActor func testDismissCardToOriginalRow() {
+        let app = boot()
+        tap(app, "today.all")
+        let label = find(app, "task.group.day").frame
+        let bar = find(app, "back").frame
+        XCTAssertGreaterThanOrEqual(label.minY - bar.maxY, 15)
+        let before = find(app, "task.todo-0").frame
+        tap(app, "task.todo-0")
+        let card = find(app, "task.card")
+        verifyPageEdges(card.frame, in: app)
+        XCTAssertGreaterThanOrEqual(card.frame.minY - label.maxY, 9)
+        XCTAssertEqual(card.frame.minY, before.minY, accuracy: 2)
+        if app.frame.width == 430 && app.frame.height == 932 {
+            XCTAssertEqual(card.frame.minY - app.frame.minY, 153, accuracy: 3)
+        }
+        capture("today-first-card-below-group")
+        dismissCard(app)
+        let restored = find(app, "task.todo-0")
+        XCTAssertFalse(card.exists)
+        XCTAssertEqual(restored.frame.midY, before.midY, accuracy: 2)
+        tap(app, "task.todo-0")
+        tap(app, "task.time")
+        tap(app, "schedule.evening")
+        XCTAssertTrue(app.buttons["schedule.evening"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(find(app, "task.time").value as? String, "今晚")
+        dismissCard(app)
+        XCTAssertGreaterThan(find(app, "task.todo-0").frame.midY, find(app, "today.evening").frame.maxY)
+    }
+
+    @MainActor private func verifyChecklistIndent(_ app: XCUIApplication, field: XCUIElement) {
+        let id = String(field.identifier.dropFirst("checklist.".count))
+        let title = find(app, "task.title").frame
+        let toggle = find(app, "check.toggle." + id).frame
+        let handle = find(app, "check.handle." + id).frame
+        XCTAssertEqual(field.frame.minX - title.minX, 29, accuracy: 1)
+        XCTAssertEqual(toggle.midX - 7, title.minX, accuracy: 1)
+        XCTAssertEqual(toggle.width, 44, accuracy: 1)
+        XCTAssertEqual(toggle.height, 44, accuracy: 1)
+        XCTAssertLessThanOrEqual(toggle.maxX, field.frame.minX + 1)
+        XCTAssertLessThanOrEqual(field.frame.maxX, handle.minX + 1)
+    }
+
+    @MainActor func testAreaCardStartsBelowGroupAndSavesOnDismissal() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "folder.area.area-1")
+        let notes = find(app, "folder.notes").frame
+        let heading = find(app, "task.group.none")
+        let headingY = heading.frame.maxY
+        XCTAssertGreaterThan(headingY, notes.maxY)
+        XCTAssertFalse(app.buttons["tab.tasks"].exists)
+        tap(app, "add")
+        let card = find(app, "task.card")
+        verifyPageEdges(card.frame, in: app)
+        XCTAssertGreaterThanOrEqual(card.frame.minY, headingY + 9)
+        XCTAssertLessThanOrEqual(card.frame.minY, headingY + 14)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        verifyTodayTools(app, owner: "工作室")
+        capture("area-new-below-group")
+        let title = find(app, "task.title")
+        title.tap()
+        title.typeText("AreaCard")
+        tap(app, "task.checks")
+        let fields = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH %@", "checklist."))
+        XCTAssertTrue(fields.firstMatch.waitForExistence(timeout: 3))
+        tap(app, "task.checks")
+        XCTAssertEqual(fields.count, 1)
+        fields.firstMatch.tap()
+        fields.firstMatch.typeText("Review")
+        verifyChecklistIndent(app, field: fields.firstMatch)
+        tap(app, "task.checks")
+        XCTAssertEqual(fields.count, 2)
+        XCTAssertTrue(find(app, "task.checks").isHittable)
+        tap(app, "task.time")
+        tap(app, "schedule.today")
+        XCTAssertTrue(app.buttons["schedule.today"].waitForNonExistence(timeout: 3))
+        XCTAssertEqual(find(app, "task.time").value as? String, "今天")
+        dismissCard(app)
+        // The completion toggle also includes the title. Reopen with the edit button.
+        let saved = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "task.", "AreaCard")
+        ).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(saved.frame.midY, heading.frame.maxY)
+        XCTAssertLessThan(saved.frame.minY - heading.frame.maxY, 20)
+        saved.tap()
+        XCTAssertTrue(fields.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertEqual(fields.count, 1)
+        XCTAssertEqual(fields.firstMatch.value as? String, "Review")
+        verifyChecklistIndent(app, field: fields.firstMatch)
+        XCTAssertEqual(find(app, "task.time").value as? String, "今天")
+        tap(app, "task.cancel")
+    }
+
+    @MainActor func testTaskMenusAndEditing() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        capture("02-directory")
+        tap(app, "add")
+        _ = find(app, "new.task")
+        _ = find(app, "new.project")
+        _ = find(app, "new.area")
+        capture("03-new")
+        outside(app)
+        tap(app, "list.today")
+        _ = find(app, "task.todo-0")
+        XCTAssertFalse(app.buttons["select"].exists)
+        XCTAssertTrue(find(app, "filter").isHittable)
+        capture("04-today")
+        let groupEnd = find(app, "task.group.day").frame.maxY
+        tap(app, "task.todo-0")
+        _ = find(app, "task.cancel")
+        XCTAssertGreaterThanOrEqual(find(app, "task.card").frame.minY, groupEnd + 9)
+        capture("05-edit")
+        for (id, name) in [("task.time", "22-time"), ("task.tags", "23-tags"), ("task.deadline", "24-deadline")] {
+            tap(app, id)
+            _ = find(app, "panel.close")
+            capture(name)
+            tap(app, "panel.close")
+        }
+        tap(app, "selection.more")
+        _ = find(app, "task.duplicate")
+        capture("25-more")
+        outside(app)
+        tap(app, "task.cancel")
+        tap(app, "back")
+        tap(app, "folder.project.project-0")
+        _ = find(app, "folder.menu")
+        capture("13-project")
+        tap(app, "folder.menu")
+        XCTAssertFalse(app.buttons["调整任务和分组顺序"].exists)
+        XCTAssertFalse(app.switches["在待办首页显示"].exists)
+        capture("28-project-menu")
+        tap(app, "panel.close")
+        tap(app, "back")
+        tap(app, "catalog.project")
+        _ = find(app, "catalog.edit")
+        capture("15-catalog")
+    }
+    @MainActor func testJournalAndReader() {
+        let app = boot()
+        tap(app, "tab.journal")
+        _ = find(app, "stock.stock-0")
+        capture("07-portfolio")
+        tap(app, "add")
+        _ = find(app, "new.stock")
+        capture("08-menu")
+        outside(app)
+        tap(app, "stock.stock-0")
+        _ = find(app, "section.reviews")
+        capture("09-company")
+        tap(app, "section.reviews")
+        _ = find(app, "record.entry:record-0")
+        capture("10-reviews")
+        tap(app, "record.entry:record-0")
+        _ = find(app, "reader.next")
+        capture("11-reader")
+        tap(app, "reader.next")
+        XCTAssertTrue(find(app, "reader.previous").isEnabled)
+        tap(app, "reader.previous")
+        tap(app, "back")
+        tap(app, "section.trades")
+        capture("36-trades")
+        tap(app, "add")
+        _ = find(app, "trade.price")
+        capture("37-trade-add")
+        tap(app, "editor.cancel")
+        tap(app, "section.articles")
+        capture("38-articles")
+        tap(app, "back")
+        tap(app, "stock.stock-2")
+        capture("40-etf")
+        tap(app, "section.index")
+        _ = find(app, "index.trend")
+        capture("47-etf-index")
+    }
+    @MainActor func testVoiceReleaseAndCancelWithoutMicrophone() {
+        let app = boot()
+        let plus = find(app, "add")
+        let original = plus.frame
+        XCTAssertEqual(original.height, 58, accuracy: 1)
+        XCTAssertEqual(original.width, 58, accuracy: 1)
+        let start = plus.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.55, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
+                    withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertTrue(find(app, "tab.today").isHittable)
+        XCTAssertFalse(app.textFields["assistant.input"].exists)
+        XCTAssertFalse(app.otherElements["task.card"].exists)
+        XCTAssertEqual(plus.frame, original)
+
+        plus.press(forDuration: 0.55)
+        let field = find(app, "assistant.input")
+        XCTAssertTrue(app.staticTexts["未启用听写，松开打字"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts["正在听"].exists)
+        XCTAssertTrue(find(app, "add").isHittable)
+        field.tap()
+        field.typeText("draft")
+        let again = plus.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        again.press(forDuration: 0.6, thenDragTo: again.withOffset(CGVector(dx: 0, dy: -96)))
+        XCTAssertEqual(field.value as? String, "draft")
+        plus.press(forDuration: 0.55)
+        XCTAssertEqual(field.value as? String, "draft")
+        XCTAssertTrue(find(app, "assistant.send").isHittable)
+        tap(app, "assistant.history")
+        XCTAssertTrue(app.staticTexts["暂无会话"].waitForExistence(timeout: 2))
+        tap(app, "assistant.history")
+        XCTAssertEqual(field.value as? String, "draft")
+        capture("voice-editable-draft")
+        outside(app)
+        XCTAssertTrue(find(app, "tab.today").isHittable)
+        XCTAssertFalse(field.exists)
+        tap(app, "add")
+        _ = find(app, "task.title")
+    }
+
+    // S: no microphone, service, or device authentication in these preview scenarios.
+    @MainActor private func enableFigurePrivacy(_ app: XCUIApplication) {
+        let toggle = find(app, "switch.隐藏金额")
+        XCTAssertEqual(toggle.value as? String, "0")
+        // The floating add button can overlap a partially scrolled switch.
+        if toggle.frame.maxY > app.frame.maxY - 120 { app.swipeUp() }
+        XCTAssertLessThan(toggle.frame.maxY, app.frame.maxY - 100)
+        tap(app, "switch.隐藏金额")
+        XCTAssertEqual(toggle.value as? String, "1")
+    }
+
+    @MainActor func testFigureSettingJumpDoesNotToggle() {
+        let app = boot()
+        tap(app, "settings")
+        let control = find(app, "switch.隐藏金额")
+        let original = control.value as? String
+        tap(app, "settings.advanced")
+        tap(app, "settings.验证方式")
+        _ = find(app, "privacy.figures.status")
+        XCTAssertTrue(app.switches["switch.隐藏金额"].waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.switches["switch.隐藏金额"].exists)
+        tap(app, "privacy.figures.status")
+        let returned = find(app, "switch.隐藏金额")
+        XCTAssertTrue(returned.isHittable)
+        XCTAssertNotNil(original)
+        XCTAssertEqual(returned.value as? String, original)
+    }
+
+    @MainActor func testTradeReviewAfterBackgroundRelock() {
+        let app = boot()
+        tap(app, "settings")
+        enableFigurePrivacy(app)
+        tap(app, "back")
+        tap(app, "tab.journal")
+        tap(app, "stock.stock-0")
+        tap(app, "section.trades")
+        tap(app, "add")
+        tap(app, "trade.reveal")
+        let price = find(app, "trade.price")
+        if !find(app, "trade.sample").isHittable { price.swipeUp() }
+        tap(app, "trade.sample")
+        tap(app, "editor.save")
+        _ = find(app, "trade.revise")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.activate()
+        _ = find(app, "trade.reveal")
+        XCTAssertFalse(app.buttons["trade.revise"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["trade.confirmation"].exists)
+        XCTAssertFalse(app.staticTexts["¥ 2,800.00"].exists)
+        XCTAssertFalse(app.buttons["editor.save"].exists)
+        XCTAssertFalse(app.textFields["trade.price"].exists)
+        tap(app, "trade.reveal")
+        XCTAssertEqual(find(app, "editor.save").label, "确认保存")
+        tap(app, "trade.revise")
+        XCTAssertEqual(find(app, "trade.price").value as? String, "28")
+        tap(app, "editor.cancel")
+    }
+
+    @MainActor func testSPrivateTradeAndFundsAreSeparate() {
+        let app = boot()
+        tap(app, "settings")
+        enableFigurePrivacy(app)
+        tap(app, "back")
+        tap(app, "tab.journal")
+        XCTAssertEqual(find(app, "period.value").label, "••••")
+        tap(app, "add")
+        tap(app, "new.trade")
+        _ = find(app, "trade.reveal")
+        XCTAssertFalse(app.textFields["trade.price"].exists)
+        XCTAssertFalse(app.buttons["editor.save"].exists)
+        tap(app, "trade.reveal")
+        _ = find(app, "trade.price")
+        tap(app, "editor.cancel")
+        tap(app, "funds")
+        _ = find(app, "funds.unlock")
+        XCTAssertFalse(app.staticTexts["funds.total"].exists)
+        tap(app, "back")
+        XCTAssertEqual(find(app, "period.value").label, "••••")
+    }
+
+    @MainActor func testSAssistantTradeReviewDoesNotChangeManualDefault() {
+        let app = boot()
+        tap(app, "tab.journal")
+        find(app, "add").press(forDuration: 0.6)
+        let field = find(app, "assistant.input")
+        field.tap()
+        field.typeText("sell 10")
+        tap(app, "assistant.send")
+        tap(app, "assistant.review")
+        XCTAssertTrue(find(app, "trade.sell").isSelected)
+        tap(app, "editor.cancel")
+        tap(app, "add")
+        tap(app, "new.trade")
+        XCTAssertTrue(find(app, "trade.buy").isSelected)
+        tap(app, "editor.cancel")
+    }
+
+    @MainActor func testFundsAndSettings() {
+        let app = boot()
+        tap(app, "settings")
+        _ = find(app, "side.0")
+        capture("12-settings")
+        tap(app, "side.0")
+        app.swipeUp()
+        let brand = find(app, "settings.brand")
+        XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
+        XCTAssertTrue(brand.label.contains("版本"))
+        XCTAssertLessThan(brand.frame.height, 36)
+        capture("settings-brand")
+        tap(app, "back")
+        let add = find(app, "add")
+        XCTAssertLessThan(add.frame.midX, app.frame.width / 2)
+        add.press(forDuration: 0.62)
+        _ = find(app, "assistant.input")
+        capture("assistant-left")
+        XCTAssertTrue(app.buttons["assistant.send"].waitForNonExistence(timeout: 3))
+        tap(app, "assistant.close")
+        tap(app, "tab.journal")
+        tap(app, "funds")
+        _ = find(app, "funds.unlock")
+        capture("43-funds")
+        XCTAssertFalse(app.buttons["add"].exists)
+        tap(app, "funds.unlock")
+        let amount = find(app, "funds.total")
+        XCTAssertTrue(
+            amount.label.contains("36,045") || amount.label.contains("36045"), "Unexpected amount \(amount.label)")
+        capture("44-unlocked")
+        tap(app, "funds.lock")
+        _ = find(app, "tab.today")
+    }
+    @MainActor private func dragAndUndo(
+        _ app: XCUIApplication, source: String, destination: String, artifact: String, undo: String = "undo"
+    ) {
+        let start = find(app, source)
+        let last = find(app, destination)
+        XCTAssertTrue(start.isHittable && last.isHittable)
+        XCTAssertLessThan(start.frame.midY, last.frame.midY)
+        let from = start.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
+        let to = last.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.82))
+        from.press(forDuration: 0.65, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        _ = find(app, undo)
+        XCTAssertGreaterThan(start.frame.midY, last.frame.midY)
+        capture(artifact)
+        tap(app, undo)
+        XCTAssertLessThan(start.frame.midY, last.frame.midY)
+    }
+    @MainActor func testDirectoryOrder() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        dragAndUndo(
+            app, source: "folder.project.project-0", destination: "folder.project.project-2",
+            artifact: "project-order")
+        tap(app, "catalog.project")
+        tap(app, "directory.1")
+        dragAndUndo(app, source: "manage.area:area-0", destination: "manage.area:area-2", artifact: "area-order")
+        tap(app, "directory.2")
+        dragAndUndo(app, source: "manage.tag:tag-0", destination: "manage.tag:tag-1", artifact: "tag-order")
+    }
+    @MainActor func testPlanDatesAndDrop() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "list.upcoming")
+        // Preview.json uses 2026-12-19. The 23rd has no items.
+        let first = find(app, "task.group.date-2026-12-20")
+        let empty = find(app, "task.group.date-2026-12-23")
+        XCTAssertTrue(first.label.contains("明天"))
+        let row = find(app, "task.todo-6")
+        let original = row.frame.midY
+        let dateEnd = first.frame.maxY
+        row.tap()
+        let card = find(app, "task.card")
+        verifyPageEdges(card.frame, in: app)
+        XCTAssertGreaterThanOrEqual(card.frame.minY, dateEnd + 9)
+        capture("plan-first-card-below-date")
+        tap(app, "task.cancel")
+        XCTAssertEqual(row.frame.midY, original, accuracy: 2)
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
+        let to = empty.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
+        from.press(forDuration: 0.61, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.12)
+        _ = find(app, "undo")
+        let moved = find(app, "task.todo-6").frame
+        XCTAssertGreaterThan(moved.midY, empty.frame.maxY)
+        XCTAssertLessThan(moved.midY, find(app, "task.group.date-2026-12-24").frame.minY)
+        capture("plan-rescheduled")
+        tap(app, "undo")
+        XCTAssertEqual(find(app, "task.todo-6").frame.midY, original, accuracy: 2)
+        app.swipeUp()
+        _ = find(app, "task.group.month-2026-12")
+        _ = find(app, "task.group.month-2027-01")
+    }
+
+    @MainActor func testCenteredEmptyListAndReturnFromLeft() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "list.inbox")
+        // A tap on the leftmost checkbox must still work inside the back gesture's start area.
+        tap(app, "check.todo-5")
+        let message = find(app, "page.empty")
+        let top = find(app, "back").frame.maxY
+        let bottom = find(app, "add").frame.minY
+        XCTAssertEqual(message.frame.midY, (top + bottom) / 2, accuracy: 24)
+        capture("inbox-empty-centered")
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: 50, dy: app.frame.height * 0.47))
+        start.press(forDuration: 0.04, thenDragTo: start.withOffset(CGVector(dx: app.frame.width * 0.54, dy: 4)))
+        _ = find(app, "tab.tasks")
+        XCTAssertTrue(find(app, "list.inbox").isHittable)
+    }
+
+    @MainActor func testTaskOrder() {
+        let app = boot()
+        tap(app, "today.all")
+        dragAndUndo(app, source: "task.todo-0", destination: "task.todo-2", artifact: "task-order")
+    }
+    @MainActor func testSwipeAndOrder() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "list.today")
+        let task = find(app, "task.todo-0")
+        task.swipeRight()
+        _ = find(app, "schedule.evening")
+        capture("swipe-time")
+        tap(app, "panel.close")
+        task.swipeLeft()
+        _ = find(app, "selection.time")
+        capture("swipe-select")
+        tap(app, "selection.done")
+        tap(app, "back")
+        tap(app, "tab.journal")
+        dragAndUndo(
+            app, source: "stock.stock-0", destination: "stock.stock-2", artifact: "company-order",
+            undo: "undo.order")
+    }
+    @MainActor func testDirectorySwipeAndProtection() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        XCTAssertTrue(find(app, "list.today").label.contains("今天"))
+        let project = find(app, "folder.project.project-0")
+        project.swipeRight()
+        _ = find(app, "swipe.status")
+        XCTAssertFalse(app.descendants(matching: .any)["swipe.visibility"].exists)
+        tap(app, "swipe.edit")
+        tap(app, "group.cancel")
+        project.swipeLeft()
+        _ = find(app, "swipe.delete")
+        find(app, "list.today").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertFalse(app.buttons["swipe.delete"].exists)
+        XCTAssertTrue(project.isHittable)
+        tap(app, "catalog.project")
+        for (index, id) in ["project:project-0", "area:area-0", "tag:tag-0"].enumerated() {
+            tap(app, "directory." + String(index))
+            let row = find(app, "manage." + id)
+            row.swipeLeft()
+            if index > 0 { XCTAssertFalse(app.buttons["swipe.more"].exists) }
+            tap(app, "swipe.delete")
+            _ = find(app, "folder.confirm")
+            tap(app, "folder.cancel")
+            XCTAssertTrue(row.isHittable)
+            row.swipeRight()
+            tap(app, "swipe.edit")
+            XCTAssertFalse(app.staticTexts["上级标签"].exists)
+            tap(app, "group.cancel")
+        }
+    }
+    // D: the background is intentionally hidden from VoiceOver while editing.
+    // Compare its visible text pixels instead of exposing inactive controls to tests.
+    @MainActor private func textPixels(_ rect: CGRect) throws -> [UInt8] {
+        let screen = XCUIScreen.main.screenshot().image
+        let region = rect.applying(CGAffineTransform(scaleX: screen.scale, y: screen.scale)).integral
+        let image = try XCTUnwrap(screen.cgImage?.cropping(to: region))
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height)
+        try bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes
+    }
+    @MainActor func testDProjectCardPreservesHeaderAndNote() throws {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "folder.project.project-0")
+        let notes = find(app, "folder.notes")
+        let title = find(app, "folder.title")
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        XCTAssertEqual(title.label, "产品发布")
+        XCTAssertTrue(notes.label.contains("核对样品"))
+        let titleRect = title.frame
+        let noteRect = notes.frame.insetBy(dx: 0, dy: 5)
+        let original = try [titleRect, noteRect].map { try textPixels($0) }
+        for id in ["task.todo-1", "task.todo-0"] {
+            let row = find(app, id)
+            let y = row.frame.midY
+            if id == "task.todo-1" { XCTAssertTrue(row.label.contains("联系供应商")) }
+            tap(app, id)
+            let card = find(app, "task.card")
+            capture("D-project-" + id)
+            XCTAssertGreaterThanOrEqual(card.frame.minY, noteRect.maxY)
+            XCTAssertTrue(card.frame.contains(find(app, "task.cancel").frame))
+            XCTAssertTrue(card.frame.contains(find(app, "task.owner").frame))
+            for (index, rect) in [titleRect, noteRect].enumerated() {
+                let pixels = try textPixels(rect)
+                let old = original[index]
+                guard pixels.count == old.count else { return XCTFail("Screen scale changed") }
+                let text = old.indices.filter { old[$0] < 185 }
+                XCTAssertGreaterThan(text.count, 30)
+                let matched = text.filter { abs(Int(old[$0]) - Int(pixels[$0])) < 24 }
+                XCTAssertGreaterThan(matched.count, text.count * 8 / 10)
+            }
+            tap(app, "task.cancel")
+            XCTAssertEqual(find(app, id).frame.midY, y, accuracy: 2)
+        }
+        tap(app, "task.todo-1")
+        let field = find(app, "task.notes")
+        field.tap()
+        field.typeText(String(repeating: "Long note for scrolling. ", count: 12))
+        let card = find(app, "task.card")
+        XCTAssertGreaterThanOrEqual(card.frame.minY, noteRect.maxY)
+        if app.keyboards.firstMatch.exists {
+            XCTAssertLessThanOrEqual(card.frame.maxY, app.keyboards.firstMatch.frame.minY + 2)
+        }
+        card.swipeUp()
+        XCTAssertTrue(find(app, "task.deadline").isHittable)
+        dismissCard(app)
+        tap(app, "task.todo-1")
+        let savedField = find(app, "task.notes")
+        XCTAssertTrue((savedField.value as? String)?.contains("Long note") == true)
+        savedField.tap()
+        savedField.typeText("DiscardMe")
+        tap(app, "task.cancel")
+        tap(app, "task.todo-1")
+        let current = find(app, "task.notes").value as? String
+        XCTAssertTrue(current?.contains("Long note") == true)
+        XCTAssertFalse(current?.contains("DiscardMe") == true)
+        tap(app, "task.cancel")
+        let tail = find(app, "task.todo-15")
+        for _ in 0..<3 where !tail.isHittable { app.swipeUp() }
+        XCTAssertTrue(tail.isHittable)
+        let tailY = tail.frame.midY
+        tail.tap()
+        let tailCard = find(app, "task.card")
+        XCTAssertGreaterThanOrEqual(tailCard.frame.minY, titleRect.maxY)
+        XCTAssertLessThan(tailCard.frame.maxY, find(app, "selection.move").frame.minY)
+        tap(app, "task.cancel")
+        XCTAssertEqual(find(app, "task.todo-15").frame.midY, tailY, accuracy: 2)
+    }
+    @MainActor func testDCatalogModes() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "catalog.project")
+        _ = find(app, "status.project-0")
+        let project = find(app, "manage.project:project-0")
+        project.swipeRight()
+        _ = find(app, "swipe.edit")
+        XCTAssertFalse(app.descendants(matching: .any)["swipe.status"].exists)
+        tap(app, "swipe.edit")
+        tap(app, "group.cancel")
+        tap(app, "catalog.edit")
+        XCTAssertFalse(app.buttons["status.project-0"].exists)
+        project.swipeRight()
+        _ = find(app, "swipe.status")
+        XCTAssertFalse(app.buttons["swipe.edit"].exists)
+        outside(app)
+        project.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        tap(app, "group.cancel")
+        for (index, key) in [(1, "area:area-0"), (2, "tag:tag-0")] {
+            tap(app, "directory." + String(index))
+            tap(app, "catalog.edit")
+            let row = find(app, "manage." + key)
+            row.swipeRight()
+            XCTAssertFalse(app.buttons["swipe.edit"].exists)
+            tap(app, "manage." + key)
+            tap(app, "group.cancel")
+            row.swipeLeft()
+            tap(app, "swipe.delete")
+            tap(app, "folder.cancel")
+        }
+    }
+    @MainActor func testDPickerDragDoesNotReorder() {
+        let app = boot()
+        @MainActor func verify(_ a: String, _ b: String) {
+            let first = find(app, a)
+            let second = find(app, b)
+            XCTAssertLessThan(first.frame.midY, second.frame.midY)
+            let from = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let to = second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            from.press(forDuration: 0.65, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+            XCTAssertFalse(app.buttons["undo"].exists)
+            XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        }
+        tap(app, "today.all")
+        let filter = find(app, "filter")
+        let deadline = Date().addingTimeInterval(4)
+        while filter.frame.maxX > app.frame.maxX && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertLessThanOrEqual(filter.frame.maxX, app.frame.maxX)
+        tap(app, "filter")
+        verify("filter.project:project-0", "filter.project:project-1")
+        tap(app, "panel.close")
+        tap(app, "add")
+        tap(app, "task.owner")
+        verify("owner.project.project-0", "owner.project.project-1")
+        tap(app, "panel.close")
+        tap(app, "task.tags")
+        verify("tag.tag-0", "tag.tag-1")
+        find(app, "tag.tag-0").swipeRight()
+        tap(app, "swipe.edit")
+        tap(app, "group.cancel")
+        tap(app, "tag.tag-0")
+        tap(app, "panel.close")
+        tap(app, "task.cancel")
+        find(app, "task.todo-0").swipeLeft()
+        tap(app, "selection.more")
+        tap(app, "batch.tags")
+        verify("tag.tag-0", "tag.tag-1")
+        tap(app, "panel.close")
+        tap(app, "selection.done")
+    }
+    @MainActor func testDBatchRequiresExplicitTarget() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "folder.project.project-0")
+        find(app, "task.todo-0").swipeLeft()
+        tap(app, "selection.move")
+        XCTAssertFalse(find(app, "batch.commit").isEnabled)
+        tap(app, "batch.project.project-0")
+        XCTAssertFalse(find(app, "batch.commit").isEnabled)
+        tap(app, "batch.section.section-0")
+        XCTAssertFalse(find(app, "batch.commit").isEnabled)
+        tap(app, "batch.reset")
+        tap(app, "batch.unassigned")
+        XCTAssertEqual(find(app, "batch.target").label, "无归属")
+        tap(app, "panel.close")
+        tap(app, "task.todo-1")
+        tap(app, "selection.move")
+        XCTAssertFalse(find(app, "batch.commit").isEnabled)
+        tap(app, "batch.project.project-0")
+        tap(app, "batch.section.none")
+        XCTAssertTrue(find(app, "batch.target").label.contains("未分组"))
+        tap(app, "batch.reset")
+        tap(app, "batch.project.project-1")
+        tap(app, "batch.section.section-1")
+        XCTAssertTrue(find(app, "batch.target").label.contains("个人成长 · 作品整理"))
+        XCTAssertTrue(find(app, "batch.impact").label.contains("2 项"))
+        tap(app, "batch.commit")
+        _ = find(app, "undo")
+        XCTAssertFalse(app.buttons["task.todo-0"].exists)
+        XCTAssertFalse(app.buttons["task.todo-1"].exists)
+        tap(app, "undo")
+        tap(app, "task.todo-0")
+        tap(app, "selection.move")
+        _ = find(app, "owner.project.project-0")
+        XCTAssertFalse(app.buttons["batch.commit"].exists)
+        tap(app, "panel.close")
+        tap(app, "task.cancel")
+    }
+
+    @MainActor func testProjectCalendarAndCardTools() {
+        let app = boot()
+        tap(app, "tab.tasks")
+        tap(app, "add")
+        tap(app, "new.project")
+        let field = find(app, "project.deadline")
+        XCTAssertTrue(field.label.contains("未设置"))
+        field.tap()
+        tap(app, "project.date.cancel")
+        XCTAssertTrue(field.label.contains("未设置"))
+        field.tap()
+        tap(app, "project.date.today")
+        XCTAssertFalse(field.label.contains("未设置"))
+        field.tap()
+        tap(app, "project.date.clear")
+        XCTAssertTrue(field.label.contains("未设置"))
+        tap(app, "group.cancel")
+        tap(app, "folder.project.project-0")
+        tap(app, "project.sections")
+        XCTAssertFalse(app.buttons["task.todo-0"].exists)
+        XCTAssertFalse(app.buttons["stage.add.section-0"].exists)
+        tap(app, "project.sections")
+        let target = find(app, "stage.section-0")
+        let from = find(app, "add").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        let card = find(app, "task.card")
+        let owner = find(app, "task.owner")
+        XCTAssertTrue((owner.value as? String)?.contains("资料准备") == true)
+        XCTAssertTrue(card.frame.contains(owner.frame))
+        XCTAssertFalse(app.descendants(matching: .any)["task.location"].exists)
+        tap(app, "task.owner")
+        _ = find(app, "owner.project.project-0")
+        tap(app, "panel.close")
+        tap(app, "task.cancel")
+        XCTAssertTrue(find(app, "task.todo-0").exists)
+    }
+    @MainActor func testChecklistLiftAndCancel() {
+        let app = boot()
+        let titleEnd = find(app, "today.section.title").frame.maxY
+        tap(app, "home.task.todo-0")
+        let editor = find(app, "task.card").frame
+        verifyPageEdges(editor, in: app)
+        XCTAssertGreaterThanOrEqual(editor.minY, titleEnd + 9)
+        let first = find(app, "check.handle.child-0-0")
+        let second = find(app, "check.handle.child-0-1")
+        let field = find(app, "checklist.child-0-0")
+        verifyChecklistIndent(app, field: field)
+        // ChecklistLift moves only after crossing the destination midpoint.
+        let start = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        start.press(forDuration: 0.65, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertGreaterThan(first.frame.midY, second.frame.midY)
+        verifyChecklistIndent(app, field: field)
+        tap(app, "task.cancel")
+        tap(app, "home.task.todo-0")
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+    }
+    // I: investment forms and visibility
+    @MainActor func testInvestmentSearchAndTradeRevision() {
+        let app = boot()
+        tap(app, "today.records")
+        tap(app, "section.reviews")
+        tap(app, "records.find")
+        _ = find(app, "records.cancel")
+        XCTAssertFalse(app.buttons["records.find"].exists)
+        tap(app, "records.cancel")
+        _ = find(app, "records.find")
+        XCTAssertTrue(find(app, "section.reviews").isSelected)
+        tap(app, "record.entry:record-0")
+        XCTAssertTrue(find(app, "reader.edit").label.contains("编辑"))
+        XCTAssertFalse(app.buttons["补交割"].exists)
+        tap(app, "back")
+        tap(app, "back")
+        tap(app, "tab.journal")
+        tap(app, "stock.stock-0")
+        tap(app, "section.trades")
+        tap(app, "add")
+        let price = find(app, "trade.price")
+        if !find(app, "trade.sample").isHittable { price.swipeUp() }
+        tap(app, "trade.sample")
+        tap(app, "editor.save")
+        _ = find(app, "trade.revise")
+        XCTAssertFalse(app.buttons["editor.cancel"].exists)
+        XCTAssertEqual(find(app, "editor.save").label, "确认保存")
+        tap(app, "trade.revise")
+        XCTAssertEqual(find(app, "trade.price").value as? String, "28")
+        tap(app, "editor.cancel")
+    }
+
+    @MainActor func testInvestmentMarketAndVisibility() {
+        let app = boot()
+        tap(app, "tab.journal")
+        tap(app, "add")
+        tap(app, "new.stock")
+        let editor = find(app, "editor.form")
+        let form = find(app, "editor.surface").frame
+        capture("company-form-safe-area")
+        verifyPageEdges(form, in: app)
+        verifyPageEdges(editor.scrollViews.firstMatch.frame, in: app)
+        XCTAssertEqual(find(app, "editor.cancel").frame.minX, form.minX + 12, accuracy: 2)
+        XCTAssertEqual(find(app, "editor.save").frame.maxX, form.maxX - 12, accuracy: 2)
+        if app.frame.width == 430 && app.frame.height == 932 {
+            XCTAssertEqual(form.minY - app.frame.minY, 83, accuracy: 3)
+        }
+        tap(app, "company.manual")
+        XCTAssertFalse(app.buttons["newKind.1"].exists)
+        tap(app, "company.market.1")
+        XCTAssertEqual(find(app, "company.currency").value as? String, "HKD")
+        tap(app, "company.market.3")
+        XCTAssertEqual(find(app, "company.currency").value as? String, "HKD")
+        tap(app, "editor.cancel")
+        find(app, "stock.stock-2").swipeRight()
+        tap(app, "swipe.edit")
+        tap(app, "company.hide")
+        tap(app, "editor.save")
+        let gone = NSPredicate(format: "exists == false")
+        let hidden = XCTNSPredicateExpectation(predicate: gone, object: app.buttons["stock.stock-2"])
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .completed)
+        tap(app, "tab.today")
+        tap(app, "settings")
+        app.swipeUp()
+        tap(app, "settings.advanced")
+        tap(app, "settings.公司管理")
+        tap(app, "track.hidden")
+        tap(app, "track.restore.stock-2")
+        let restored = XCTNSPredicateExpectation(predicate: gone, object: app.buttons["track.restore.stock-2"])
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 3), .completed)
+        tap(app, "track.hidden")
+        _ = find(app, "track.edit.stock-2")
+        tap(app, "back")
+        tap(app, "settings.投资工具")
+        XCTAssertTrue(app.staticTexts["添加第一组观测"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["tools.new"].exists)
+        tap(app, "add")
+        _ = find(app, "tool.name")
+        tap(app, "editor.cancel")
+    }
+
+    @MainActor func testPeriodAndCompanyActions() {
+        let app = boot()
+        tap(app, "tab.journal")
+        tap(app, "period.menu")
+        tap(app, "period.day")
+        XCTAssertEqual(find(app, "period.title").label, "单日证券盈亏")
+        XCTAssertTrue(find(app, "period.value").label.contains("¥"))
+        XCTAssertEqual(find(app, "period.date").label, "2026-12-18")
+        XCTAssertEqual(find(app, "period.day.state").label, "暂无日内走势")
+        tap(app, "period.menu")
+        tap(app, "period.3")
+        XCTAssertEqual(find(app, "period.title").label, "本年收益率")
+        XCTAssertFalse(app.staticTexts["period.day.state"].exists)
+        XCTAssertTrue(find(app, "period.menu").label.contains("本年"))
+        let stock = find(app, "stock.stock-0")
+        stock.swipeRight()
+        _ = find(app, "swipe.trade")
+        _ = find(app, "swipe.plan")
+        tap(app, "swipe.edit")
+        tap(app, "editor.cancel")
+        stock.swipeLeft()
+        tap(app, "swipe.delete")
+        XCTAssertFalse(app.buttons["stock.confirm"].exists)
+        tap(app, "stock.cancel")
+        XCTAssertTrue(stock.isHittable)
+        tap(app, "holding.1")
+        find(app, "stock.stock-3").swipeLeft()
+        _ = find(app, "swipe.tracking")
+        _ = find(app, "swipe.delete")
+    }
+    @MainActor func testSourceAndPlans() {
+        let app = boot()
+        XCTAssertFalse(app.buttons["today.proposals"].exists)
+        tap(app, "source")
+        capture("32-source")
+        tap(app, "source.drafts")
+        _ = find(app, "draft.confirm.sample-one")
+        capture("30-proposals")
+        tap(app, "back")
+        tap(app, "back")
+        tap(app, "tab.journal")
+        tap(app, "add")
+        tap(app, "new.stock")
+        _ = find(app, "company.lookup")
+        capture("50-stock-create")
+        tap(app, "company.manual")
+        _ = find(app, "company.name")
+        tap(app, "editor.cancel")
+    }
+}

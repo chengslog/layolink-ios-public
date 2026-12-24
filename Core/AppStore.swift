@@ -1,0 +1,490 @@
+import Foundation
+import Observation
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case today = "今天"
+    case tasks = "待办"
+    case journal = "投资"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .today: return "sun.max"
+        case .tasks: return "checkmark.circle"
+        case .journal: return "chart.line.uptrend.xyaxis"
+        }
+    }
+    var testID: String {
+        switch self {
+        case .today: return "today"
+        case .tasks: return "tasks"
+        case .journal: return "journal"
+        }
+    }
+}
+
+enum Screen: Hashable {
+    case tasks(TaskScope)
+    case company(String)
+    case record(String)
+    case catalog
+    case proposals
+    case source
+    case allRecords
+    case funds
+    case settings
+    case advanced
+    case transfer
+    case service
+    case tracking
+    case rates
+    case studies
+    case recycle
+    case privacy
+}
+
+enum Editor: Identifiable, Hashable {
+    case group(Directory)
+    case newCompany
+    case journal(JournalSection, String?)
+    case editGroup(Directory, String)
+    case folderAction(Directory, String, FolderAction)
+    case editCompany(String)
+    case deleteCompany(String)
+    case plan(String)
+    case entry(String)
+    case proposal(String)
+    case cash
+    case movement
+    case study(String?)
+    case quoteSource
+    case dates(String)
+
+    var id: String {
+        switch self {
+        case .folderAction(let kind, let key, let action): return action.rawValue + kind.key + key
+        case .editGroup(let kind, let key): return "edit" + kind.key + key
+        case .deleteCompany(let id): return "delete-stock-" + id
+        case .editCompany(let id): return "edit-stock-" + id
+        case .plan(let id): return "plan-" + id
+        case .entry(let id): return "entry-" + id
+        case .proposal(let id): return "accept-" + id
+        case .cash: return "cash"
+        case .movement: return "movement"
+        case .study(let id): return "study-" + (id ?? "")
+        case .quoteSource: return "quotes"
+        case .dates(let key): return "dates-" + key
+        case .group(let dir): return "new-" + dir.key
+        case .newCompany: return "new-company"
+        case .journal(let section, let stock): return section.rawValue + (stock ?? "")
+        }
+    }
+    var title: String {
+        switch self {
+        case .folderAction(let kind, _, let action): return (action == .delete ? "删除" : "编辑") + kind.rawValue
+        case .editGroup(let kind, _): return "编辑" + kind.rawValue
+        case .deleteCompany: return "删除标的"
+        case .editCompany: return "编辑标的"
+        case .plan: return "投资计划"
+        case .entry: return "编辑记录"
+        case .proposal: return "核对待办"
+        case .cash: return "资金配置"
+        case .movement: return "资金流水"
+        case .study: return "指标记录"
+        case .quoteSource: return "行情来源"
+        case .dates: return "图表区间"
+        case .group(let dir): return "新建" + dir.rawValue
+        case .newCompany: return "添加公司或 ETF"
+        case .journal(let section, _):
+            switch section {
+            case .trades: return "记交易"
+            case .reviews: return "写复盘"
+            case .articles: return "收藏文章"
+            default: return "记想法"
+            }
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class AppStore {
+    var linkBusy = false
+    var linkMessage = ""
+    var linkIssue = false
+    var linkConflicts: [Reconcile.Difference] = []
+    @ObservationIgnored var linkReview: LocalEdits?
+    var linkProgress: LinkProgress?
+    var linkTransport = ""
+    @ObservationIgnored var linkWatch: Task<Void, Never>?
+    @ObservationIgnored var linkActive = true
+    @ObservationIgnored var linkOperation: Task<Void, Never>?
+    @ObservationIgnored var linkSession = UUID()
+    @ObservationIgnored var legacyWatch = false
+    @ObservationIgnored var legacyReceipts = false
+    @ObservationIgnored var authorizationStopped = false
+    @ObservationIgnored var linkTimer: Task<Void, Never>?
+    @ObservationIgnored var linkWake: (() -> Void)?
+    private(set) var workspace: Workspace {
+        didSet {
+            let changedProfile = workspace.sample.source != oldValue.sample.source
+                || workspace.local.pairedID != oldValue.local.pairedID
+            if changedProfile {
+                endTradeEditor(previous: oldValue)
+            } else if case .entry(let key) = editor, (backgrounded || isLocked),
+                      oldValue.record(key: key) != workspace.record(key: key) {
+                endTradeEditor(previous: oldValue)
+            }
+            if changedProfile || prefs.useBiometrics != oldValue.local.optionsValue.useBiometrics
+                || prefs.privateFigures != oldValue.local.optionsValue.privateFigures {
+                lockFunds()
+            }
+        }
+    }
+    private(set) var day = DayBoundary(Date())
+    var tab: AppTab = .today {
+        didSet {
+            if oldValue != tab {
+                endTradeEditor()
+                invalidateAuthentication()
+            }
+        }
+    }
+    var path: [Screen] = [] {
+        didSet {
+            if oldValue != path {
+                taskFilter = nil
+                endTradeEditor()
+                invalidateAuthentication()
+                if oldValue.last == .funds && !prefs.useBiometrics { lockFunds() }
+            }
+            showMenu = false
+            clearUndo()
+            if path.isEmpty {
+                composing = false
+                journalSection = .overview
+            }
+        }
+    }
+    var showMenu = false
+    private(set) var editorSession = UUID()
+    var editor: Editor? {
+        didSet {
+            if oldValue != editor {
+                editorSession = UUID()
+                if authenticationID != nil { invalidateAuthentication() }
+            }
+        }
+    }
+    private func tradeEditor(in book: Workspace) -> Bool {
+        switch editor {
+        case .journal(.trades, _): return true
+        case .entry(let key): return book.record(key: key)?.section == .trades
+        default: return false
+        }
+    }
+    var editingTrade: Bool { tradeEditor(in: workspace) }
+    private func endTradeEditor(previous: Workspace? = nil) {
+        guard tradeEditor(in: previous ?? workspace) else { return }
+        editor = nil
+        actionSeed = nil
+    }
+    func resumeProtectedPage() {
+        // Reauthentication unlocks the existing route. Only an initial tab request navigates.
+        guard accessGranted, isRoot, tab != .journal, editor == nil else { return }
+        switchTab(.journal)
+    }
+    var composing = false
+    // The list and the window's drag recognizer must share the same visible rows.
+    var taskFilter: String?
+    var journalSection = JournalSection.overview
+    var holding = HoldingGroup.holding { didSet { if holding != oldValue { clearUndo() } } }
+    var message: String?
+    private(set) var undo: [String]?
+    @ObservationIgnored private var undoTimer: Task<Void, Never>?
+    let disk: LocalArchive
+    var catalog: Directory = .projects
+    var taskDraft: TaskDraft?
+    var selection: Set<String> = []
+    var isSelecting = false
+    var activePanel = false
+    var assistantOpen = false
+    // A press can temporarily cover an existing editor. Scene callbacks may
+    // arrive before the dock gets a chance to end that gesture.
+    private(set) var voiceResumesEditor = false
+    var voicePhase: VoicePhase = .inactive {
+        didSet {
+            if voicePhase == .inactive || voicePhase == .typing {
+                voiceResumesEditor = false
+            } else if oldValue == .typing {
+                voiceResumesEditor = true
+            }
+        }
+    }
+    var assistantInput = ""
+    var assistantReply: AssistantAnswer?
+    var assistantBusy = false
+    var assistantSession: [AssistantMessage] = []
+    var sourceText: String?
+    var readerKeys: [String] = []
+    var readerQuery: String?
+    var activeRecord: String?
+    var period = ReturnWindow.month
+    var search = ""
+    var journalFilter: JournalSection = .overview
+    // Never persist an identity grant or infer one from the visibility of amounts.
+    private(set) var accessGranted = false
+    private(set) var figuresRevealed = false
+    private var previewAccess = false
+    private var authenticationID: UUID?
+    private var backgrounded = false
+    var fundsUnlocked: Bool {
+        accessGranted || (isPreview && !prefs.useBiometrics && previewAccess)
+    }
+    func revealFigures() {
+        guard !backgrounded, !prefs.useBiometrics, prefs.privateFigures else { return }
+        figuresRevealed = true
+    }
+    func openPreviewFunds() {
+        guard !backgrounded, isPreview, !prefs.useBiometrics, path.last == .funds else { return }
+        previewAccess = true
+    }
+    func invalidateAuthentication() {
+        authenticationID = nil
+        protectedRequest = false
+    }
+    func lockFunds() {
+        invalidateAuthentication()
+        accessGranted = false
+        previewAccess = false
+        figuresRevealed = false
+    }
+    func fundsBackgrounded(_ value: Bool) {
+        backgrounded = value
+        if value { lockFunds() }
+    }
+    func beginAuthentication() -> UUID? {
+        guard !backgrounded, authenticationID == nil else { return nil }
+        let id = UUID()
+        authenticationID = id
+        return id
+    }
+    func authenticating(_ id: UUID) -> Bool { authenticationID == id && !backgrounded }
+    @discardableResult func finishAuthentication(_ id: UUID, success: Bool) -> Bool {
+        guard authenticating(id) else { return false }
+        authenticationID = nil
+        guard success else { lockFunds(); return false }
+        accessGranted = true
+        return true
+    }
+    var protectedRequest = false
+    var quoteBusy = false
+    var serviceIssue: String?
+    var receiptWaiting = false
+    @ObservationIgnored var lastPriceAttempt: Date?
+    var inTransfer = false
+    var toast: String?
+    var editingContext: String?
+    var metricTemplate: MetricForm?
+    var selectedProject: String?
+    var checkedProposal: Proposal?
+    var actionSeed: AssistantAnswer?
+    var folderReveal: FolderReveal?
+    var folderShortcut: FolderShortcut?
+    var drag: LiftState?
+    var hotspots: [String: CGRect] = [:]
+    var scrollRequest: String?
+    var closeRequest = UUID()
+    var lastIncoming: String?
+    var undoLocal: LocalEdits?
+    var undoTitle: String?
+    @ObservationIgnored var bannerTimer: Task<Void, Never>?
+    @ObservationIgnored var assistantJob: Task<Void, Never>?
+    @ObservationIgnored var reminderUpdate: ((Workspace) -> Void)?
+    @ObservationIgnored var pendingReminderTimer: Task<Void, Never>?
+    @ObservationIgnored var undoBoundary: LocalEdits?
+    @ObservationIgnored var testClock: Date?
+    enum VoicePhase { case inactive, held, recording, cancelled, typing }
+
+    convenience init() throws {
+        guard let url = Bundle.main.url(forResource: "Preview", withExtension: "json") else {
+            throw ChaoXiError.sample("找不到内置数据。")
+        }
+        let sample = try Snapshot.load(Data(contentsOf: url))
+        #if DEBUG && targetEnvironment(simulator)
+            let args = ProcessInfo.processInfo.arguments
+            let test = args.contains("-ChaoXiScreens")
+            let now = test ? DayBoundary.date(try DayBoundary(iso: sample.day).start + 9 * 3_600_000) : Date()
+            let archive = try LocalArchive.appData()
+            let syncFixture = test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-TestHomeSync")
+            try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
+            if test { testClock = now }
+            if syncFixture {
+                // Only an isolated simulator archive can display this offline test receipt.
+                workspace.local.link = LinkState(
+                    address: "https://example.invalid", enabled: true, device: "iPhone", epoch: "fixture",
+                    cursor: "one", rev: 1, next: 2, view: Data(), success: now, dirty: false, verified: 1)
+                linkProgress = LinkProgress(rev: 1, devices: [
+                    .init(id: "iPhone", role: "editor", presence: "online", verified: 1),
+                    .init(id: "家庭", role: "writer", presence: "online", verified: 1),
+                    .init(id: "工作", role: "writer", presence: "offline", verified: nil)
+                ])
+            }
+        #else
+            try self.init(sample: sample, archive: LocalArchive.appData(), now: Date())
+        #endif
+    }
+
+    init(sample: Snapshot, archive: LocalArchive, now: Date) throws {
+        disk = archive
+        let current = DayBoundary(now)
+        workspace = try archive.open(sample: sample, day: current)
+        day = current
+        restoreAssistantDraft()
+    }
+
+    func saveLink(_ next: Workspace) throws {
+        let changed = workspace.materialized() != next.materialized() || workspace.visibleOrder != next.visibleOrder
+        try disk.save(next.local)
+        try disk.verify(next.local)
+        workspace = next
+        if changed {
+            clearUndo()
+            repairRoutes()
+            scheduleReminders()
+        } else if undoBoundary != nil {
+            undoBoundary?.link = next.local.link
+            undoLocal?.link = next.local.link
+        }
+    }
+
+    func refreshDay(now: Date = Date()) { day = DayBoundary(testClock ?? now) }
+
+    // Commit the change first. A write error keeps both the old model and the editor.
+    @discardableResult
+    func update<T>(_ action: (inout Workspace) throws -> T) -> T? {
+        do {
+            var copy = workspace
+            let result = try disk.commit(&copy) { book in
+                book.orderingDay = day
+                let value = try action(&book)
+                if book.local.link != nil && book.local.link == workspace.local.link &&
+                    (book.mobileSnapshot() != workspace.mobileSnapshot() || book.visibleOrder != workspace.visibleOrder) {
+                    book.local.link?.dirty = true
+                }
+                return value
+            }
+            if workspace.local != copy.local {
+                undoLocal = nil
+                undoTitle = nil
+                undoBoundary = nil
+                if workspace.local.companyOrder == copy.local.companyOrder { clearUndo() }
+                let beforeAlerts = workspace.local.optionsValue.alerts
+                let updateAlerts = copy.local.optionsValue.alerts || beforeAlerts
+                workspace = copy
+                if copy.local.link?.enabled == true { linkWake?() }
+                if updateAlerts { scheduleReminders() }
+            }
+            return result
+        } catch {
+            message = error.localizedDescription
+            return nil
+        }
+    }
+
+    func openList(_ scope: TaskScope, adding: Bool = false) {
+        showMenu = false
+        tab = .tasks
+        let target: TaskScope = adding && scope == .list(.logbook) ? .list(.today) : scope
+        path = [.tasks(target)]
+        composing = adding
+    }
+
+    func openCompany(_ id: String, at section: JournalSection = .overview) {
+        showMenu = false
+        tab = .journal
+        journalSection = section
+        path = [.company(id)]
+    }
+
+    func newItem(now: Date = Date()) {
+        if showMenu {
+            showMenu = false
+            return
+        }
+        refreshDay(now: now)
+        if case .tasks(let scope) = path.last {
+            if scope == .list(.logbook) {
+                openList(.list(.today), adding: true)
+            } else {
+                composing = true
+            }
+            return
+        }
+        if case .record(let key) = path.last {
+            if let row = workspace.record(key: activeRecord ?? key) { editor = .journal(row.section, row.stockId) }
+            return
+        }
+        if path.last == .catalog {
+            editor = .group(catalog)
+            return
+        }
+        if path.last == .allRecords {
+            showMenu.toggle()
+            return
+        }
+        if path.last == .funds {
+            if fundsUnlocked {
+                editor = workspace.currentCash() == nil ? .cash : .movement
+            } else {
+                notice("请先验证身份")
+            }
+            return
+        }
+        if path.last == .studies {
+            editor = .study(nil)
+            return
+        }
+        if path.last == .tracking {
+            editor = .newCompany
+            return
+        }
+        if path.last == .proposals || path.last == .source {
+            openList(.list(.inbox), adding: true)
+            return
+        }
+
+        if tab == .today {
+            openList(.list(.today), adding: true)
+        } else if case .company(let id) = path.last, ![.overview, .index].contains(journalSection) {
+            editor = .journal(journalSection, id)
+        } else {
+            showMenu.toggle()
+        }
+    }
+
+    func reorder(_ offsets: IndexSet, _ target: Int) {
+        let previous = workspace.local.companyOrder
+        let group = holding
+        guard update({ $0.moveCompanies(group, from: offsets, to: target) }) == true else { return }
+        undoTimer?.cancel()
+        undo = previous
+        undoTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            self?.undo = nil
+        }
+    }
+
+    func clearUndo() {
+        undoTimer?.cancel()
+        undo = nil
+    }
+    func restoreOrder() {
+        guard let order = undo else { return }
+        if update({ state in
+            state.local.companyOrder = order
+            return true
+        }) == true {
+            clearUndo()
+        }
+    }
+}

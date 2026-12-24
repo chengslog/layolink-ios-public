@@ -1,0 +1,21 @@
+/* Approved white LayoLink icon. Leave the outer square intact for the iOS mask. */
+html, body { margin: 0; background: #fff; }
+.face { position: absolute; inset: 0; isolation: isolate; }
+.face img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.soft .face{background:linear-gradient(142deg,#fff 7%,#fdfdfd 31%,#f2f2f2 52%,#e6e6e7 79%,#f4f4f4 100%)}
+.soft .face:before,.soft .face:after{content:"";position:absolute;clip-path:var(--app-shape)}
+.soft .face:before{
+ inset:.72%;
+ background:
+ radial-gradient(ellipse 64% 56% at 94% 94%,rgba(255,255,255,.94) 0%,rgba(255,255,255,.09) 61%,transparent 92%),
+ radial-gradient(ellipse 71% 59% at 10% 6%,#fff 0%,#ffffffd9 43%,#ffffff00 96%),
+ linear-gradient(123deg,#fdfdfe 5%,#f6f6f6 28%,#fff 53%,#f1f2f3 83%,#f8f8f9 100%);
+}
+.soft .face:after{
+ inset:1.64%;
+ background:
+ radial-gradient(ellipse 83% 70% at 23% 14%,#fff 5%,#ffffff00 87%),
+ radial-gradient(ellipse 86% 80% at 55% 49%,#fff 28%,#ffffff8c 53%,#ffffff00 84%),
+ linear-gradient(138deg,#f6f7f7 0%,#fff 40%,#f9f9fa 51%,#f3f4f5 77%,#e9e9ea 95%,#fafafb 100%);
+}
+.soft .face img{z-index:2;mix-blend-mode:multiply}

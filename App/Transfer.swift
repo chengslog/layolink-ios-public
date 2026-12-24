@@ -1,0 +1,352 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct TransferView: View {
+    @Environment(AppStore.self) var app
+    @State private var fileKey = ""
+    @State private var showFiles = false
+    @State private var preview: TransferPreview?
+    @State private var file = false
+    @State private var export = false
+    @State private var document: LocalDocument?
+    @State private var command: Command?
+    enum Command: String, Identifiable {
+        case linkRecovery = "恢复上次自动同步删除前的副本并断开自动同步？"
+        case restore = "切回上一次替换前的备份？"
+        case empty = "从空白资料开始？"
+        case archive = "封存旧版待确认批次？"
+        case forget = "移除本机的离线文件密钥？"
+        var id: String { rawValue }
+        var description: String {
+            switch self {
+            case .restore, .linkRecovery: return "当前资料会保留为新的备份。连接需要重新核对。"
+            case .empty: return "仅切换这台 iPhone，不清除 NAS。当前资料会替换上一次本机备份。已有个人资料可直接配对，无需清空。"
+            case .archive: return "请先核对电脑上是否已收到这些修改，特别是交易。原资料和待传文件会单独保存在手机上。本机修改保留，旧批次不再自动重发。"
+            case .forget: return "请确认另有密钥副本。原加密文件不会删除，NAS 设备授权不受影响。"
+            }
+        }
+    }
+    private var book: Workspace { app.workspace }
+    private var paired: Bool { book.local.origin != nil }
+    private var waiting: Bool { app.hasUnconfirmedExchange }
+    private var busy: Bool { app.inTransfer || app.quoteBusy || app.linkBusy }
+    var body: some View {
+        SettingsShell("同步与数据") {
+            LinkSettings()
+            current
+            localFiles.disabled(linkLocked || busy)
+            if !waiting && !linkLocked {
+                OptionGroup("资料与备份") {
+                    SettingLink("house", .optionBlue, "从空白开始", "只在这台 iPhone 上建立独立资料") { command = .empty }
+                        .disabled(busy)
+                    if app.disk.hasLinkRecovery {
+                        SettingLink("History", .optionViolet, "恢复自动删除前的副本", "自动同步保持关闭，当前资料另存为备份") { command = .linkRecovery }
+                            .thinLine(true).disabled(busy)
+                    }
+                    if app.disk.hasBackup {
+                        SettingLink("History", .optionViolet, "恢复上次备份", "切换前保留当前资料") { command = .restore }
+                            .thinLine(true)
+                            .disabled(busy)
+                    }
+                }
+            } else {
+                Footnote(waiting ? "请先核对旧版待传批次。已收到电脑回执可在离线文件中导入。" : "暂停 NAS 同步并完成待传批次后，才能使用离线交换或切换资料。")
+            }
+        }
+        .allowsHitTesting(preview == nil)
+        .accessibilityHidden(preview != nil)
+        .overlay { if let preview { TransferDialog(proposal: preview, dismiss: dismiss, submit: proceed) } }
+        .onChange(of: app.closeRequest) { _, _ in if preview != nil && !busy { dismiss() } }
+        .onChange(of: preview?.id) { _, id in app.activePanel = id != nil }
+        .onAppear { showFiles = waiting }
+        .onDisappear {
+            fileKey = ""
+            app.inTransfer = false
+            app.activePanel = false
+        }
+        .alert(item: $command) { item in
+            Alert(
+                title: Text(item.rawValue), message: Text(item.description), primaryButton: .cancel(Text("取消")),
+                secondaryButton: .destructive(Text("继续"), action: { execute(item) }))
+        }
+        .fileImporter(isPresented: $file, allowedContentTypes: [.data]) { result in
+            do {
+                guard !linkLocked, !busy else { throw ChaoXiError.invalid("同步状态已变化，请重新选择文件。") }
+                let data = try LocalDocument.read(try result.get(), limit: 32 * 1024 * 1024 + 31)
+                let pairing = try keyOnly()
+                preview = try app.incoming(pairing.decode(data, direction: ExchangeFile.fromPC))
+            } catch { app.message = error.localizedDescription }
+        }
+        .fileExporter(isPresented: $export, document: document, contentType: .data, defaultFilename: "phone.cx") {
+            result in
+            if case .failure(let error) = result {
+                app.message = error.localizedDescription
+            } else {
+                app.notice("已导出加密文件，尚未写入电脑")
+            }
+            document = nil
+        }
+    }
+    var current: some View {
+        let last = app.prefs.lastSync.map {
+            DayBoundary.display(DayBoundary.timestamp($0), clock: true, full: true)
+        }
+        let status = app.isPreview ? "示例资料" : book.local.link != nil ? "本机资料" : paired ? "已关联离线文件" : "本机独立资料"
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Mark("layers13", 24, .sky)
+                Text(status).cx(18, .semibold)
+                Spacer()
+                if busy {
+                    ProgressView()
+                } else if let state = book.local.link {
+                    Text(state.waitingForFirst ? (state.pending == nil ? "NAS · 等待资料" : "NAS · 首次同步中") : "NAS · 第 \(state.rev) 批").cx(12).foregroundStyle(Color.muted)
+                } else if let base = book.local.origin {
+                    Text("第 \(base.seq) 批").cx(12).foregroundStyle(Color.muted)
+                }
+            }
+            HStack {
+                StatNumber("待办", String(book.allTasks.count))
+                StatNumber("项目", String(book.groups(.projects).count))
+                StatNumber("标的", String(book.allCompanies.filter { $0.hidden != true }.count))
+                StatNumber("记录", String(book.allRecords.count), align: .trailing)
+            }.padding(.top, 10).thinLine(true)
+            if book.local.link == nil, let last {
+                Text("上次导入 · " + last).cx(13).foregroundStyle(Color.muted)
+            }
+            if book.local.link == nil && paired && !waiting && book.hasUnsyncedChanges {
+                Text("有本机修改待回传").cx(13, .medium).foregroundStyle(Color.action)
+            }
+        }.padding(16).plate()
+    }
+    private var linkLocked: Bool { book.local.link?.enabled == true || book.local.link?.pending != nil }
+    private var localFiles: some View {
+        OptionGroup("离线文件", badge: linkLocked ? "NAS 同步中已暂停" : nil) {
+            Button {
+                showFiles.toggle()
+            } label: {
+                SettingRow("lock", .optionSlate, "加密文件交换", waiting ? "有旧版待确认批次" : "可选，仅用于手工导入和导出") {
+                    Mark(showFiles ? "ChevronDown" : "ChevronRight", 14, .fog)
+                }
+            }.cxID("sync.files")
+            if showFiles {
+                VStack(alignment: .leading, spacing: 12) {
+                    PasswordEntry("电脑生成的离线密钥", $fileKey, "64 位十六进制，已保存可留空")
+                    HStack {
+                        PanelButton("保存密钥", primary: false) { saveKey() }.disabled(fileKey.trimmed.isEmpty)
+                        Button("移除密钥") { command = .forget }.cx(13).foregroundStyle(Color.danger).hitArea()
+                    }
+                    SettingLink("import18", .optionBlue, "导入电脑文件", "选择电脑导出的加密 .cx 文件") { file = true }
+                    if paired && (!waiting || app.disk.outboxExists) {
+                        SettingLink("share19", .optionViolet, waiting ? "导出旧版待传文件" : "导出手机修改",
+                                    "保存为 phone.cx，仍需电脑端核对") { exportFile() }
+                    }
+                    if waiting {
+                        Button("核对后封存旧版待传批次") { command = .archive }
+                            .cx(14, .medium).foregroundStyle(Color.action).hitArea()
+                    }
+                }.padding(.bottom, 14)
+            }
+        }
+    }
+    private func keyOnly() throws -> Pairing {
+        let key = fileKey.trimmed.isEmpty ? try Secret.pairing.read() : fileKey
+        _ = try Pairing.material(key)
+        return Pairing(key: key)
+    }
+    private func saveKey() {
+        do {
+            let key = try keyOnly().key
+            try Secret.pairing.save(key)
+            fileKey = ""
+            app.notice("离线密钥已保存到本机")
+        } catch { app.message = error.localizedDescription }
+    }
+    private func exportFile() {
+        do {
+            guard !linkLocked && !busy else { return }
+            let packet = try app.disk.outbox() ?? book.outgoing()
+            guard packet.profile == book.local.pairedID, packet.sender == book.local.phoneID else {
+                throw ChaoXiError.invalid("待传文件与本机工作区不符，已保留原文件。")
+            }
+            document = LocalDocument(try keyOnly().seal(packet))
+            export = true
+        } catch { app.message = error.localizedDescription }
+    }
+    func dismiss() {
+        preview = nil
+        app.activePanel = false
+    }
+    func proceed(_ choices: [String: Reconcile.Choice]) {
+        guard let preview, !busy, !linkLocked else { return }
+        do {
+            app.inTransfer = true
+            defer { app.inTransfer = false }
+            try app.applyTransfer(preview, choices: choices)
+            dismiss()
+        } catch { app.message = error.localizedDescription }
+    }
+    func execute(_ action: Command) {
+        guard !busy && !linkLocked else { return }
+        guard !waiting || action == .archive || action == .forget else { return }
+        do {
+            switch action {
+            case .linkRecovery: app.restoreBackup(linkRecovery: true)
+            case .restore: app.restoreBackup()
+            case .empty:
+                if app.alreadyBlankWithBackup {
+                    app.message = "本机已是空白，原备份仍在。可直接配对，或选择「恢复上次备份」查看原资料。"
+                    return
+                }
+                var state = book
+                try state.resetToEmpty(now: app.now)
+                try app.replaceData(state, backUp: true)
+                app.reportLink("本机已切换为空白资料，原资料已备份。现在可直接配对。")
+                app.notice("空白资料已就绪，原资料已备份")
+            case .archive:
+                try app.archiveUnconfirmedExchange()
+                showFiles = false
+                app.notice("旧批次已单独封存，本机资料保留")
+            case .forget:
+                try Secret.pairing.save("")
+                fileKey = ""
+                app.notice("离线密钥已移除")
+            }
+        } catch { app.message = error.localizedDescription }
+    }
+}
+
+struct TransferDialog: View {
+    @Environment(AppStore.self) var app
+    let proposal: TransferPreview
+    let dismiss: () -> Void
+    let submit: ([String: Reconcile.Choice]) -> Void
+    @State private var choices: [String: Reconcile.Choice] = [:]
+    @State private var showRows = false
+    var title: String {
+        proposal.first ? "首次读取" : "核对思源更新"
+    }
+    var label: String { proposal.first ? "备份并切换" : "确认读取" }
+    var body: some View {
+        let file = proposal.file
+        let data = file.snapshot
+        Floating(
+            title, icon: "layers13", sub: "思源 · 第 \(data.seq) 批", width: 368,
+            dismiss: { if !app.inTransfer { dismiss() } },
+            content: {
+                VStack(alignment: .leading, spacing: 12) {
+                    if proposal.first {
+                        Text("将备份本机现有资料，切换到思源中的内容。不会合并示例资料。").cx(14, .medium).lineSpacing(3)
+                        let stats: [(String, Int)] = [
+                            ("待办", data.things.tasks.count),
+                            ("项目", data.things.projects.count),
+                            ("区域", data.things.areas.count),
+                            ("标签", data.things.tags.count),
+                            ("标的", data.journal.stocks.count),
+                            ("手记", data.journal.entries.count + data.journal.articles.count),
+                        ]
+                        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+                        LazyVGrid(columns: cols, spacing: 8) {
+                            ForEach(stats, id: \.0) { label, count in
+                                VStack(spacing: 3) {
+                                    Text(label).cx(11).foregroundStyle(Color.muted)
+                                    Text("\(count)").cx(16, .bold).monospacedDigit().foregroundStyle(Color.ink)
+                                }
+                                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                                .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous)
+                                        .stroke(Color.hair, lineWidth: 0.7)
+                                }
+                            }
+                        }
+                    } else {
+                        if let summary = proposal.summary {
+                            Button {
+                                showRows.toggle()
+                            } label: {
+                                HStack {
+                                    Text(summary.caption).cx(14, .medium).foregroundStyle(Color.action)
+                                    Spacer()
+                                    Mark(showRows ? "ChevronDown" : "ChevronRight", 14)
+                                }.frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            if showRows {
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    ForEach(summary.rows) { row in
+                                        let style = changeBadgeStyle(row.action)
+                                        HStack(spacing: 6) {
+                                            StatusTag(text: row.action, tint: style.0, background: style.1)
+                                            Text(row.kind).cx(12).foregroundStyle(Color.muted)
+                                            if row.containsTrade && app.isLocked {
+                                                Button("显示交易金额") { app.revealFigures() }.cx(14).hitArea()
+                                            } else {
+                                                Text(row.title).cx(14).lineLimit(3)
+                                            }
+                                        }.padding(.vertical, 9).flexStart().thinLine()
+                                    }
+                                }
+                            }
+                        }
+                        if proposal.orderChanged { Text("包含公司顺序调整").cx(13).foregroundStyle(Color.muted) }
+                    }
+                    if !proposal.conflicts.isEmpty {
+                        FieldCaption("双端都有修改 · 已选择 \(choices.count) / \(proposal.conflicts.count)")
+                        if hiddenTradeConflict {
+                            Button("显示金额并核对交易冲突") { app.revealFigures() }.cx(14).hitArea()
+                        }
+                        ForEach(proposal.conflicts.filter { !app.isLocked || !$0.containsTrade }) { row in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.group + " · " + row.title).cx(14, .semibold).lineLimit(3)
+                                conflict(row, .local, row.local)
+                                conflict(row, .remote, row.remote)
+                            }.padding(12).background(
+                                Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                            ).overlay {
+                                RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                                    .stroke(Color.hair, lineWidth: 0.7)
+                            }
+                        }
+                    }
+                    if app.inTransfer { ProgressView().frame(maxWidth: .infinity) }
+                }.padding(.horizontal, 4)
+            },
+            footer: {
+                HStack {
+                    PanelButton("取消", primary: false) { dismiss() }.disabled(app.inTransfer)
+                    PanelButton(label) { submit(choices) }
+                        .disabled(app.inTransfer || hiddenTradeConflict || choices.count != proposal.conflicts.count).cxID("sync.confirm")
+                }
+            })
+    }
+    private var hiddenTradeConflict: Bool {
+        app.isLocked && proposal.conflicts.contains(where: { $0.containsTrade })
+    }
+    private func changeBadgeStyle(_ action: String) -> (Color, Color) {
+        if action == "删除" { return (.danger, .surfaceDanger) }
+        if action == "修改" { return (Color.auxiliary, Color.auxiliary.opacity(0.11)) }
+        return (.action, .surfaceTint)
+    }
+    func conflict(_ row: Reconcile.Difference, _ pick: Reconcile.Choice, _ value: String) -> some View {
+        let selected = choices[row.id] == pick
+        return Button {
+            choices[row.id] = pick
+        } label: {
+            HStack(spacing: 8) {
+                Mark(selected ? "CircleCheck" : "circle", 18, selected ? .sky : .fog)
+                Text((pick == .local ? "手机　" : "思源　") + value).cx(13, selected ? .medium : .regular)
+                    .foregroundStyle(selected ? Color.ink : Color.deep).flexStart()
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8).frame(minHeight: 44)
+            .background(
+                selected ? Color.surfaceTint : Color.surfaceCardTop.opacity(0.75),
+                in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous)
+                    .stroke(selected ? Color.borderAccent : Color.hair, lineWidth: 0.8)
+            }
+            .contentShape(Rectangle())
+        }
+    }
+}

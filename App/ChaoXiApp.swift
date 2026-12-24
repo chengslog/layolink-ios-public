@@ -1,0 +1,418 @@
+import Combine
+import LocalAuthentication
+import SwiftUI
+
+@main
+struct ChaoXiApp: App {
+    var body: some Scene {
+        WindowGroup {
+            StartView()
+                .tint(Color.action)
+                .preferredColorScheme(.light)
+                .environment(\.locale, Locale(identifier: "zh_CN"))
+                .environment(\.timeZone, DayBoundary.calendar.timeZone)
+        }
+    }
+}
+
+struct StartView: View {
+    @State private var updates = PhoneUpdates()
+    @State private var app: AppStore?
+    @State private var error: String?
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        Group {
+            if let app {
+                RootView().environment(app).environment(updates).environment(\.cxLargerText, app.prefs.largerText)
+                    .sheet(isPresented: $updates.showing, onDismiss: updates.postpone) {
+                        if let item = updates.release { UpdateSheet(item: item) }
+                    }
+                    .environment(\.cxSmallerText, app.prefs.smallerText == true)
+                    .onOpenURL { url in open(url, with: app) }
+                    .task { await refresh(app) }
+                    .onChange(of: app.tab) { _, _ in app.scheduleLink(immediate: true) }
+                    .onChange(of: app.path) { _, _ in app.scheduleLink(immediate: true) }
+                    .onChange(of: app.workspace.local.link?.enabled) { _, enabled in
+                        guard app.testClock == nil else { return }
+                        app.stopLinkWatch()
+                        if enabled == true { app.resumeLink() }
+                    }
+            } else if let error {
+                ContentUnavailableView {
+                    Label("暂时无法打开叠应", systemImage: "externaldrive.badge.exclamationmark")
+                } description: {
+                    Text(error + "\n已保留原文件。")
+                } actions: {
+                    Button("重试") { start() }
+                }
+            } else {
+                VStack(spacing: 14) {
+                    Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
+                        .frame(height: 20).opacity(0.72)
+                    ProgressView()
+                }.task { start() }
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            guard let app else { return }
+            if phase == .active {
+                app.fundsBackgrounded(false)
+                app.refreshDay()
+                Task { await refresh(app) }
+            } else {
+                app.drag = nil
+                if phase == .background {
+                    if app.assistantOpen { app.hideAssistant() }
+                    if app.path.last == .funds { app.editor = nil }
+                    app.finishLink()
+                    app.fundsBackgrounded(true)
+                    if let draft = app.taskDraft, draft.hasChanges {
+                        let scope = app.activeScope ?? .list(.today)
+                        app.stash(draft, key: draft.existing ? "edit:" + draft.id : "new:" + scope.key)
+                    }
+                }
+            }
+        }
+        .onReceive(Timer.publish(every: 25, on: .main, in: .common).autoconnect()) { _ in
+            if phase == .active { app?.scheduleLink() }
+        }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            guard let app, phase == .active, app.testClock == nil else { return }
+            Task { await updates.check(app) }
+            app.refreshDay()
+            if app.prefs.updatePrices && app.prefs.hasPriceService && app.canRefresh {
+                let interval = TimeInterval(min(1440, max(5, app.prefs.refreshInterval ?? 15)) * 60)
+                if app.now.timeIntervalSince(app.prefs.lastPrices ?? .distantPast) >= interval {
+                    Task { await app.requestPrices(silent: true) }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in app?.refreshDay() }
+        .onReceive(NotificationCenter.default.publisher(for: .cxOpenTask)) { event in
+            guard let app, let key = event.object as? String, app.workspace.task(key) != nil else { return }
+            app.openList(.list(.today))
+            app.editTask(key)
+        }
+    }
+    private func start() {
+        do {
+            let model = try AppStore()
+            model.reminderUpdate = { book in Task { await PhoneAlerts.shared.refresh(book) } }
+            PhoneAlerts.shared.attach()
+            QuickIntentRoute.current = model
+            QuickIntentRoute.handlePending()
+            model.linkWake = { [weak model] in model?.scheduleLink() }
+            app = model
+        } catch { self.error = error.localizedDescription }
+    }
+    private func refresh(_ app: AppStore) async {
+        guard app.testClock == nil else { return }
+        app.resumeLink()
+        Task { await updates.check(app) }
+        await app.refreshServices()
+    }
+    private func open(_ url: URL, with app: AppStore) {
+        guard url.scheme == "chaoxi", let u = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            let title = u.queryItems?.first(where: { $0.name == "title" })?.value?.nonempty
+        else { return }
+        let source = u.queryItems?.first(where: { $0.name == "block" })?.value?.blockReference
+        let proposal = Proposal(
+            title: String(title.prefix(120)), rows: [.init(title: String(title.prefix(1800)), blockId: source)],
+            source: "外部草稿")
+        if app.update({ w in
+            w.pending.insert(proposal, at: 0)
+            return true
+        }) == true {
+            app.notice("已存入「从思源创建」的待办草稿")
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppStore.self) private var app
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var voice = VoiceInput()
+    @State private var dockEdge = HomeDockEdge()
+    @State private var edgeShift: CGFloat = 0
+    @State private var keyboard = false
+    private var editing: Bool { app.composing || app.taskDraft != nil }
+    private var displayDock: Bool {
+        if editing || app.isSelecting || app.activePanel || app.editor != nil { return false }
+        if app.path.last == .funds && !app.fundsUnlocked { return false }
+        if app.assistantOpen { return true }
+        switch app.path.last {
+        case .advanced, .transfer, .service, .rates, .privacy, .recycle: return false
+        default: return true
+        }
+    }
+    private var canReturn: Bool {
+        !app.path.isEmpty && !app.assistantOpen && !app.showMenu && app.editor == nil
+            && !app.activePanel && !editing && !app.isSelecting && app.folderReveal == nil
+            && app.drag == nil && app.message == nil && phase == .active && !lockedPage
+    }
+    private var lockedPage: Bool {
+        guard app.prefs.useBiometrics && !app.accessGranted else { return false }
+        if app.editingTrade { return true }
+        switch app.path.last {
+        case .funds, .record, .company, .allRecords, .studies, .rates, .tracking, .recycle, .transfer: return true
+        default: return app.tab == .journal
+        }
+    }
+    var body: some View {
+        @Bindable var model = app
+        GeometryReader { g in
+            let dock = DockLayout(safeArea: g.safeAreaInsets.bottom, keyboard: keyboard,
+                                  assistant: app.assistantReservesSpace, systemTabs: DockLayout.hasSystemGlass)
+            let extra = keyboard ? CGFloat(0) : g.safeAreaInsets.bottom
+            let height = g.size.height + extra
+            ZStack(alignment: .bottom) {
+                Horizon(tab: app.tab, detail: !app.path.isEmpty)
+                if lockedPage {
+                    LockedPage().frame(maxHeight: .infinity)
+                } else {
+                    layers(width: g.size.width, height: height, dock: dock)
+                        .accessibilityHidden(phase != .active)
+                    if app.showMenu {
+                        Color.surfaceMask.ignoresSafeArea()
+                            .contentShape(Rectangle()).onTapGesture { app.showMenu = false }
+                            .accessibilityHidden(true).transition(.opacity).zIndex(7)
+                    }
+                    if displayDock {
+                        VStack(spacing: 10) {
+                            if app.assistantOpen && (app.toast != nil || app.undo != nil) {
+                                NoticeBar()
+                            }
+                            ActionDock(voice: voice, dock: dock).padding(.horizontal, DockLayout.sideInset)
+                        }.padding(.bottom, dock.bottom).zIndex(8)
+                    }
+                    if let reveal = app.folderReveal {
+                        FolderTray(reveal: reveal).zIndex(35)
+                    }
+                    if app.drag != nil { LiftFeedback().allowsHitTesting(false).zIndex(12) }
+                    if !app.showMenu && !(displayDock && app.assistantOpen) && (app.toast != nil || app.undo != nil) {
+                        let barHeight = app.isRoot ? dock.homeHeight : DockLayout.height
+                        NoticeBar().padding(.bottom, displayDock ? dock.bottom + barHeight + 10 : dock.editorBottom + 6)
+                            .zIndex(30)
+                    }
+                }
+                // A locked trade retains only its editor state. RecordEditor removes all sensitive controls.
+                if let editor = app.editor, !lockedPage || app.editingTrade {
+                    EditorScene(editor: editor).id(app.editorSession).zIndex(20)
+                        .allowsHitTesting(!lockedPage && phase == .active)
+                        .accessibilityHidden(lockedPage || phase != .active)
+                }
+                if phase != .active && (app.prefs.privateFigures || app.prefs.useBiometrics || app.path.last == .funds) {
+                    ZStack {
+                        Color.surfaceSoft
+                        VStack(spacing: 18) {
+                            Mark("lock", 28, .action)
+                                .frame(width: 68, height: 68)
+                                .background(Color.surfaceCardTop.opacity(0.78), in: Circle())
+                                .overlay { Circle().stroke(Color.borderHighlight, lineWidth: 1) }
+                                .shadow(color: Color.shadowCool.opacity(0.10), radius: 14, y: 6)
+                            Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
+                                .frame(height: 16).opacity(0.38)
+                        }
+                    }
+                    .ignoresSafeArea().zIndex(50)
+                }
+            }
+            .frame(width: g.size.width, height: height, alignment: .bottom)
+            .environment(\.cxBottom, dock.editorBottom)
+            .environment(\.cxPageMargin, PageSpacing.sideMargin(width: g.size.width))
+            .environment(\.homeDockEdge, dockEdge)
+            .coordinateSpace(name: "app")
+            .targetFrame("window")
+            .background {
+                if !lockedPage && phase == .active { ReorderSensor(dock: dock) }
+            }
+            .onPreferenceChange(RowPositions.self) { positions in
+                if app.hotspots != positions { app.hotspots = positions }
+                if let reveal = app.folderReveal, positions[reveal.key] == nil { app.folderReveal = nil }
+            }
+            .onChange(of: phase) { _, phase in
+                if phase != .active { app.folderReveal = nil; app.drag = nil }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: app.showMenu)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: app.editor != nil)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.23), value: app.toast != nil)
+            .tint(Color.sky).foregroundStyle(Color.ink)
+            .font(.system(size: 15)).buttonStyle(.plain)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboard = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboard = false
+        }
+        .onChange(of: phase) { _, p in
+            if p != .active {
+                voice.cancel()
+                if app.voicePhase != .typing && app.assistantOpen { app.hideAssistant() }
+            }
+        }
+        .onChange(of: canReturn) { _, enabled in if !enabled { edgeShift = 0 } }
+        .onChange(of: app.path) { _, _ in edgeShift = 0 }
+        .onChange(of: app.protectedRequest) { _, requested in
+            guard requested, app.protectedRequest else { return }
+            app.protectedRequest = false
+            guard let request = app.beginAuthentication() else { return }
+            Task {
+                if await app.authorizeFunds(request) { app.resumeProtectedPage() }
+            }
+        }
+        .alert("叠应", isPresented: Binding(get: { app.message != nil }, set: { if !$0 { app.message = nil } })) {
+            Button("知道了", role: .cancel) { app.message = nil }
+        } message: {
+            Text(model.message ?? "")
+        }
+    }
+    @ViewBuilder func layers(width: CGFloat, height: CGFloat, dock: DockLayout) -> some View {
+        let reserveEditor = app.assistantReservesSpace
+        let homeLayout = DockLayout.home(bottom: dock.bottom, assistant: reserveEditor, barHeight: dock.homeHeight)
+        let floating = displayDock || app.editor != nil || app.taskDraft?.existing == true || app.activePanel
+        let detail = DockLayout.detail(
+            bottom: floating ? dock.bottom : dock.editorBottom, floating: floating,
+            assistant: reserveEditor, editing: editing || app.isSelecting)
+        ZStack(alignment: .topLeading) {
+            ForEach(AppTab.allCases) { tab in
+                if tab == app.tab {
+                    home(tab)
+                        .environment(\.cxScrollTail, homeLayout.tail)
+                        .frame(width: width, height: max(0, height - homeLayout.reserved), alignment: .top)
+                        .accessibilityElement(children: app.path.isEmpty ? .contain : .ignore)
+                        .opacity(app.path.isEmpty || edgeShift > 0 && app.path.count == 1 ? 1 : 0)
+                        .allowsHitTesting(app.path.isEmpty && !app.assistantOpen && !app.showMenu)
+                        .accessibilityHidden(!app.path.isEmpty || app.editor != nil || app.showMenu)
+                }
+            }
+            ForEach(Array(app.path.enumerated()), id: \.offset) { index, page in
+                let active = index == app.path.count - 1
+                let margin = active ? detail.reserved : 0
+                let covered = active && (app.editor != nil || app.showMenu)
+                let visible = active || (index == app.path.count - 2 && edgeShift > 0)
+                screen(page)
+                    .environment(\.cxActivePage, active)
+                    .environment(\.cxScrollTail, active ? detail.tail : DockLayout.contentInset(bottom: dock.bottom))
+                    .frame(width: width, height: max(0, height - margin), alignment: .top)
+                    .frame(width: width, height: height, alignment: .top)
+                    .background { Horizon(tab: app.tab, detail: true) }
+                    // Keep earlier screens mounted for back navigation, but never
+                    // expose their controls or text in the active screen's AX tree.
+                    .accessibilityElement(children: active && !covered ? .contain : .ignore)
+                    .opacity(visible ? 1 : 0)
+                    .allowsHitTesting(active && !app.assistantOpen && !app.showMenu)
+                    .accessibilityHidden(!active || covered)
+                    .offset(x: active ? edgeShift : 0)
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                    .id(page)
+            }
+            if app.assistantOpen {
+                Color.clear.contentShape(Rectangle()).onTapGesture {
+                    // Keep intercepting background touches during a hold.
+                    guard app.voicePhase == .typing else { return }
+                    voice.cancel()
+                    app.hideAssistant()
+                }
+                .frame(width: width, height: height)
+            }
+        }.frame(width: width, height: height, alignment: .topLeading)
+            .environment(\.cxCanReturn, canReturn)
+            .background {
+                // Observe a pan from behind the page so taps on checkboxes and Back
+                // still reach their buttons, including when they start near the edge.
+                TouchReader(
+                    active: canReturn,
+                    acceptsSlide: { point in
+                        !displayDock || app.hotspots["dock.plus"]?.contains(point) != true
+                    },
+                    onBack: { distance, speed, state in
+                        if state == .began || state == .changed {
+                            edgeShift = min(width, max(0, distance))
+                        } else {
+                            let leave = canReturn && state == .ended
+                                && BackSwipe.finishes(distance: distance, speed: speed, width: width)
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.17)) {
+                                if leave { app.back() }
+                                edgeShift = 0
+                            }
+                        }
+                    }
+                ).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.21), value: app.path.count)
+    }
+    @ViewBuilder private func home(_ tab: AppTab) -> some View {
+        switch tab {
+        case .today: TaskPage(scope: .list(.today), embeddedHome: true)
+        case .tasks: TaskDirectoryView()
+        case .journal: PortfolioView()
+        }
+    }
+    @ViewBuilder private func screen(_ screen: Screen) -> some View {
+        switch screen {
+        case .tasks(let scope): TaskPage(scope: scope)
+        case .catalog: CatalogView()
+        case .company(let id): CompanyView(stockID: id)
+        case .record(let key): ReaderView(recordKey: key)
+        case .proposals: ProposalList()
+        case .source: SourceCapture()
+        case .allRecords: AllRecordsView()
+        case .funds: FundsView()
+        case .settings: PreferenceView()
+        case .advanced: AdvancedView()
+        case .transfer: TransferView()
+        case .service: ServiceView()
+        case .rates: RatesView()
+        case .tracking: TrackingView()
+        case .studies: StudiesView()
+        case .recycle: RecycleView()
+        case .privacy: PrivacyView()
+        }
+    }
+}
+
+struct LockedPage: View {
+    @Environment(AppStore.self) var app
+    var body: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Mark("lock", 28, .sky)
+                .frame(width: 68, height: 68)
+                .background(Color.surfaceCardTop.opacity(0.84), in: Circle())
+                .overlay { Circle().stroke(Color.borderHighlight, lineWidth: 1) }
+                .shadow(color: Color.shadowCool.opacity(0.10), radius: 14, y: 6)
+            VStack(spacing: 6) {
+                Text("投资手记已锁定").cx(18, .semibold).foregroundStyle(Color.ink)
+                Text("使用面容 ID 或设备密码解锁投资手记").cx(13).foregroundStyle(Color.muted)
+            }
+            Button { app.protectedRequest = true } label: {
+                Text("验证身份").cx(15, .semibold).frame(width: 168, height: 45)
+            }.buttonStyle(CapsuleActionStyle())
+                .padding(.top, 4)
+            Button("回到今天") { app.switchTab(.today) }.cx(14, .medium).foregroundStyle(Color.action).hitArea()
+            Spacer()
+            Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
+                .frame(height: 15).opacity(0.32).padding(.bottom, 22)
+        }.frame(maxWidth: .infinity)
+    }
+}
+struct NoticeBar: View {
+    @Environment(AppStore.self) var app
+    var body: some View {
+        let canUndo = app.undo != nil || app.undoLocal != nil
+        HStack(spacing: 10) {
+            Mark(canUndo ? "Undo2" : "CircleCheck", 16, .sky)
+            Text(app.undo != nil ? "公司顺序已更新" : app.toast ?? "").cx(13, .medium).lineLimit(2)
+            if app.undo != nil {
+                Button("撤销") { app.restoreOrder() }.cx(14, .semibold).foregroundStyle(Color.sky).hitArea().cxID(
+                    "undo.order")
+            } else if app.undoLocal != nil {
+                Button("撤销") { app.restoreLast() }.cx(14, .semibold).foregroundStyle(Color.sky).hitArea().cxID(
+                    "undo")
+            }
+        }.frame(minHeight: 44).padding(.horizontal, 16).glassBar().padding(.horizontal, 14)
+            .transition(.opacity).accessibilityElement(children: .contain)
+    }
+}

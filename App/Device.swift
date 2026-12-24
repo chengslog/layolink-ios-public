@@ -1,0 +1,293 @@
+import AVFoundation
+import AppIntents
+import LocalAuthentication
+import Observation
+import Security
+import Speech
+import SwiftUI
+import UserNotifications
+
+enum Secret: String {
+    case linkToken, pairing, modelKey, priceKey
+    private var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "chaoxi") + ".credentials",
+            kSecAttrAccount as String: rawValue,
+            kSecAttrSynchronizable as String: false,
+        ]
+    }
+    func read() throws -> String {
+        var fields = query
+        fields[kSecReturnData as String] = true
+        fields[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(fields as CFDictionary, &result)
+        if status == errSecItemNotFound { return "" }
+        guard status == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8)
+        else {
+            throw ChaoXiError.invalid("钥匙串暂不可用，请解锁设备后再试。")
+        }
+        return value
+    }
+    func save(_ text: String) throws {
+        if text.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw ChaoXiError.invalid("无法移除钥匙串中的授权。")
+            }
+            return
+        }
+        let attrs: [String: Any] = [
+            kSecValueData as String: Data(text.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            item.merge(attrs) { _, b in b }
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        if status != errSecSuccess { throw ChaoXiError.invalid("无法把授权保存到本机钥匙串。") }
+    }
+}
+
+extension Notification.Name {
+    static let cxOpenTask = Notification.Name("ChaoXiOpenTask")
+}
+final class PhoneAlerts: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = PhoneAlerts()
+    func attach() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+    func request() async throws -> Bool {
+        try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+    }
+    func refresh(_ book: Workspace) async {
+        let center = UNUserNotificationCenter.current()
+        let ours = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("cx.") }
+        if Task.isCancelled { return }
+        center.removePendingNotificationRequests(withIdentifiers: ours)
+        guard book.local.optionsValue.alerts, book.sample.source != "preview-only" else { return }
+        let now = DayBoundary.timestamp(Date())
+        let rows = book.allTasks.filter { $0.status == "todo" && ($0.reminder ?? 0) > now }.sorted {
+            ($0.reminder ?? 0) < ($1.reminder ?? 0)
+        }
+        for item in rows.prefix(60) {
+            guard let time = item.reminder, !Task.isCancelled else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "叠应 · 待办"
+            content.body = item.title
+            content.sound = .default
+            content.userInfo = ["task": item.id]
+            var date = DayBoundary.calendar.dateComponents(
+                [.year, .month, .day, .hour, .minute, .second], from: DayBoundary.date(time))
+            date.timeZone = DayBoundary.calendar.timeZone
+            let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
+            try? await center.add(
+                UNNotificationRequest(identifier: "cx." + item.id, content: content, trigger: trigger))
+        }
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions
+    { [.banner, .sound] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse)
+        async
+    {
+        guard let key = response.notification.request.content.userInfo["task"] as? String else { return }
+        await MainActor.run { NotificationCenter.default.post(name: .cxOpenTask, object: key) }
+    }
+}
+
+@MainActor
+@Observable
+final class VoiceInput {
+    var transcript = ""
+    private var capture = VoiceCapture()
+    var meter: VoiceMeter? { capture.meter }
+    private var activated = false
+    private var ended = false
+    private var status = "正在准备"
+    var releaseHint: String { status == "正在准备" ? "没听清，请再试一次" : status }
+    var hint: String { live ? "正在听" : status }
+    var live: Bool { meter != nil }
+    private var generation = UUID()
+    // Never retain an audio graph across captures or a media services reset.
+    @ObservationIgnored private var engine: AVAudioEngine?
+    @ObservationIgnored private var recognizer: SFSpeechRecognizer?
+    @ObservationIgnored private var job: SFSpeechRecognitionTask?
+    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
+    @ObservationIgnored private var tappedInput: AVAudioInputNode?
+
+    static func authorize() async -> Bool {
+        let speech: Bool = await withCheckedContinuation { c in
+            SFSpeechRecognizer.requestAuthorization { status in c.resume(returning: status == .authorized) }
+        }
+        guard speech else { return false }
+        let mic: Bool = await withCheckedContinuation { c in
+            AVAudioApplication.requestRecordPermission { ok in c.resume(returning: ok) }
+        }
+        return mic
+    }
+    func begin(enabled: Bool) {
+        cancel()
+        status = enabled ? "正在准备" : "未启用听写，松开打字"
+        guard enabled else { return }
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+            AVAudioApplication.shared.recordPermission == .granted
+        else {
+            status = "请在设置中授权语音"
+            return
+        }
+        guard let device = SFSpeechRecognizer(locale: Locale(identifier: "zh_CN")), device.isAvailable,
+            device.supportsOnDeviceRecognition
+        else {
+            status = "本机普通话听写不可用"
+            return
+        }
+        let token = generation
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: [])
+            try session.setActive(true)
+            activated = true
+            guard session.isInputAvailable else { throw ChaoXiError.invalid("没有可用的麦克风。") }
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            req.requiresOnDeviceRecognition = true
+            request = req
+            recognizer = device
+            let engine = AVAudioEngine()
+            self.engine = engine
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.channelCount > 0 && format.sampleRate > 0 else { throw ChaoXiError.invalid("没有可用的麦克风。") }
+            job = device.recognitionTask(with: req) { [weak self] value, error in
+                let text = value?.bestTranscription.formattedString
+                let failed = error != nil
+                let final = value?.isFinal == true
+                Task { @MainActor in
+                    guard let self, self.generation == token, !self.ended else { return }
+                    if let text = text?.nonempty { self.transcript = text }
+                    if failed || final {
+                        self.ended = true
+                        self.status = failed ? "听写中断" : "听写结束"
+                        self.stopCapture()
+                    }
+                }
+            }
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+                req.append(buffer)
+                guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+                var sum: Float = 0
+                for i in stride(from: 0, to: Int(buffer.frameLength), by: 4) { sum += channel[i] * channel[i] }
+                let amplitude = min(1, Double((sum * 4 / Float(buffer.frameLength)).squareRoot()) * 15)
+                Task { @MainActor in
+                    self?.capture.receive(amplitude, from: token, at: .now)
+                }
+            }
+            tappedInput = input
+            engine.prepare()
+            try engine.start()
+            capture.start(token)
+        } catch {
+            cancel()
+            status = "录音暂不可用"
+        }
+    }
+    private func stopCapture() {
+        capture.stop()
+        if let engine, engine.isRunning { engine.stop() }
+        // Avoid requesting a new input node from an invalidated audio graph.
+        tappedInput?.removeTap(onBus: 0)
+        tappedInput = nil
+        engine = nil
+        request?.endAudio()
+        request = nil
+        if activated {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            activated = false
+        }
+    }
+    func interrupt() {
+        guard activated || job != nil else { return }
+        let partial = transcript
+        cancel()
+        transcript = partial
+        status = "听写中断"
+    }
+    // End capture in the release event. Only recognition gets a bounded grace period.
+    func endCapture() -> UUID {
+        stopCapture()
+        return generation
+    }
+    func finish(_ token: UUID) async -> String? {
+        guard generation == token else { return nil }
+        if job != nil && !ended { try? await Task.sleep(for: .milliseconds(400)) }
+        guard generation == token else { return nil }
+        let result = transcript
+        cancel()
+        return result
+    }
+    func cancel() {
+        generation = UUID()
+        stopCapture()
+        job?.cancel()
+        job = nil
+        recognizer = nil
+        ended = false
+        transcript = ""
+        status = "正在准备"
+    }
+}
+
+extension AppStore {
+    func authorizeFunds(_ request: UUID) async -> Bool {
+        guard authenticating(request) else { return false }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            finishAuthentication(request, success: false)
+            message = "请先在 iPhone 设置设备密码或面容 ID。"
+            return false
+        }
+        do {
+            let result = try await context.evaluatePolicy(
+                .deviceOwnerAuthentication, localizedReason: "验证身份以打开叠应的投资数据")
+            return finishAuthentication(request, success: result && !Task.isCancelled)
+        } catch { return finishAuthentication(request, success: false) }
+    }
+}
+
+@MainActor enum QuickIntentRoute {
+    static weak var current: AppStore?
+    static var pending: String?
+    static func handlePending() {
+        guard let app = current, let title = pending else { return }
+        pending = nil
+        let proposal = Proposal(title: title, rows: [.init(title: title)], source: "快捷指令")
+        if app.update({ w in
+            w.pending.insert(proposal, at: 0)
+            return true
+        }) == true && app.taskDraft == nil && app.editor == nil {
+            app.editor = .proposal(proposal.id)
+        }
+    }
+}
+struct CaptureIntent: AppIntent {
+    static var title: LocalizedStringResource = "在叠应中记录待办"
+    static var openAppWhenRun: Bool = true
+    @Parameter(title: "待办内容") var titleText: String
+    @MainActor func perform() async throws -> some IntentResult {
+        QuickIntentRoute.pending = try titleText.required("待办标题", limit: 1800)
+        QuickIntentRoute.handlePending()
+        return .result()
+    }
+}
+struct ChaoXiShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: CaptureIntent(), phrases: ["在\(.applicationName)里记待办", "用\(.applicationName)记录任务"],
+            shortTitle: "记录待办", systemImageName: "checklist")
+    }
+}

@@ -1,0 +1,136 @@
+#!/bin/bash
+# This script never uploads source code, changes a signing team or touches an existing simulator.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ "$(uname -s)" != Darwin ]] || ! command -v xcodebuild >/dev/null; then
+  echo "Full iOS verification requires a Mac with Xcode and an installed iOS simulator." >&2
+  exit 2
+fi
+if [[ $# -gt 0 ]]; then
+  out="$1"
+  mkdir -p "$out"
+  out="$(cd "$out" && pwd -P)"
+else
+  mkdir -p "$PWD/Build"
+  out="$(mktemp -d "$PWD/Build/check.XXXXXXXX")"
+fi
+if [[ -e "$out/result.xcresult" || -e "$out/evidence" ]]; then
+  echo "Use an empty output directory to keep previous results intact." >&2
+  exit 2
+fi
+mkdir -p "$out/evidence"
+echo "Saving evidence in $out/evidence"
+xcodebuild -version | tee "$out/evidence/xcode.txt"
+xcrun --sdk iphoneos --show-sdk-version | tee "$out/evidence/ios-sdk.txt"
+status=0
+check_project() (
+  set -e
+  node Tools/icon.cjs --check || exit 1
+  plutil -lint ChaoXi.xcodeproj/project.pbxproj || exit 1
+  plutil -convert json -o "$out/project.json" ChaoXi.xcodeproj/project.pbxproj || exit 1
+  python3 -B Tools/verify-project.py "$out/project.json" | tee "$out/evidence/project.txt"
+)
+check_project || exit 1
+python3 -B Tools/check-public.py
+python3 -B Tools/check-appearance.py
+python3 -B Tools/test-helpers.py
+common=(-project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug)
+build_device() {
+  local app="$out/device/Build/Products/Debug-iphoneos/ChaoXi.app"
+  xcodebuild "${common[@]}" -destination 'generic/platform=iOS' \
+    -derivedDataPath "$out/device" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
+    2>&1 | tee "$out/evidence/device-build.log" || return 1
+  [[ -d "$app" ]] || return 1
+  if ! python3 -B Tools/package-device.py "$app" "$out/evidence/LayoLink-unsigned.ipa" \
+       2>&1 | tee "$out/evidence/device-package.txt"; then
+    # Keep a failed archive out of the delivery folder. Preserve the unsigned
+    # device build for offline diagnostics without requesting another Mac run.
+    if [[ -f "$out/evidence/LayoLink-unsigned.ipa" ]]; then
+      mv "$out/evidence/LayoLink-unsigned.ipa" "$out/rejected.ipa" || return 1
+    fi
+    if [[ ! -e "$app/embedded.mobileprovision" && ! -e "$app/_CodeSignature" ]]; then
+      ditto -c -k --norsrc --keepParent "$app" "$out/evidence/unsigned-app-diagnostic.zip"
+    fi
+    return 1
+  fi
+}
+if [[ "${CHAOXI_DEVICE_ONLY:-false}" == true ]]; then
+  build_device || exit 1
+  echo "PASS   Unsigned iPhone package only. Simulator tests were not requested."
+  exit 0
+fi
+# Check the complete app against the actual Apple SDK before booting a simulator.
+xcrun --sdk iphoneos swiftc -parse-as-library -typecheck -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -DDEBUG -module-name ChaoXi \
+  Core/*.swift App/*.swift 2>&1 | tee "$out/evidence/ios-types.log"
+xcodebuild -project ChaoXi.xcodeproj -list -json > "$out/evidence/targets.json"
+xcrun --sdk macosx swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+  -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -whole-module-optimization -num-threads 3 Core/*.swift Validation/main.swift \
+  -o "$out/validate" 2>&1 | tee "$out/evidence/domain-build.log"
+mkdir -m 700 "$out/interop"
+node Tools/interop.cjs send "$out/interop"
+CHAOXI_INTEROP="$out/interop" "$out/validate" "$PWD" | tee "$out/evidence/domain.txt"
+node Tools/interop.cjs receive "$out/interop" | tee "$out/evidence/interop.txt"
+
+# Compile the iPhone build without an Apple account or developer certificate.
+pair="$(xcrun simctl list -j | python3 -B Tools/simulator.py)"
+read -r kind runtime <<< "$pair"
+echo "$kind $runtime" | tee "$out/evidence/runtime.txt"
+device="$(xcrun simctl create "ChaoXi-Test-$$" "$kind" "$runtime")"
+if ! [[ "$device" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+  echo "Unexpected simulator identifier." >&2
+  exit 1
+fi
+cleanup() {
+  xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+  xcrun simctl delete "$device" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+xcrun simctl boot "$device"
+xcrun simctl status_bar "$device" override --time "9:41" --batteryLevel 100 --batteryState charged --wifiBars 3 --cellularBars 4 || true
+build_device || exit 1
+xcrun simctl bootstatus "$device" -b
+# Reuse only this run's test build, with the same scheme, SDK and destination.
+simulator=("${common[@]}" -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$out/simulator")
+xcodebuild "${simulator[@]}" build-for-testing 2>&1 | tee "$out/evidence/simulator-build.log"
+# Keep a screenshot of the actual app even if the UI test runner cannot start.
+app="$out/simulator/Build/Products/Debug-iphonesimulator/ChaoXi.app"
+if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
+   xcrun simctl launch "$device" com.chengslog.chaoxi -ChaoXiScreens -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN; then
+  sleep 2
+  xcrun simctl io "$device" screenshot "$out/evidence/Launch.png" || true
+  xcrun simctl terminate "$device" com.chengslog.chaoxi || true
+  # Record the unmodified simulator Home Screen after installation for visual review.
+  sleep 2
+  xcrun simctl io "$device" screenshot "$out/evidence/HomeScreen.png" || true
+fi
+selection=(-parallel-testing-enabled NO)
+if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
+  for test in testMobileSyncReceipts testUpdateCheckWithoutPairing testAreaCardStartsBelowGroupAndSavesOnDismissal testChecklistLiftAndCancel \
+    testDismissCardToOriginalRow testDPickerDragDoesNotReorder testDProjectCardPreservesHeaderAndNote testFigureSettingJumpDoesNotToggle \
+    testInvestmentMarketAndVisibility testInvestmentSearchAndTradeRevision testSourceAndPlans \
+    testSPrivateTradeAndFundsAreSeparate testTradeReviewAfterBackgroundRelock testVoiceReleaseAndCancelWithoutMicrophone; do
+    selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
+  done
+fi
+xcodebuild "${simulator[@]}" "${selection[@]}" \
+  -resultBundlePath "$out/result.xcresult" test-without-building \
+  2>&1 | tee "$out/evidence/simulator.log" || status=$?
+container="$(xcrun simctl get_app_container "$device" com.chengslog.chaoxi data 2>/dev/null || true)"
+if [[ -n "$container" && -f "$container/tmp/cx-lift-test.log" ]]; then
+  cp "$container/tmp/cx-lift-test.log" "$out/evidence/lift.log"
+fi
+if [[ -d "$out/result.xcresult" ]]; then
+  xcrun xcresulttool get test-results summary --path "$out/result.xcresult" \
+      > "$out/evidence/tests.json" || echo "Read the test summary in result.xcresult." >&2
+  xcrun xcresulttool export attachments --path "$out/result.xcresult" \
+      --output-path "$out/evidence/screens" || echo "Open the result bundle in Xcode for attachments." >&2
+fi
+if [[ $status -ne 0 ]]; then exit "$status"; fi
+if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
+  python3 -B Tools/check-results.py "$out/evidence" "${selection[@]:2}"
+  echo "PASS   Unsigned iOS build and targeted update regression"
+  exit 0
+fi
+python3 -B Tools/check-results.py "$out/evidence"
+echo "PASS   Unsigned iOS build and simulator checks"

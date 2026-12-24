@@ -1,0 +1,68 @@
+name: LayoLink iPhone 构建与测试
+on:
+  workflow_dispatch:
+    inputs:
+      quick_check:
+        description: Linux only - check icons, helpers and Swift syntax (no IPA or UI tests, overrides all other options)
+        required: false
+        type: boolean
+        default: false
+      device_only:
+        description: Build and validate only the unsigned iPhone package
+        required: false
+        type: boolean
+        default: false
+      update_regression:
+        description: Targeted UI tests
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    if: inputs.quick_check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check icons, validation helpers and Swift syntax without Apple SDKs
+        run: |
+          node Tools/icon.cjs --check
+          python3 -B Tools/check-public.py
+          python3 -B Tools/check-appearance.py
+          python3 -B Tools/test-helpers.py
+          swiftc -frontend -parse -target arm64-apple-ios17.0 Core/*.swift App/*.swift
+          swiftc -frontend -parse -target arm64-apple-ios17.0 UITests/*.swift
+          swiftc -frontend -parse Validation/main.swift
+
+  verify:
+    if: ${{ !inputs.quick_check }}
+    # Targeted runs took about 12 minutes and the full suite took 22 minutes.
+    runs-on: macos-26
+    timeout-minutes: ${{ inputs.device_only && 5 || inputs.update_regression && 18 || 30 }}
+    steps:
+      - name: Check out the iPhone project
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify local Shortcuts template and signing tool availability
+        run: |
+          python3 -B Tools/refresh-shortcut.py "$RUNNER_TEMP/Daily.unsigned.shortcut"
+          plutil -lint "$RUNNER_TEMP/Daily.unsigned.shortcut"
+          shortcuts sign --help
+      - name: Build and verify the selected iPhone target
+        timeout-minutes: ${{ inputs.device_only && 4 || inputs.update_regression && 16 || 27 }}
+        env:
+          CHAOXI_DEVICE_ONLY: ${{ inputs.device_only && 'true' || 'false' }}
+          CHAOXI_UPDATE_REGRESSION: ${{ inputs.update_regression && 'true' || 'false' }}
+        run: bash Tools/check-mac.sh "$RUNNER_TEMP/check"
+      - name: Save only the validated unsigned device package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: LayoLink-unsigned
+          path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 1

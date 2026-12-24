@@ -1,0 +1,189 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
+    import CryptoKit
+#endif
+
+struct HTTPResult {
+    let data: Data
+    let status: Int
+    func checked() throws -> Data {
+        switch status {
+        case 200...299: return data
+        case 401, 403: throw ChaoXiError.invalid("服务拒绝访问，请在设置中核对授权。")
+        case 404: throw ChaoXiError.invalid("服务地址或接口不存在，请核对 HTTPS 根地址。")
+        case 409, 412: throw ChaoXiError.invalid("远端内容已更改，请先刷新并处理冲突。")
+        case 429: throw ChaoXiError.invalid("请求过于频繁，请稍后再试。")
+        case 300...399: throw ChaoXiError.invalid("服务要求重定向，请填写最终的 HTTPS 地址。")
+        default: throw ChaoXiError.invalid("服务暂不可用（HTTP \(status)）。")
+        }
+    }
+}
+
+final class HTTPSClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let shared = HTTPSClient()
+    static func address(_ text: String, allowQuery: Bool = false) throws -> URL {
+        guard let url = URL(string: text.trimmed), url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+            url.user == nil, url.password == nil, url.fragment == nil, allowQuery || url.query == nil
+        else {
+            throw ChaoXiError.invalid("请输入 HTTPS 地址，账号和密钥请单独填写。")
+        }
+        return url
+    }
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+    func perform(_ request: URLRequest, limit: Int = 2_000_000) async throws -> HTTPResult {
+        guard request.url?.scheme?.lowercased() == "https" else { throw ChaoXiError.invalid("需要安全连接。") }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 35
+        config.timeoutIntervalForResource = 90
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let payload: Data
+        let response: URLResponse
+        #if os(iOS) || os(macOS)
+            let pair = try await session.bytes(for: request)
+            response = pair.1
+            guard response.expectedContentLength <= Int64(limit) else { throw ChaoXiError.invalid("文件超过接收限制。") }
+            var buffer = Data()
+            for try await byte in pair.0 {
+                guard buffer.count < limit else {
+                    pair.0.task.cancel()
+                    throw ChaoXiError.invalid("文件过大，已停止读取。")
+                }
+                buffer.append(byte)
+            }
+            payload = buffer
+        #else
+            (payload, response) = try await session.data(for: request)
+        #endif
+        guard let result = response as? HTTPURLResponse, payload.count <= limit else {
+            throw ChaoXiError.invalid("响应不完整。")
+        }
+        return HTTPResult(data: payload, status: result.statusCode)
+    }
+}
+
+/// The offline file key is independent of the NAS device token.
+struct Pairing {
+    let key: String
+    static func material(_ hex: String) throws -> Data {
+        let value = hex.filter { !$0.isWhitespace }
+        guard value.utf8.count == 64, value.count == 64, value.allSatisfy(\.isHexDigit) else {
+            throw ChaoXiError.invalid("请填写电脑生成的 64 位配对密钥。")
+        }
+        var bytes = Data()
+        var p = value.startIndex
+        while p != value.endIndex {
+            let end = value.index(p, offsetBy: 2)
+            guard let byte = UInt8(value[p..<end], radix: 16) else { throw ChaoXiError.invalid("无效的配对密钥。") }
+            bytes.append(byte)
+            p = end
+        }
+        return bytes
+    }
+    #if canImport(CryptoKit)
+        func seal(_ file: ExchangeFile) throws -> Data {
+            try file.validate(direction: file.direction)
+            let bytes = try JSONEncoder().encode(file)
+            guard bytes.count <= 32 * 1024 * 1024 else { throw ChaoXiError.invalid("单次同步超过 32 MB。") }
+            let secret = SymmetricKey(data: try Self.material(key))
+            let cipher = try AES.GCM.seal(bytes, using: secret, authenticating: Data(file.direction.utf8))
+            guard let combined = cipher.combined else { throw ChaoXiError.invalid("暂时无法打包同步文件。") }
+            return Data("CX1".utf8) + combined
+        }
+        func decode(_ bytes: Data, direction: String) throws -> ExchangeFile {
+            guard bytes.count > 31, bytes.count <= 32 * 1024 * 1024 + 31, bytes.starts(with: Data("CX1".utf8))
+            else { throw ChaoXiError.invalid("同步文件格式无效。") }
+            let secret = SymmetricKey(data: try Self.material(key))
+            let data: Data
+            do {
+                let sealed = try AES.GCM.SealedBox(combined: Data(bytes.dropFirst(3)))
+                data = try AES.GCM.open(sealed, using: secret, authenticating: Data(direction.utf8))
+            } catch { throw ChaoXiError.invalid("无法验证文件，请检查密钥和所选目录。") }
+            let file = try JSONDecoder().decode(ExchangeFile.self, from: data)
+            try file.validate(direction: direction)
+            return file
+        }
+    #endif
+}
+
+struct PriceFeed: Codable {
+    var asOf: String
+    var market: [String: Quote]
+    var rates: [String: Double]?
+    var periods: [String]?
+    var curves: [[Double]]?
+    var valuations: [String: [MeasurementPoint]]?
+    var rateDay: String?
+    func apply(to workspace: inout Workspace, now: Date = Date()) throws {
+        guard DayBoundary.stamp(asOf) != nil, asOf >= (workspace.sample.feeds.asOf ?? ""),
+            asOf <= DayBoundary.iso(now)
+        else { throw ChaoXiError.invalid("收到过期或未来的行情。") }
+        guard
+            market.allSatisfy({ id, q in
+                guard let c = workspace.company(id) else { return false }
+                return q.code == c.code && q.stockId == id && q.market == c.market && q.currency == c.currency
+                    && q.hasValidIndex && q.last.isFinite && q.last > 0 && q.change.isFinite
+                    && q.last - q.change > 0 && DayBoundary.stamp(q.asOf) != nil && q.asOf <= asOf
+                    && q.asOf >= (workspace.quote(id)?.asOf ?? "") && q.curve.allSatisfy { $0.isFinite && $0 >= 0 }
+            })
+        else { throw ChaoXiError.invalid("行情标的、币种或日期不符，未覆盖旧行情。") }
+        if let periods {
+            guard periods.count == 4,
+                periods.allSatisfy({ s in
+                    s.range(of: "^[+−-]?[0-9]{1,6}(\\.[0-9]{1,4})?%$", options: .regularExpression) != nil
+                })
+            else { throw ChaoXiError.invalid("周期收益率格式不正确。") }
+        }
+        if let curves,
+            curves.count != 4
+                || !curves.allSatisfy({ $0.count <= 12000 && $0.count > 1 && $0.allSatisfy(\.isFinite) })
+        {
+            throw ChaoXiError.invalid("曲线数据无效。")
+        }
+        if let valuations {
+            let etfs = Set(workspace.allCompanies.filter(\.isETF).map(\.id))
+            for (key, series) in valuations {
+                let parts = key.split(separator: "|", maxSplits: 1)
+                guard parts.count == 2, etfs.contains(String(parts[0])), !String(parts[1]).trimmed.isEmpty,
+                    !series.isEmpty, series.count <= 12000, Set(series.map(\.date)).count == series.count,
+                    series.allSatisfy({ $0.value.isFinite && DayBoundary.stamp($0.date) != nil && $0.date <= asOf })
+                else {
+                    throw ChaoXiError.invalid("估值序列含有未知标的、无效或重复日期。")
+                }
+            }
+        }
+        if let rates {
+            let day = rateDay ?? asOf
+            guard day <= asOf, day >= (workspace.local.optionsValue.rateDate ?? ""), !rates.isEmpty else {
+                throw ChaoXiError.invalid("参考汇率日期无效或已过期。")
+            }
+            try workspace.updateRates(rates, date: day)
+        }
+        workspace.sample.feeds.asOf = asOf
+        workspace.sample.feeds.market.merge(market) { _, new in new }
+        if let valuations { workspace.sample.feeds.valuations = valuations }
+        workspace.sample.feeds.periods = periods
+        workspace.sample.feeds.curves = curves
+        workspace.local.optionsValue.lastPrices = now
+    }
+    static func load(from url: String, token: String) async throws -> Self {
+        var r = URLRequest(url: try HTTPSClient.address(url))
+        if !token.isEmpty { r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        let result = try await HTTPSClient.shared.perform(r, limit: 16 * 1024 * 1024)
+        return try JSONDecoder().decode(Self.self, from: result.checked())
+    }
+}

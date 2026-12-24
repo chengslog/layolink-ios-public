@@ -1,0 +1,587 @@
+import SwiftUI
+
+enum TaskPanel: Equatable {
+    case filter, time, deadline, tags, more, repeatRule, detail
+    case check(String)
+    case search
+    case owner, bulkMore, bulkTime, bulkMove, bulkTags
+    case project
+    case stage(String)
+    case heading(String?)
+    case scheduleAll(String?)
+    case removeHeading(String)
+    case result(String)
+}
+enum TaskField: Hashable {
+    case title, notes
+    case check(String)
+}
+
+// Each task page resolves its own anchors. They survive the removal of drag
+// targets during editing and cannot be overwritten by a page underneath it.
+struct TaskCardAnchors: PreferenceKey {
+    enum Region: Hashable { case header, context, section, row, entry }
+    typealias Value = [Region: Anchor<CGRect>]
+    static var defaultValue: Value { [:] }
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+    }
+}
+extension View {
+    func taskAnchor(_ region: TaskCardAnchors.Region, when enabled: Bool = true) -> some View {
+        anchorPreference(key: TaskCardAnchors.self, value: .bounds) { enabled ? [region: $0] : [:] }
+    }
+    func taskSectionAnchor(_ group: TaskBucket, editingID: String?, clipped: Bool) -> some View {
+        let selected = editingID != nil && group.rows.contains { $0.id == editingID }
+        return taskAnchor(.section, when: selected).opacity(selected && clipped ? 0 : 1)
+    }
+}
+
+struct TaskPage: View {
+    @Environment(AppStore.self) var app
+    @Environment(\.cxBottom) var bottom
+    @Environment(\.accessibilityReduceMotion) var reduceCardMotion
+    let scope: TaskScope
+    var embeddedHome = false
+    @State var panel: TaskPanel?
+    var filter: String? {
+        get { !embeddedHome && active ? app.taskFilter : nil }
+        nonmutating set { if !embeddedHome && active { app.taskFilter = newValue } }
+    }
+    @State var exposed = Set<String>()
+    @State var revealedTask: String?
+    @State var moving: TodoItem?
+    @State var showDetail = false
+    @State var searchTerm = ""
+    @State var draftHeading = ""
+    @State var stageCondition = ""
+    @State var stageResult = ""
+    @State var replaceDate = false
+    @State var newTiming = Date()
+    @State var tagsChanged = Set<String>()
+    @State var bodyHeight: CGFloat = 160
+    @State var listHeight: CGFloat?
+    @State var clippedSection = false
+    @State var closingCard = false
+    @State private var eveningTarget: String?
+    @FocusState var focus: TaskField?
+    var book: Workspace { app.workspace }
+    var active: Bool { embeddedHome ? (app.isRoot && app.tab == .today) : app.activeScope == scope }
+    var editing: Bool { active && app.taskDraft != nil }
+    private var adding: TaskDraft? {
+        guard active, let draft = app.taskDraft, !draft.existing else { return nil }
+        return draft
+    }
+    var kind: Directory? {
+        if case .directory(let kind, _) = scope { return kind }
+        return nil
+    }
+    var folder: GroupItem? {
+        if case .directory(let k, let id) = scope { return book.group(k, id: id) }
+        return nil
+    }
+    var title: String { book.title(for: scope) }
+    var layoutIcon: String? {
+        if case .list(let list) = scope { return list.artwork.0 }
+        if let folder, let kind { return folder.icon(kind) }
+        return nil
+    }
+    var buckets: [TaskBucket] { book.buckets(scope, day: app.day, filter: filter, adding: adding) }
+    var isProject: Bool { kind == .projects }
+    var selectedToday: Bool { scope == .list(.today) }
+    private var planning: Bool { scope == .list(.upcoming) }
+    var pick: Bool { app.isSelecting && active }
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ScrollViewReader { proxy in
+                Group {
+                    if embeddedHome {
+                        TodayView(openRow: openRow, quickSchedule: quickSchedule, clippedSection: clippedSection)
+                    } else {
+                        listPage(proxy)
+                    }
+                }
+                // Keep the list viewport stable as the floating controls give way to the card.
+                .targetFrame(active ? "task.list" : "unused")
+                .frame(height: editing ? listHeight : nil, alignment: .top)
+                .allowsHitTesting(!editing && panel == nil)
+                .accessibilityHidden(editing || panel != nil)
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
+                .onChange(of: eveningTarget) { _, target in
+                    guard let target, active else { return }
+                    eveningTarget = nil
+                    withAnimation(reduceCardMotion ? nil : .easeInOut(duration: 0.24)) {
+                        proxy.scrollTo("evening-row:" + target, anchor: .center)
+                    }
+                }
+            }
+            .overlayPreferenceValue(TaskCardAnchors.self) { anchors in
+                if active, let draft = app.taskDraft, draft.existing || anchors[.entry] != nil || embeddedHome {
+                    editingSurface(draft, anchors: anchors)
+                        .opacity(closingCard ? 0 : 1)
+                        .allowsHitTesting(!closingCard)
+                        .transition(.opacity).zIndex(1)
+                }
+            }
+            if active {
+                if pick && !editing { operations(bulk: true) }
+                if let panel { board(panel).zIndex(3) }
+            }
+        }
+        .onChange(of: app.folderShortcut, initial: true) { _, request in
+            guard active, let request, request.scope == scope else { return }
+            app.folderShortcut = nil
+            draftHeading = ""
+            panel = .heading(nil)
+        }
+        .onChange(of: app.composing, initial: true) { _, on in
+            if active && on && app.taskDraft == nil { app.startTask(in: scope) }
+        }
+        .onChange(of: app.taskDraft?.id, initial: true) { _, id in
+            guard active else { return }
+            showDetail = false
+            closingCard = false
+            searchTerm = ""
+            moving = nil
+            guard id != nil else {
+                focus = nil
+                clippedSection = false
+                listHeight = nil
+                bodyHeight = 160
+                return
+            }
+            if app.composing { listHeight = nil }
+        }
+        .onChange(of: app.closeRequest) { _, _ in if active && panel != nil && app.editor == nil { closeBoard() } }
+        .onChange(of: panel) { _, new in
+            if active {
+                app.activePanel = new != nil
+                if new != nil { focus = nil }
+            }
+        }
+        .onChange(of: active) { _, on in if !on { panel = nil } }
+        .onChange(of: app.editingContext, initial: true) { _, id in
+            if active, let id, let row = book.task(id) {
+                app.editingContext = nil
+                quickSchedule(row)
+            }
+        }
+        .onChange(of: app.workspace.local.latestChangeID) { _, _ in
+            if active {
+                filter = nil
+                exposed = []
+                revealedTask = nil
+                app.selection = app.selection.filter { book.task($0) != nil }
+            }
+        }
+        .animation(.easeOut(duration: 0.17), value: panel)
+        .animation(.easeOut(duration: 0.18), value: pick)
+    }
+    private func listPage(_ reader: ScrollViewProxy) -> some View {
+        VStack(spacing: 0) {
+            header.taskAnchor(.header)
+            GeometryReader { space in
+                listBody(reader, height: space.size.height)
+            }
+        }.accessibilityElement(children: .contain).cxID("page." + scope.key)
+    }
+
+    private func listBody(_ reader: ScrollViewProxy, height: CGFloat) -> some View {
+        let groups = buckets
+        let entryHeight = TaskCardLayout.entryHeight(body: bodyHeight, available: height - bottom)
+        // Keep real stages and the plan timeline available as drop targets.
+        let hasStages = isProject && groups.contains { $0.id != "none" || $0.doneCount > 0 }
+        let noRows = !hasStages && !planning && adding == nil && groups.allSatisfy { $0.rows.isEmpty }
+            && !(isProject && app.drag?.source == .insert)
+        let empty = noRows ? NoRows(
+            title: filter == nil ? "这里还没有待办" : "没有符合条件的待办",
+            caption: scope == .list(.logbook) ? "完成的待办会按日期归档" : nil,
+            icon: layoutIcon ?? "yes",
+            actionTitle: filter == nil ? nil : "清除筛选",
+            action: filter == nil ? nil : { filter = nil }) : nil
+        return ResultScroll(empty: empty, tail: pick ? 89 : max(18, adding == nil ? 0 : bottom)) {
+            VStack(alignment: .leading, spacing: 0) {
+                if pick {
+                    listControls
+                } else if folder != nil {
+                    VStack(alignment: .leading, spacing: 0) { folderControls }
+                        .taskAnchor(.context)
+                }
+                let currentStage = isProject ? groups.firstIndex { !$0.rows.isEmpty } : nil
+                let first = groups.firstIndex { $0.isVisible(project: isProject) }
+                ForEach(Array(groups.enumerated()), id: \.element.id) { number, group in
+                    if !noRows && group.isVisible(project: isProject) {
+                        section(group, index: number, first: number == first,
+                                currentStage: currentStage, entryHeight: entryHeight)
+                            .makesRoom(for: .heading(group.id), section: true)
+                            .targetFrame(isProject && active ? "block:" + RowAnchor.heading(group.id).key : "unused")
+                    }
+                }
+                if app.drag?.openingSpace == true { Color.clear.frame(height: LiftState.insertionHeight) }
+            }.background {
+                if (isProject || planning) && active { InsertScroller(app: app) }
+            }
+        }.targetFrame(active && (isProject || planning) ? "insertion.viewport" : "unused")
+            .task(id: revealKey(groups, height: height, card: entryHeight)) {
+                guard adding != nil, groups.contains(where: { $0.entryIndex != nil }) else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                reader.scrollTo("task.entry.reveal")
+            }
+    }
+    private func revealKey(_ groups: [TaskBucket], height: CGFloat, card: CGFloat) -> String {
+        guard let draft = adding, let group = groups.first(where: { $0.entryIndex != nil }) else { return "" }
+        return "\(draft.id)-\(group.id)-\(group.entryIndex ?? 0)-\(Int(height))-\(Int(card))"
+    }
+
+    private func entrySlot(_ height: CGFloat) -> some View {
+        Color.clear.frame(height: height)
+            .taskAnchor(.entry)
+            .padding(.top, TaskCardLayout.groupGap).padding(.bottom, 8)
+            // The reader targets the label and the card together without an extra gap.
+            .padding(.top, 58).id("task.entry.reveal").padding(.top, -58)
+            .accessibilityHidden(true)
+    }
+    @ViewBuilder private var header: some View {
+        if pick {
+            HStack {
+                if let icon = layoutIcon { Mark(icon, 22, selectedToday ? .solar : .sky) }
+                Text(title).cx(21, .bold).lineLimit(1)
+                Text("已选 \(app.selection.count)").cx(12).foregroundStyle(Color.muted)
+                Spacer()
+                Button { finishBatch() } label: {
+                    Text("完成").cx(14, .semibold).padding(.horizontal, 17).frame(height: 37)
+                }.buttonStyle(CapsuleActionStyle()).cxID("selection.done")
+            }.padding(.horizontal, 17).frame(minHeight: 55)
+        } else if let folder, let kind {
+            HStack(spacing: 10) {
+                Back().padding(.trailing, -5)
+                let value = book.progress(scope, day: app.day)
+                if isProject {
+                    Ring(ratio: value.ratio, size: 39, label: true)
+                } else {
+                    FolderBadge(kind: kind, item: folder)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(folder.name).cx(21, .bold).lineLimit(1).minimumScaleFactor(0.73)
+                        .accessibilityAddTraits(.isHeader).cxID("folder.title")
+                    if isProject {
+                        let overdue = (folder.deadline ?? Int64.max) < app.day.next && (folder.status ?? "active") == "active"
+                        ProjectHintLine(
+                            area: book.projectArea(folder),
+                            deadline: book.projectDeadline(folder, day: app.day),
+                            overdue: overdue)
+                    } else {
+                        Text(kind.rawValue + " · \(value.total-value.done) 待办").cx(12).monospacedDigit()
+                            .foregroundStyle(Color.muted).lineLimit(1)
+                    }
+                }.flexStart()
+                Button {
+                    panel = .project
+                } label: {
+                    Mark("more", 19, .action).circleButton(39)
+                }
+                .accessibilityLabel(kind.rawValue + "操作").cxID("folder.menu")
+            }.padding(.leading, 4).padding(.trailing, 13).frame(minHeight: 56)
+        } else {
+            Heading(title, icon: layoutIcon) { filterButton }
+        }
+    }
+    private var filterButton: some View {
+        let activeFilter = filter != nil
+        return Button { panel = .filter } label: {
+            HStack(spacing: 5) {
+                Text(filterName).cx(13, activeFilter ? .semibold : .regular)
+                    .foregroundStyle(activeFilter ? Color.sky : Color.muted)
+                    .lineLimit(1).truncationMode(.middle)
+                Mark("ChevronDown", 11, activeFilter ? .sky : .muted)
+            }
+            .padding(.horizontal, activeFilter ? 10 : 0)
+            .frame(minHeight: 30)
+            .background(activeFilter ? Color.surfaceTint : Color.clear, in: Capsule())
+            .frame(maxWidth: 148, alignment: .trailing).hitArea()
+        }.accessibilityLabel("筛选").accessibilityValue(filterName).cxID("filter")
+    }
+    private var listControls: some View {
+        HStack {
+            Button("全选") {
+                app.selection = Set(buckets.flatMap { $0.rows.map(\.id) })
+            }.cx(14, .medium).foregroundStyle(Color.sky).hitArea()
+            Spacer()
+            Button("清空选择") { app.selection = [] }.cx(14, .medium).foregroundStyle(Color.muted).hitArea()
+        }
+        .padding(.horizontal, 12).frame(minHeight: 38)
+        .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
+        .padding(.bottom, 8)
+    }
+    var filterOptions: [(String, String)] {
+        var rows = [("", "全部"), ("direct", "未分配项目"), ("no-tag", "无标签")]
+        rows += book.groups(.projects).map { ("project:" + $0.id, $0.name) }
+        rows += book.groups(.areas).map { ("area:" + $0.id, $0.name) }
+        rows += book.groups(.tags).map { ("tag:" + $0.id, book.directoryLabel(.tags, $0)) }
+        return rows
+    }
+    var filterName: String { filterOptions.first { $0.0 == filter }?.1 ?? "全部" }
+    @ViewBuilder private var folderControls: some View {
+        if let folder, let kind {
+            if let notes = folder.notes?.nonempty ?? folder.goal?.title.nonempty {
+                Button { app.editor = .editGroup(kind, folder.id) } label: {
+                    Text(notes).cx(14).foregroundStyle(Color.muted).lineSpacing(4)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        .flexStart()
+                        .padding(.leading, 11.5)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.sky.opacity(0.32)).frame(width: 2.5)
+                        }
+                        .padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
+                }.accessibilityHint("编辑备注").cxID("folder.notes")
+            }
+            if kind == .areas {
+                let linked = book.groups(.projects).filter { $0.areaId == folder.id }
+                if !linked.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            scopeChip("全部", on: filter == nil) { filter = nil }
+                            ForEach(linked) { child in
+                                let key = "project:" + child.id
+                                scopeChip(child.name, on: filter == key) {
+                                    filter = key
+                                }
+                            }
+                            if kind == .areas
+                                && book.tasks(scope, on: app.day).contains(where: { $0.projectId == nil })
+                            {
+                                scopeChip("直属", on: filter == "direct") { filter = "direct" }
+                            }
+                        }.frame(minHeight: 44)
+                    }.padding(.top, 8).padding(.bottom, 4)
+                }
+            }
+            if isProject {
+                let folded = app.prefs.foldedProjects?.contains(folder.id) == true
+                HStack(spacing: 8) {
+                    Button {
+                            revealedTask = nil
+                        app.change { $0.toggleSections(folder.id) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Mark(folded ? "ChevronRight" : "ChevronDown", 14)
+                            Text(folded ? "展开全部分组" : "收起全部分组").cx(14, .medium)
+                        }.hitArea()
+                    }.cxID("project.sections")
+                    Spacer()
+                    Button("添加分组") {
+                        draftHeading = ""
+                        panel = .heading(nil)
+                    }.cx(14).hitArea().cxID("heading.new")
+                }.foregroundStyle(Color.action).disabled(pick)
+            }
+        }
+    }
+    private func scopeChip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).cx(13, on ? .semibold : .regular).lineLimit(1).foregroundStyle(
+                on ? Color.white : Color.deep
+            )
+            .padding(.horizontal, 14).frame(height: 36)
+            .background(on ? Color.sky : Color.surfaceCardTop.opacity(0.78), in: Capsule())
+            .overlay { Capsule().stroke(on ? Color.clear : Color.hair, lineWidth: 0.7) }
+            .shadow(color: on ? Color.sky.opacity(0.18) : Color.clear, radius: 5, y: 2)
+            .hitArea()
+        }
+    }
+    private func sectionHeader(_ group: TaskBucket, index: Int, current: Bool, collapsed: Bool) -> some View {
+        VStack(spacing: 0) {
+            if isProject {
+                stageHead(group, index: index, isCurrent: current)
+            } else if folder != nil {
+                Button {
+                    fold(group)
+                } label: {
+                    HStack(spacing: 6) {
+                        Mark(collapsed ? "ChevronRight" : "ChevronDown", 15, .muted)
+                        Text(group.title).cx(14, .semibold)
+                        Text("\(group.rows.count)").cx(12).monospacedDigit()
+                        Spacer()
+                    }.foregroundStyle(Color.action).frame(minHeight: 44).contentShape(Rectangle())
+                }.cxID("task.group." + group.id)
+            } else if let period = group.period {
+                planHeading(group, period: period)
+            } else if selectedToday && group.id == "evening" {
+                if !group.rows.isEmpty {
+                    TonightHeading(count: group.rows.count).makesRoom(for: .heading(group.id))
+                }
+            } else {
+                HStack(spacing: 6) {
+                    if scope == .list(.logbook) {
+                        Circle()
+                            .fill(Color.fog.opacity(0.55))
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(group.title).cx(13, .bold).foregroundStyle(Color.sectionHeader)
+                    Spacer()
+                    Text("\(group.rows.count)").cx(12).monospacedDigit().foregroundStyle(Color.fog)
+                }.frame(minHeight: 24).accessibilityElement(children: .combine)
+                    .cxID("task.group." + group.id).makesRoom(for: .heading(group.id))
+            }
+            if !collapsed, isProject, let note = stage(for: group.id)?.condition.nonempty {
+                Text(note).cx(12).foregroundStyle(Color.muted).flexStart().padding(.leading, 35).padding(
+                    .vertical, 7).makesRoom(for: .heading(group.id))
+            }
+        }
+    }
+    private func section(_ group: TaskBucket, index: Int, first: Bool, currentStage: Int?, entryHeight: CGFloat) -> some View {
+        let projectGroup = isProject
+        let collapsed = group.isFolded(
+            project: projectGroup, inserting: app.drag?.source == .insert,
+            toggled: exposed.contains("fold:" + group.id), revealedTask: revealedTask)
+        let editingID = app.taskDraft?.id
+        return VStack(spacing: 0) {
+            sectionHeader(group, index: index, current: currentStage == index, collapsed: collapsed)
+                .taskSectionAnchor(group, editingID: editingID, clipped: clippedSection)
+                // Keep the gap in the stationary list too. When adding first,
+                // the entry slot supplies it; empty dates stay compact.
+                .padding(.bottom, collapsed || group.rows.isEmpty || group.entryIndex == 0 ? 0 : TaskCardLayout.groupGap)
+            if !collapsed {
+                ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                    if group.entryIndex == index { entrySlot(entryHeight) }
+                    line(row, bucket: group, project: projectGroup).padding(.leading, projectGroup ? 22 : 0)
+                        .taskAnchor(.row, when: row.id == editingID)
+                        .id(group.id + "-row:" + row.id)
+                }
+                if group.entryIndex == group.rows.count { entrySlot(entryHeight) }
+            }
+        }.background(alignment: .leading) {
+            if projectGroup && !collapsed {
+                LinearGradient(
+                    colors: [Color.sky.opacity(0.22), Color.sky.opacity(0.05)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(width: 1.2).padding(.leading, 11.9).padding(.top, 26)
+            }
+        }.padding(.top, first || projectGroup ? 0 : 10)
+            .overlay(alignment: .top) {
+                if !first && folder == nil && group.period == nil && !group.rows.isEmpty {
+                    Rectangle().fill(Color.hair).frame(height: 0.5)
+                }
+            }
+            .padding(.bottom, isProject ? 12 : 8)
+    }
+    private func planHeading(_ group: TaskBucket, period: PlanPeriod) -> some View {
+        let anchor = RowAnchor.heading(group.id)
+        let targeted = app.drag?.target == anchor
+        let name = period.dayNumber == nil ? group.title : DayBoundary.display(period.start) + " " + group.title
+        return HStack(spacing: 10) {
+            if let number = period.dayNumber {
+                Text("\(number)").cx(28, .bold).monospacedDigit()
+                    .frame(minWidth: 36, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(group.title).cx(13, .semibold)
+                    Rectangle().fill(Color.hair).frame(height: 0.5)
+                }
+            } else {
+                Text(group.title).cx(16, .semibold).fixedSize(horizontal: true, vertical: false)
+                Rectangle().fill(Color.hair).frame(height: 0.5)
+            }
+        }
+        .foregroundStyle(targeted ? Color.action : Color.sectionHeader)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background {
+            if targeted {
+                RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                    .fill(Color.sky.opacity(0.09)).padding(.horizontal, -7)
+            }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(name)
+        .accessibilityAddTraits(.isHeader).cxID("task.group." + group.id)
+        .makesRoom(for: anchor).targetFrame(active && !pick ? anchor.key : "unused")
+    }
+    func stage(for key: String) -> GroupItem.Stage? {
+        folder?.goal?.stages.first { $0.id == key || $0.headingId == key }
+    }
+    private func stageHead(_ group: TaskBucket, index: Int, isCurrent: Bool) -> some View {
+        let allDone = group.rows.isEmpty && group.doneCount > 0
+        return Button {
+            panel = .stage(group.id)
+        } label: {
+            HStack(spacing: 8) {
+                Group {
+                    if allDone {
+                        Mark("check", 13, .sky)
+                            .frame(width: 25, height: 25)
+                            .background(Color.surfaceTint, in: Circle())
+                    } else {
+                        Text("\(index+1)").cx(13, .bold).monospacedDigit()
+                            .foregroundStyle(isCurrent ? Color.white : Color.action)
+                            .frame(width: 25, height: 25)
+                            .background(isCurrent ? Color.sky : Color.surfaceTint, in: Circle())
+                    }
+                }
+                Text(group.title).cx(15, .semibold).lineLimit(1).minimumScaleFactor(0.68)
+                StatusTag(
+                    text: "\(group.doneCount)/\(group.doneCount+group.rows.count)",
+                    tint: allDone ? .sky : .muted,
+                    background: allDone ? .surfaceTint : .surfaceControl
+                ).monospacedDigit()
+                Spacer(minLength: 0)
+                if !pick { Mark("more", 18, .fog).frame(width: 42) }
+            }.frame(minHeight: 48).contentShape(Rectangle())
+        }.disabled(pick).cxID("stage." + group.id)
+            .lifted(.heading(group.id), group.title, enabled: active)
+    }
+    private func fold(_ group: TaskBucket) {
+        if group.collapsed, let revealedTask, group.rows.contains(where: { $0.id == revealedTask }) {
+            self.revealedTask = nil
+            return
+        }
+        guard var folder, let kind, kind != .projects else {
+            exposed.toggleValue("fold:" + group.id)
+            return
+        }
+        folder.fold(group.id)
+        app.update { w in try w.saveGroup(kind, folder) }
+    }
+    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool) -> some View {
+        TaskLine(
+            row: row, scope: scope, simple: false, selecting: pick, showStar: project,
+            context: book.rowContext(row, scope: scope, day: app.day),
+            onEdit: { openRow(row) }, onSchedule: { quickSchedule(row) },
+            onSelect: {
+                app.isSelecting = true
+                app.selection.toggleValue(row.id)
+            },
+            planLabel: bucket.period?.rowLabel(for: row)
+        ).overlay(alignment: .bottom) {
+            if folder != nil && bucket.rows.last?.id != row.id {
+                Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
+            }
+        }.lifted(.task(row.id, bucket.id), row.title, enabled: active && bucket.canMove && !row.done)
+            .background {
+                // Logbook rows cannot be dragged, but the editor still needs their return position.
+                if active && row.done { Color.clear.targetFrame("todo:" + row.id) }
+            }
+    }
+    func openRow(_ item: TodoItem) {
+        listHeight = app.hotspots["task.list"]?.height
+        withAnimation(reduceCardMotion ? nil : .easeOut(duration: 0.19)) { app.editTask(item.id) }
+    }
+    func revealTonight(_ ids: Set<String>) {
+        guard selectedToday else { return }
+        eveningTarget = buckets.first { $0.id == "evening" }?.rows.first { ids.contains($0.id) }?.id
+    }
+    func quickSchedule(_ item: TodoItem) {
+        moving = item
+        panel = .time
+    }
+    func closeBoard() {
+        panel = nil
+        moving = nil
+        app.activePanel = false
+        searchTerm = ""
+    }
+    func finishBatch() {
+        app.isSelecting = false
+        app.selection = []
+        closeBoard()
+    }
+}

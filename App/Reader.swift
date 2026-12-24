@@ -1,0 +1,277 @@
+import SwiftUI
+
+struct ReaderView: View {
+    @Environment(AppStore.self) private var app
+    let recordKey: String
+    @State private var confirm = false
+    @State private var positions: [String: Int] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var direction = 1
+    var key: String { app.activeRecord ?? recordKey }
+    var keys: [String] {
+        app.visibleReaderKeys(current: key)
+    }
+    var position: Int { keys.firstIndex(of: key) ?? 0 }
+    var body: some View {
+        if let entry = app.workspace.record(key: key) {
+            ZStack {
+                VStack(spacing: 0) {
+                    Heading(entry.section.rawValue + "详情") {
+                        HStack(spacing: 0) {
+                            IconTap("left", "上一篇", size: 16, color: position == 0 ? .faint : .sky, width: 39) {
+                                turn(-1)
+                            }
+                            .disabled(position == 0).cxID("reader.previous")
+                            Text("\(position+1) / \(keys.count)").cx(13, .medium).foregroundStyle(Color.deep)
+                                .lineLimit(1).monospacedDigit()
+                            IconTap(
+                                "ChevronRight", "下一篇", size: 16, color: position + 1 >= keys.count ? .faint : .sky,
+                                width: 39
+                            ) { turn(1) }
+                            .disabled(position + 1 >= keys.count).cxID("reader.next")
+                        }.frame(height: 40).glassBar()
+                    }
+                    ArticleBody(
+                        row: entry,
+                        showDelete: {
+                            confirm = true
+                            app.activePanel = true
+                        }, initial: positions[key], remember: { id, p in positions[id] = p }
+                    )
+                    .id(key)
+                    .transition(
+                        reduced
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: direction > 0 ? .trailing : .leading), removal: .opacity))
+                }
+                .accessibilityHidden(confirm)
+                .contentShape(Rectangle()).swipePage(
+                    !confirm && app.editor == nil && app.path.last == .record(recordKey)
+                ) { step in turn(step) }
+                if confirm {
+                    Floating("删除这条" + entry.section.rawValue, icon: "trash13", dismiss: close) {
+                        Text(app.visibleHeadline(entry)).cx(15).lineLimit(3).padding(.vertical, 12)
+                        if entry.isTrade { Text("删除后会重新计算持仓和现金。").cx(13).foregroundStyle(Color.muted) }
+                    } footer: {
+                        HStack(spacing: 8) {
+                            PanelButton("取消", primary: false, action: close)
+                            PanelButton("删除", danger: true) {
+                                if app.perform(
+                                    "记录已移入最近删除",
+                                    { w in
+                                        try w.removeRecord(entry.key)
+                                        w.local.workInProgress?["entry-" + entry.key] = nil
+                                    })
+                                {
+                                    close()
+                                    app.back()
+                                }
+                            }.cxID("reader.remove")
+                        }
+                    }
+                }
+            }.onChange(of: app.closeRequest) { _, _ in if confirm { close() } }
+        } else {
+            NoRows(title: "这条记录已被移除", icon: "journal").pageMessage
+                .frame(maxHeight: .infinity).onAppear { app.repairRoutes() }
+        }
+    }
+    private func close() {
+        confirm = false
+        app.activePanel = false
+    }
+    private func turn(_ step: Int) {
+        let next = position + step
+        guard keys.indices.contains(next) else { return }
+        direction = step
+        withAnimation(reduced ? nil : .easeOut(duration: 0.2)) { app.activeRecord = keys[next] }
+    }
+}
+
+private struct ArticleBody: View {
+    @Environment(AppStore.self) var app
+    let row: Record
+    var showDelete: () -> Void
+    var initial: Int?
+    var remember: (String, Int) -> Void
+    @State private var anchor: Int?
+    var stock: Company? { row.stockId.flatMap { app.workspace.company($0) } }
+    var paragraphs: [String] {
+        guard let body = row.body?.nonempty else { return [] }
+        let sections = body.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        var chunks: [String] = []
+        for text in sections {
+            var rest = text.trimmingCharacters(in: .newlines)[...]
+            while !rest.isEmpty {
+                if rest.index(rest.startIndex, offsetBy: 860, limitedBy: rest.endIndex) == nil {
+                    chunks.append(String(rest))
+                    break
+                }
+                let end = rest.index(rest.startIndex, offsetBy: 750)
+                let stop = rest[..<end].lastIndex(where: { "。？！\n".contains($0) })
+                let cut = stop.map { rest.index(after: $0) } ?? end
+                chunks.append(String(rest[..<cut]))
+                rest = rest[cut...]
+            }
+        }
+        return chunks
+    }
+    var body: some View {
+        let masked = row.isTrade && app.isLocked
+        let chunks = masked ? [] : paragraphs
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(
+                        [stock?.visibleName, row.section.rawValue, row.displayDate].compactMap { $0 }.joined(
+                            separator: "   ·   ")
+                    )
+                    .cx(12).foregroundStyle(Color.muted).lineLimit(2).frame(minHeight: 19)
+                    Text(app.visibleHeadline(row)).cx(19, .bold).lineSpacing(3).padding(.top, 5).frame(minHeight: 32)
+                        .textSelection(.enabled)
+                    if !masked, let note = row.note?.nonempty, note != row.body?.nonempty {
+                        Text(note).cx(14).lineSpacing(4).foregroundStyle(Color.muted)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            .flexStart().padding(.top, 6)
+                    }
+                    HStack(spacing: 15) {
+                        Button {
+                            app.editor = .entry(row.key)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Mark("pencil22", 14, .action)
+                                Text(row.journalEditTitle).cx(13, .medium).foregroundStyle(Color.action)
+                            }.hitArea(44, 38)
+                        }.cxID("reader.edit")
+                        Spacer(minLength: 0)
+                        Button(action: showDelete) {
+                            HStack(spacing: 5) {
+                                Mark("trash13", 14, .danger)
+                                Text("删除").cx(13, .medium).foregroundStyle(Color.danger)
+                            }.hitArea(44, 38)
+                        }.cxID("reader.delete")
+                    }.frame(height: 38).thinLine()
+                    if row.section == .articles { articleMeta }
+                    if masked {
+                        HStack(spacing: 10) {
+                            Mark("lock", 16, .muted)
+                            Text("交易金额已隐藏").cx(13, .medium).foregroundStyle(Color.muted)
+                            Spacer(minLength: 4)
+                            Button {
+                                app.revealFigures()
+                            } label: {
+                                Text("显示交易金额").cx(13, .semibold).foregroundStyle(Color.action)
+                                    .padding(.horizontal, 12).frame(minHeight: 34)
+                                    .background(Color.surfaceTint, in: Capsule())
+                            }.cxID("reader.reveal")
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(
+                            Color.surfaceSoft,
+                            in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                                .stroke(Color.hair, lineWidth: 0.7)
+                        }
+                        .padding(.top, 10)
+                    }
+                    if row.isTrade { tradeMeta(masked: masked) }
+                }.padding(.bottom, 12).id(-1)
+                ForEach(chunks.indices, id: \.self) { index in
+                    Text(chunks[index]).cx(15).foregroundStyle(Color.bodyText)
+                        .lineSpacing(7).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .flexStart()
+                        .padding(.top, index == 0 ? 3 : 0).padding(.bottom, index == chunks.count - 1 ? 3 : 16).id(
+                            index)
+                }
+            }.scrollTargetLayout().padding(16).plate(CXRadius.card)
+                .pageMargins().padding(.top, PageSpacing.detailCard).scrollTail(22)
+        }.scrollPosition(id: $anchor, anchor: .top).scrollTopFeather()
+            .onAppear { if let initial, initial >= 0, initial < chunks.count { anchor = initial } }
+            .onChange(of: anchor) { _, value in if let value { remember(row.key, value) } }
+            .accessibilityElement(children: .contain).cxID("reader." + row.key)
+    }
+    @ViewBuilder private var articleMeta: some View {
+        let details = [row.source?.nonempty, row.author?.nonempty].compactMap { $0 }.joined(separator: " · ")
+        if !details.isEmpty { Text(details).cx(14, .medium).foregroundStyle(Color.deep).padding(.top, 10) }
+        Text("收藏于 " + String(row.createdAt.prefix(10))).cx(12).foregroundStyle(Color.muted).padding(.vertical, 9)
+        if let raw = row.url?.nonempty, let url = URL(string: raw),
+            let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.user == nil,
+            url.password == nil, url.host != nil
+        {
+            Link(destination: url) {
+                HStack(spacing: 10) {
+                    Mark("bookmark", 15, .action)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.body?.nonempty == nil ? "仅收藏链接，打开原文" : "查看原文")
+                            .cx(14, .semibold).foregroundStyle(Color.action)
+                        if let host = url.host {
+                            Text(host).cx(11).foregroundStyle(Color.muted).lineLimit(1)
+                        }
+                    }.flexStart()
+                    Mark("ArrowUpRight", 15, .action)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(Color.surfaceTint, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
+            }.padding(.bottom, 6)
+        }
+    }
+    private func tradeMeta(masked: Bool) -> some View {
+        let currency = stock?.currency ?? row.priceCurrency ?? "CNY"
+        let unit = stock?.isETF == true ? " 份" : " 股"
+        let amounts = try? row.amounts(currency: currency)
+        let isBuy = row.type == "buy"
+        return VStack(spacing: 0) {
+            if !masked {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        StatusTag(
+                            text: row.direction,
+                            tint: isBuy ? .rise : .fall,
+                            background: isBuy ? .surfaceRise : .surfaceFall,
+                            icon: isBuy ? "buyArrow" : "sellArrow")
+                        Text(row.channelName).cx(12).foregroundStyle(Color.muted).lineLimit(1)
+                        Spacer(minLength: 4)
+                        StatusTag(
+                            text: row.isPending ? "待补交割" : "已确认",
+                            tint: row.isPending ? .warn : .action,
+                            background: row.isPending ? .surfaceWarn : .surfaceTint)
+                    }
+                    Text(Figures.cash(amounts?.gross, currency)).cx(26, .bold).tracking(-0.5).monospacedDigit()
+                        .foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.58)
+                    Text(Figures.units(row.quantity) + unit + " × " + Figures.cash(row.price, currency))
+                        .cx(13).monospacedDigit().foregroundStyle(Color.muted).lineLimit(1)
+                }
+                .padding(14).flexStart()
+                .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                        .stroke(Color.hair, lineWidth: 0.7)
+                }
+                .padding(.top, 12).padding(.bottom, 6)
+            }
+            item("方向", row.direction + " · " + row.channelName)
+            item("数量", app.figure(Figures.units(row.quantity) + unit))
+            item("单价", app.figure(Figures.cash(row.price, currency)))
+            item("成交金额", app.figure(Figures.cash(amounts?.gross, currency)))
+            item("费用", row.pendingFees ? "待补" : app.figure(Figures.cash(row.fees, row.feesCurrency ?? currency)))
+            if currency != "CNY" {
+                item("汇率", app.figure(amounts?.rate.map { Figures.digits($0, 6) } ?? "待补"))
+                item("折算成交金额", app.figure(Figures.cash(amounts?.grossCNY)))
+            }
+            item(row.type == "buy" ? "实际支出" : "实际收入", app.figure(Figures.cash(amounts?.netCNY)), emphasis: true)
+            if let date = row.settlementDate { item("交收日", date) }
+            item("结算", row.isPending ? "待补交割" : "已确认")
+        }
+    }
+    private func item(_ name: String, _ value: String, emphasis: Bool = false) -> some View {
+        HStack {
+            Text(name).cx(13, emphasis ? .semibold : .regular).foregroundStyle(emphasis ? Color.deep : Color.muted)
+            Spacer()
+            Text(value).cx(emphasis ? 15 : 14, emphasis ? .semibold : .medium).monospacedDigit()
+                .foregroundStyle(Color.ink)
+        }
+        .frame(minHeight: 40).thinLine()
+    }
+}

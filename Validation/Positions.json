@@ -1,0 +1,78 @@
+[
+  {
+    "stock-0": {
+      "quantity": 50,
+      "averageCost": 27.42,
+      "costBasis": 1371,
+      "realizedPnl": 83,
+      "fees": 4,
+      "transactions": 2
+    },
+    "stock-1": {
+      "quantity": 150,
+      "averageCost": 27.72,
+      "costBasis": 4158,
+      "realizedPnl": 68,
+      "fees": 6,
+      "transactions": 3
+    },
+    "stock-2": {
+      "quantity": 50,
+      "averageCost": 3.08,
+      "costBasis": 154,
+      "realizedPnl": 5.5,
+      "fees": 4,
+      "transactions": 2
+    },
+    "stock-3": {
+      "quantity": 0,
+      "averageCost": null,
+      "costBasis": 0,
+      "realizedPnl": 168,
+      "fees": 4,
+      "transactions": 2
+    }
+  },
+  {
+    "stock-2": {
+      "quantity": 50,
+      "averageCost": 3.08,
+      "costBasis": 154,
+      "realizedPnl": 5.5,
+      "fees": 4,
+      "transactions": 2
+    },
+    "stock-1": {
+      "quantity": 150,
+      "averageCost": 27.72,
+      "costBasis": 4158,
+      "realizedPnl": 68,
+      "fees": 6,
+      "transactions": 3
+    },
+    "stock-0": {
+      "quantity": 50,
+      "averageCost": 27.42,
+      "costBasis": 1371,
+      "realizedPnl": 83,
+      "fees": 4,
+      "transactions": 2
+    },
+    "stock-3": {
+      "quantity": 0,
+      "averageCost": null,
+      "costBasis": 0,
+      "realizedPnl": 168,
+      "fees": 4,
+      "transactions": 2
+    },
+    "stock-other": {
+      "quantity": 200,
+      "averageCost": null,
+      "costBasis": null,
+      "realizedPnl": 0,
+      "fees": null,
+      "transactions": 1
+    }
+  }
+]
