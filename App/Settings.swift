@@ -200,9 +200,9 @@ struct PreferenceView: View {
         ScrollViewReader { scroll in
             SettingsShell("设置") {
                 basics
-                tasks
-                investment
-                OptionGroup("更多") {
+                assistant
+                tasksAndInvestment
+                OptionGroup {
                     Button {
                         withAnimation(.easeInOut(duration: 0.22)) { advanced.toggle() }
                         if advanced {
@@ -212,14 +212,14 @@ struct PreferenceView: View {
                             }
                         }
                     } label: {
-                        SettingRow("gear", .optionSlate, "高级选项", "同步、服务与投资工具") {
+                        SettingRow("gear", .optionSlate, "高级选项", "同步、隐私与投资管理") {
                             Mark("ChevronRight", CXIcon.chevron, .fog)
                                 .rotationEffect(.degrees(advanced ? 90 : 0))
                                 .animation(.easeInOut(duration: 0.22), value: advanced)
                         }
                     }.cxID("settings.advanced")
                 }.id("more")
-                if advanced { AdvancedList(inline: true) }
+                if advanced { AdvancedList() }
                 if app.isPreview { Footnote("正在使用示例数据。你的修改会保存在本机。") }
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: 8) {
@@ -270,7 +270,7 @@ struct PreferenceView: View {
     var basics: some View {
         let left = app.workspace.local.leftHanded
         let size = app.prefs.largerText ? "大号" : app.prefs.smallerText == true ? "小号" : "标准"
-        return OptionGroup("通用") {
+        return OptionGroup("界面与操作") {
             VStack(spacing: 0) { AppearancePicker() }.thinLine()
             SettingRow("plus", Color.action, "加号位置", left ? "按住向右展开" : "按住向左展开") {
                 SwitchBar(
@@ -297,7 +297,15 @@ struct PreferenceView: View {
                         }
                     }
                 }
-            }.thinLine()
+            }
+        }
+    }
+    var assistant: some View {
+        OptionGroup("助手与输入") {
+            SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
+            PrefToggle(
+                "pen", .optionViolet, "保留未完成的草稿", "中断输入时保留草稿，点待办卡片外会保存", app.option(\.keepInput)
+            ).thinLine()
             PrefToggle(
                 "ai", .optionSlate, "保留助手会话", "关闭后清除对话与助手草稿",
                 Binding(
@@ -334,8 +342,24 @@ struct PreferenceView: View {
             }
         }
     }
-    var tasks: some View {
-        OptionGroup("待办") {
+    func setAlerts(_ on: Bool) {
+        if !on {
+            app.change { $0.alerts = false }
+            return
+        }
+        Task {
+            do {
+                if try await PhoneAlerts.shared.request() {
+                    app.change { $0.alerts = true }
+                    app.scheduleReminders()
+                } else {
+                    app.message = "请在系统设置中打开叠应的通知。"
+                }
+            } catch { app.message = error.localizedDescription }
+        }
+    }
+    var tasksAndInvestment: some View {
+        OptionGroup("待办与投资") {
             SettingRow("box", .optionBlue, "新任务默认归属", "项目内添加时沿用当前项目") {
                 InlineSelect(app.workspace.title(for: app.workspace.preferredScope)) {
                     Button("收件箱") { app.change { $0.defaultScope = "inbox" } }
@@ -357,11 +381,12 @@ struct PreferenceView: View {
             }.thinLine()
             PrefToggle(
                 "yes", .optionOrange, "今日进度", "在待办顶部显示完成数",
-                Binding(get: { !app.prefs.hideProgress }, set: { on in app.change { $0.hideProgress = !on } }))
-        }
-    }
-    var investment: some View {
-        OptionGroup("投资手记") {
+                Binding(get: { !app.prefs.hideProgress }, set: { on in app.change { $0.hideProgress = !on } })
+            ).thinLine()
+            PrefToggle(
+                "bell19", .optionOrange, "待办提醒", "允许本机在你指定的时间发送通知",
+                Binding(get: { app.prefs.alerts }, set: setAlerts)
+            ).thinLine()
             PrefToggle(
                 "chart", .optionPink, "显示涨跌幅", "在公司列表显示百分比",
                 Binding(get: { !app.prefs.hideChanges }, set: { on in app.change { $0.hideChanges = !on } })
@@ -385,9 +410,8 @@ struct AdvancedView: View {
 }
 struct AdvancedList: View {
     @Environment(AppStore.self) var app
-    var inline = false
     var body: some View {
-        OptionGroup(inline ? "高级 · 投资手记" : "投资手记") {
+        OptionGroup("投资管理") {
             SettingLink("fx", .optionBlue, "汇率与费用", "币种换算、费用核对与补录交割") { app.go(.rates) }.thinLine()
             SettingLink("chart", .optionBlue, "行情与显示", !app.prefs.hasPriceService ? "配置行情来源、刷新间隔" : "刷新间隔和上次更新") {
                 app.editor = .quoteSource
@@ -395,32 +419,10 @@ struct AdvancedList: View {
             SettingLink("tool", .optionViolet, "投资工具", "估值、周期与自定义观测") { app.go(.studies) }.thinLine()
             SettingLink("bag", .optionBlue, "公司管理", "结束或恢复跟踪") { app.go(.tracking) }
         }
-        OptionGroup(inline ? "高级 · 通用" : "通用") {
+        OptionGroup("数据与隐私") {
             SettingLink("lock", .optionSlate, "验证方式", "面容 ID、设备密码与隐私遮罩") { app.go(.privacy) }.thinLine()
-            SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
             SettingLink("gear", .optionSlate, "同步与数据", "连接 NAS 同步服务、离线文件与备份") { app.go(.transfer) }.thinLine()
-            SettingLink("History", .optionOrange, "最近删除", "恢复本机移除的待办和投资记录") { app.go(.recycle) }.thinLine()
-            PrefToggle(
-                "bell19", .optionOrange, "待办提醒", "允许本机在你指定的时间发送通知",
-                Binding(get: { app.prefs.alerts }, set: setAlerts)
-            ).thinLine()
-            PrefToggle("pen", .optionViolet, "保留未完成的草稿", "中断输入时保留草稿，点待办卡片外会保存", app.option(\.keepInput))
-        }
-    }
-    func setAlerts(_ on: Bool) {
-        if !on {
-            app.change { $0.alerts = false }
-            return
-        }
-        Task {
-            do {
-                if try await PhoneAlerts.shared.request() {
-                    app.change { $0.alerts = true }
-                    app.scheduleReminders()
-                } else {
-                    app.message = "请在系统设置中打开叠应的通知。"
-                }
-            } catch { app.message = error.localizedDescription }
+            SettingLink("History", .optionOrange, "最近删除", "恢复本机移除的待办和投资记录") { app.go(.recycle) }
         }
     }
 }

@@ -747,6 +747,12 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app, "settings")
         _ = find(app, "side.0")
+        for title in ["界面与操作", "助手与输入", "待办与投资"] {
+            XCTAssertTrue(app.staticTexts[title].exists, "Missing settings group: \(title)")
+        }
+        for id in ["settings.助手服务", "switch.保留未完成的草稿", "switch.待办提醒"] {
+            XCTAssertTrue(find(app, id).exists)
+        }
         capture("12-settings")
         tap(app, "side.0")
         app.swipeUp()
