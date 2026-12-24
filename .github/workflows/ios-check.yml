@@ -40,9 +40,9 @@ jobs:
 
   verify:
     if: ${{ !inputs.quick_check }}
-    # Targeted runs took about 12 minutes and the full suite took 22 minutes.
+    # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
     runs-on: macos-26
-    timeout-minutes: ${{ inputs.device_only && 5 || inputs.update_regression && 18 || 30 }}
+    timeout-minutes: ${{ inputs.device_only && 5 || inputs.update_regression && 18 || 90 }}
     steps:
       - name: Check out the iPhone project
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -54,7 +54,7 @@ jobs:
           plutil -lint "$RUNNER_TEMP/Daily.unsigned.shortcut"
           shortcuts sign --help
       - name: Build and verify the selected iPhone target
-        timeout-minutes: ${{ inputs.device_only && 4 || inputs.update_regression && 16 || 27 }}
+        timeout-minutes: ${{ inputs.device_only && 4 || inputs.update_regression && 16 || 85 }}
         env:
           CHAOXI_DEVICE_ONLY: ${{ inputs.device_only && 'true' || 'false' }}
           CHAOXI_UPDATE_REGRESSION: ${{ inputs.update_regression && 'true' || 'false' }}

@@ -12,7 +12,7 @@
 
 在安装 iOS 模拟器的 Mac 上运行 `bash Tools/check-mac.sh`。脚本会校验 Xcode 工程、实际 Apple SDK 类型、业务逻辑和随机临时密钥的 Web Crypto 与 CryptoKit 双向读写。然后构建 arm64 真机包，检查归档、权限和包标识，在独立模拟器中运行 XCUITest 并导出截图。结束时只清理这次创建的模拟器。脚本使用 Python 3、Node.js 和系统 Xcode 工具。
 
-工作流仅允许手动触发。默认完整验证上限 30 分钟。quick_check 使用 Linux 验证图标、工具及 Swift 语法，优先于其他选项。device_only 仅构建并校验未签名设备包，上限 5 分钟。update_regression 选择更新相关 UI 测试，上限 18 分钟。请每次仅选择一种模式。成功的 macOS 作业只保留未签名 IPA 一天，不上传截图、诊断归档或测试目录。
+工作流仅允许手动触发。默认完整验证作业上限 90 分钟，其中构建与测试步骤上限 85 分钟。quick_check 使用 Linux 验证图标、工具及 Swift 语法，优先于其他选项。device_only 仅构建并校验未签名设备包，上限 5 分钟。update_regression 选择更新相关 UI 测试，上限 18 分钟。请每次仅选择一种模式。成功的 macOS 作业只保留未签名 IPA 一天，不上传截图、诊断归档或测试目录。
 
 主屏名称 `CFBundleDisplayName` 必须是「叠应」。Xcode 生成的短名称 `CFBundleName` 允许是「叠应」或原产品名 `ChaoXi`。脚本会在导出前和读回 IPA 时分别核对这两个字段，并校验设备平台、包标识、版本、图标和可执行文件。只有导出失败且应用未签名时才另存诊断归档，不能将其作为已验收的安装包。
 
