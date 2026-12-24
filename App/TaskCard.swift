@@ -293,11 +293,14 @@ struct TaskCard: View {
                     draft.item.status = row.done ? "todo" : "done"
                     if draft.existing && draft.item.title.nonempty != nil { save() }
                 } label: {
-                    TaskTick(done: row.done).frame(width: 36, height: 40).contentShape(Rectangle())
+                    TaskTick(done: row.done).padding(.top, draft.existing ? 4 : 0)
+                        .frame(width: 36, height: 40, alignment: draft.existing ? .top : .center)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(row.done ? "恢复待办" : "标记完成").cxID("task.check")
                 TextField("新建待办事项", text: $draft.item.title, axis: .vertical)
-                    .cx(17, .semibold).lineLimit(1...5).frame(minHeight: 40).focused(focus, equals: .title)
+                    .cx(17, .semibold).lineLimit(1...5).padding(.top, draft.existing ? 3 : 0)
+                    .frame(minHeight: 40, alignment: draft.existing ? .top : .center).focused(focus, equals: .title)
                     .submitLabel(.done).onSubmit { if row.title.nonempty != nil { save() } }
                     .onChange(of: draft.item.title) { _, t in
                         if t.hasSuffix("\n") {

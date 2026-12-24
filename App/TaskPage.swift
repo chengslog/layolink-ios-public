@@ -29,7 +29,11 @@ struct TaskCardAnchors: PreferenceKey {
 }
 extension View {
     func taskAnchor(_ region: TaskCardAnchors.Region, when enabled: Bool = true) -> some View {
-        anchorPreference(key: TaskCardAnchors.self, value: .bounds) { enabled ? [region: $0] : [:] }
+        // The row container contributes its own origins without discarding
+        // the entry, selected row and section anchors from its children.
+        transformAnchorPreference(key: TaskCardAnchors.self, value: .bounds) { values, bounds in
+            if enabled { values[region] = bounds }
+        }
     }
     func taskSlot(_ id: String, selected: String?, expansion: TaskExpansion?) -> some View {
         let open = expansion?.id == id
