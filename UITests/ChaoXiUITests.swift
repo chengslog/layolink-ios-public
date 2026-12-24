@@ -422,12 +422,55 @@ final class ChaoXiUITests: XCTestCase {
         let logged = find(app, "task.todo-0").frame
         tap(app, "task.todo-0")
         _ = find(app, "task.card")
-        tap(app, "task.cancel")
+        dismissCard(app)
         XCTAssertEqual(find(app, "task.todo-0").frame.midY, logged.midY, accuracy: 2)
         tap(app, "check.todo-0")
         tap(app, "back")
         tap(app, "list.today")
         XCTAssertGreaterThan(find(app, "task.todo-0").frame.midY, find(app, "today.evening").frame.maxY)
+    }
+
+    @MainActor private func verifyInlineTitle(_ app: XCUIApplication) {
+        let card = find(app, "task.card").frame
+        let title = find(app, "task.title").frame
+        let check = find(app, "task.check").frame
+        XCTAssertFalse(app.descendants(matching: .any)["task.cancel"].exists)
+        XCTAssertFalse(app.staticTexts["编辑待办"].exists)
+        XCTAssertLessThan(title.minY - card.minY, 12)
+        XCTAssertEqual(check.minY, title.minY, accuracy: 4)
+        XCTAssertEqual(card.maxX - title.maxX, 14, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(find(app, "task.notes").frame.minY, title.maxY - 1)
+    }
+
+    @MainActor func testInlineSwitchAndInbox() {
+        let app = boot()
+        tap(app, "today.all")
+        for id in ["task.todo-2", "task.todo-0"] {
+            let before = find(app, id).frame
+            tap(app, id)
+            verifyInlineTitle(app)
+            capture("inline-" + id)
+            dismissCard(app)
+            XCTAssertEqual(find(app, id).frame.midY, before.midY, accuracy: 2)
+        }
+        tap(app, "back")
+        tap(app, "tab.tasks")
+        tap(app, "list.inbox")
+        tap(app, "task.todo-5")
+        verifyInlineTitle(app)
+        let title = find(app, "task.title")
+        // The former close target now belongs to the text field.
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        title.typeText("InboxEdit")
+        dismissCard(app)
+        tap(app, "task.todo-5")
+        XCTAssertTrue((find(app, "task.title").value as? String)?.contains("InboxEdit") == true)
+        dismissCard(app)
+        _ = find(app, "task.todo-5")
+        tap(app, "add")
+        XCTAssertTrue(app.staticTexts["新建待办"].waitForExistence(timeout: 3))
+        tap(app, "task.cancel")
+        XCTAssertTrue(find(app, "task.todo-5").isHittable)
     }
 
     @MainActor func testDismissCardToOriginalRow() {
@@ -521,7 +564,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(fields.firstMatch.value as? String, "Review")
         verifyChecklistIndent(app, field: fields.firstMatch)
         XCTAssertEqual(find(app, "task.time").value as? String, "今天")
-        tap(app, "task.cancel")
+        dismissCard(app)
     }
 
     @MainActor func testTaskMenusAndEditing() {
@@ -541,7 +584,7 @@ final class ChaoXiUITests: XCTestCase {
         capture("04-today")
         let groupEnd = find(app, "task.group.day").frame.maxY
         tap(app, "task.todo-0")
-        _ = find(app, "task.cancel")
+        verifyInlineTitle(app)
         XCTAssertGreaterThanOrEqual(find(app, "task.card").frame.minY, groupEnd + 9)
         capture("05-edit")
         for (id, name) in [("task.time", "22-time"), ("task.tags", "23-tags"), ("task.deadline", "24-deadline")] {
@@ -549,12 +592,14 @@ final class ChaoXiUITests: XCTestCase {
             _ = find(app, "panel.close")
             capture(name)
             tap(app, "panel.close")
+            XCTAssertTrue(find(app, "task.card").exists)
+            XCTAssertTrue(find(app, id).isHittable)
         }
         tap(app, "selection.more")
         _ = find(app, "task.duplicate")
         capture("25-more")
         outside(app)
-        tap(app, "task.cancel")
+        dismissCard(app)
         tap(app, "back")
         tap(app, "folder.project.project-0")
         _ = find(app, "folder.menu")
@@ -569,6 +614,45 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app, "catalog.edit")
         capture("15-catalog")
     }
+    @MainActor func testJournalSourceSetupDoesNotRequireTypingAnEndpoint() {
+        let app = boot(extraArguments: ["-TestHomeSync"])
+        tap(app, "tab.journal")
+        XCTAssertEqual(find(app, "period.title").label, "本月持仓参考收益率")
+        let setup = find(app, "portfolio.setup")
+        if !setup.isHittable { app.swipeUp() }
+        setup.tap()
+        let enable = app.buttons["启用并刷新"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        XCTAssertTrue(enable.isEnabled)
+        XCTAssertFalse(app.textFields["quotes.url"].exists)
+        // Stop before any network access or credentials are requested.
+        app.buttons["取消"].firstMatch.tap()
+    }
+
+    @MainActor func testJournalTablesAndImageFallbackAtLargeSize() {
+        let app = boot(extraArguments: [
+            "-JournalReadingFixture", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+        ])
+        tap(app, "tab.journal")
+        tap(app, "stock.stock-0")
+        let table = app.descendants(matching: .any).matching(identifier: "journal.table").firstMatch
+        for _ in 0..<5 where !table.isHittable { app.swipeUp() }
+        XCTAssertTrue(table.isHittable)
+        table.swipeLeft()
+        XCTAssertTrue(find(app, "section.articles").isHittable)
+        XCTAssertTrue(table.isHittable)
+        capture("investment-table-large")
+        tap(app, "section.articles")
+        tap(app, "record.article:reading")
+        XCTAssertTrue(app.staticTexts["暂无可用图片"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "assets/")).firstMatch.exists)
+        let last = app.staticTexts["正文末行"]
+        for _ in 0..<15 where !last.isHittable { app.swipeUp() }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertLessThanOrEqual(last.frame.maxY, find(app, "add").frame.minY)
+        capture("investment-reader-large")
+    }
+
     @MainActor func testJournalAndReader() {
         let app = boot()
         tap(app, "tab.journal")
@@ -826,7 +910,7 @@ final class ChaoXiUITests: XCTestCase {
         verifyPageEdges(card.frame, in: app)
         XCTAssertGreaterThanOrEqual(card.frame.minY, dateEnd + 9)
         capture("plan-first-card-below-date")
-        tap(app, "task.cancel")
+        dismissCard(app)
         XCTAssertEqual(row.frame.midY, original, accuracy: 2)
         let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
         let to = empty.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
@@ -951,7 +1035,7 @@ final class ChaoXiUITests: XCTestCase {
             let card = find(app, "task.card")
             capture("D-project-" + id)
             XCTAssertGreaterThanOrEqual(card.frame.minY, noteRect.maxY)
-            XCTAssertTrue(card.frame.contains(find(app, "task.cancel").frame))
+            verifyInlineTitle(app)
             XCTAssertTrue(card.frame.contains(find(app, "task.owner").frame))
             for (index, rect) in [titleRect, noteRect].enumerated() {
                 let pixels = try textPixels(rect)
@@ -962,7 +1046,7 @@ final class ChaoXiUITests: XCTestCase {
                 let matched = text.filter { abs(Int(old[$0]) - Int(pixels[$0])) < 24 }
                 XCTAssertGreaterThan(matched.count, text.count * 8 / 10)
             }
-            tap(app, "task.cancel")
+            dismissCard(app)
             XCTAssertEqual(find(app, id).frame.midY, y, accuracy: 2)
         }
         tap(app, "task.todo-1")
@@ -981,13 +1065,15 @@ final class ChaoXiUITests: XCTestCase {
         let savedField = find(app, "task.notes")
         XCTAssertTrue((savedField.value as? String)?.contains("Long note") == true)
         savedField.tap()
-        savedField.typeText("DiscardMe")
-        tap(app, "task.cancel")
+        savedField.typeText("OutsideSave")
+        // A single tap outside must save even while the notes field is focused.
+        XCTAssertTrue(find(app, "task.card").exists)
+        dismissCard(app)
         tap(app, "task.todo-1")
         let current = find(app, "task.notes").value as? String
         XCTAssertTrue(current?.contains("Long note") == true)
-        XCTAssertFalse(current?.contains("DiscardMe") == true)
-        tap(app, "task.cancel")
+        XCTAssertTrue(current?.contains("OutsideSave") == true)
+        dismissCard(app)
         let tail = find(app, "task.todo-15")
         for _ in 0..<3 where !tail.isHittable { app.swipeUp() }
         XCTAssertTrue(tail.isHittable)
@@ -996,7 +1082,7 @@ final class ChaoXiUITests: XCTestCase {
         let tailCard = find(app, "task.card")
         XCTAssertGreaterThanOrEqual(tailCard.frame.minY, titleRect.maxY)
         XCTAssertLessThan(tailCard.frame.maxY, find(app, "selection.move").frame.minY)
-        tap(app, "task.cancel")
+        dismissCard(app)
         XCTAssertEqual(find(app, "task.todo-15").frame.midY, tailY, accuracy: 2)
     }
     @MainActor func testDCatalogModes() {
@@ -1112,7 +1198,7 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app, "owner.project.project-0")
         XCTAssertFalse(app.buttons["batch.commit"].exists)
         tap(app, "panel.close")
-        tap(app, "task.cancel")
+        dismissCard(app)
     }
 
     @MainActor func testProjectCalendarAndCardTools() {
@@ -1151,11 +1237,12 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "task.cancel")
         XCTAssertTrue(find(app, "task.todo-0").exists)
     }
-    @MainActor func testChecklistLiftAndCancel() {
+    @MainActor func testChecklistLiftAndOutsideSave() {
         let app = boot()
         let titleEnd = find(app, "today.section.title").frame.maxY
         tap(app, "home.task.todo-0")
         let editor = find(app, "task.card").frame
+        verifyInlineTitle(app)
         verifyPageEdges(editor, in: app)
         XCTAssertGreaterThanOrEqual(editor.minY, titleEnd + 9)
         let first = find(app, "check.handle.child-0-0")
@@ -1168,9 +1255,10 @@ final class ChaoXiUITests: XCTestCase {
         start.press(forDuration: 0.65, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertGreaterThan(first.frame.midY, second.frame.midY)
         verifyChecklistIndent(app, field: field)
-        tap(app, "task.cancel")
+        dismissCard(app)
         tap(app, "home.task.todo-0")
-        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        XCTAssertGreaterThan(find(app, "check.handle.child-0-0").frame.midY,
+                             find(app, "check.handle.child-0-1").frame.midY)
     }
     // I: investment forms and visibility
     @MainActor func testInvestmentSearchAndTradeRevision() {

@@ -92,6 +92,7 @@ extension AppStore {
 
     private func stopAuthorization(_ reset: Bool) {
         authorizationStopped = true
+        Task { await JournalImageCache.shared.clear() }
         stopLinkWatch()
         reportLink(reset ? "NAS 资料库已变更，待传资料已保留。请暂停后核对原库并重新配对。"
                          : "设备授权失效，已停止自动同步。请核对配对令牌。", issue: true)
@@ -403,6 +404,7 @@ struct LinkSettings: View {
                     }
                     app.linkConflicts = []
                     app.linkReview = nil
+                    Task { await JournalImageCache.shared.clear() }
                     app.reportLink("已断开，原资料和队列保存在备份中。")
                 } catch {
                     showIssue((error as? ChaoXiError)?.localizedDescription ?? "未完成断开，请检查本机存储。")

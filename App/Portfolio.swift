@@ -36,12 +36,13 @@ struct PortfolioView: View {
     @ViewBuilder private func returns(width: CGFloat, height: CGFloat) -> some View {
         let window = app.period
         let series = window.feedIndex.map { PeriodSeries(book, period: $0, today: app.day) }
-        let daily = window == .day && !app.isLocked ? book.dailyProfit(on: app.day) : nil
+        let daily = window == .day && !app.isLocked ? book.referenceProfit(on: app.day) : nil
         let value = window == .day ? Figures.cash(daily?.amount, signed: true) : (series?.rateText ?? "—")
         let financial = window == .day ? nil : (try? book.summary())
         VStack(spacing: 0) {
             HStack {
-                Text(window.title).cx(13).foregroundStyle(Color.muted).cxID("period.title")
+                Text(app.isPreview ? window.title : (series?.title(window) ?? "单日参考盈亏"))
+                    .cx(13).foregroundStyle(Color.muted).cxID("period.title")
                 Spacer()
                 Menu {
                     ForEach(ReturnWindow.allCases) { option in
@@ -68,11 +69,15 @@ struct PortfolioView: View {
                 }.layoutPriority(1)
                 Spacer(minLength: 0)
                 if let daily {
-                    Text(daily.date).cx(12).foregroundStyle(Color.muted).padding(.bottom, 6)
-                        .cxID("period.date")
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if let rate = daily.referenceRate {
+                            Text(Figures.percent(rate)).cx(16, .semibold).foregroundStyle(app.colorFor(rate))
+                        }
+                        Text(daily.date).cx(12).foregroundStyle(Color.muted).cxID("period.date")
+                    }.padding(.bottom, 6)
                 } else if window != .day {
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text("已落袋").cx(12).foregroundStyle(Color.muted)
+                        Text(app.isPreview ? "已落袋" : "累计已落袋").cx(12).foregroundStyle(Color.muted)
                         Text(app.figure(Figures.cash(financial?.gain, signed: true))).cx(18, .bold).monospacedDigit()
                             .foregroundStyle(app.colorFor(financial?.gain)).lineLimit(1).minimumScaleFactor(0.52)
                     }.padding(.bottom, 5)
@@ -108,12 +113,66 @@ struct PortfolioView: View {
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity, minHeight: plotHeight)
                 } else if let series {
-                    TrendPlot(
-                        values: series.data, tint: series.color, ticks: series.ticks, demo: series.illustration)
-                        .frame(height: plotHeight)
+                    if series.data.count >= 2 {
+                        TrendPlot(values: series.data, tint: series.color, ticks: series.ticks, demo: series.illustration)
+                            .frame(height: plotHeight)
+                    } else {
+                        VStack(spacing: 8) {
+                            Mark("chart", 20, .action)
+                            Text(series.rateText == nil ? "暂无完整估值" : "暂无完整走势").cx(14, .medium).foregroundStyle(Color.deep)
+                            if let note = series.note {
+                                Text(note).cx(12).foregroundStyle(Color.muted).multilineTextAlignment(.center)
+                            }
+                        }.frame(maxWidth: .infinity, minHeight: 104).cxID("period.missing")
+                    }
                 }
             }.frame(maxWidth: .infinity).padding(.top, 16)
+            if !app.isPreview {
+                if !app.isLocked && series?.supplied == false {
+                    DisclosureGroup("计算说明") {
+                        Text(InvestmentReturn.explanation).cx(12).lineSpacing(3).foregroundStyle(Color.muted)
+                            .fixedSize(horizontal: false, vertical: true).flexStart()
+                    }.cx(12, .medium).tint(Color.action).foregroundStyle(Color.muted).padding(.top, 8)
+                }
+                if !app.isLocked, let series, series.data.count >= 2, let note = series.note {
+                    Text(note).cx(11).foregroundStyle(Color.muted).flexStart().padding(.top, 8)
+                }
+                priceStatus.padding(.top, 8)
+            }
         }.contentShape(Rectangle()).accessibilityElement(children: .contain).cxID("market.chart")
+    }
+    private var priceStatus: some View {
+        let holdings = book.companies(.holding)
+        let dates = holdings.compactMap { book.quote($0.id)?.asOf }.sorted()
+        let stamp = dates.first.map { " · 最早 " + Figures.date($0) + ($0 < app.day.iso ? "（缓存）" : "") } ?? ""
+        let label = app.prefs.hasPriceService ? "行情 \(dates.count)/\(holdings.count)" + stamp : "行情未配置"
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Button { app.editor = .quoteSource } label: {
+                    Text(label).cx(12, .medium).foregroundStyle(Color.action).multilineTextAlignment(.leading)
+                        .frame(minHeight: 40)
+                }.cxID("portfolio.prices")
+                Spacer(minLength: 4)
+                if app.prefs.hasPriceService {
+                    Button(app.quoteBusy ? "更新中" : "刷新行情") {
+                        Task { await app.requestPrices() }
+                    }.cx(12, .medium).foregroundStyle(Color.action).disabled(app.quoteBusy || app.inTransfer)
+                        .cxID("portfolio.refresh")
+                } else {
+                    Button("设置行情来源") { app.editor = .quoteSource }.cx(12, .medium).foregroundStyle(Color.action)
+                        .frame(minHeight: 44).cxID("portfolio.setup")
+                }
+            }
+            if let issue = app.serviceIssue, app.prefs.hasPriceService {
+                Text(issue).cx(11).foregroundStyle(Color.muted)
+            }
+            if !app.isLocked && holdings.contains(where: { $0.currency != "CNY" }) {
+                Text("参考汇率 · " + (app.prefs.rateDate ?? "暂无日期")).cx(11).foregroundStyle(Color.muted)
+                if app.prefs.publicPrices == true && holdings.contains(where: { $0.currency == "HKD" }) {
+                    Text("港股按沪深港股通结算买入价折算，未标渠道按沪市").cx(11).foregroundStyle(Color.muted)
+                }
+            }
+        }
     }
     private var holdingsTitle: some View {
         Text("我的投资").cx(15, .semibold).foregroundStyle(Color.deep)

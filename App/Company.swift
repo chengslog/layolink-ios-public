@@ -84,7 +84,7 @@ struct CompanyView: View {
             && !app.workspace.valuations.contains(where: { $0.stockId == stock.id }) {
             empty = NoRows(title: "尚无指数数据", caption: "通过行情来源或投资工具添加指数观测。", icon: "chart")
         } else { empty = nil }
-        return ResultScroll(empty: empty, tail: 20) {
+        return ResultScroll(empty: empty, tail: 20, feather: false) {
             LazyVStack(spacing: 12) {
                 if section == .overview {
                     QuoteCard(company: stock)
@@ -183,10 +183,13 @@ struct PlanCard: View {
     }
     @ViewBuilder func planValue(_ label: String, _ value: String?) -> some View {
         if let clean = value?.nonempty {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(label).cx(13).foregroundStyle(Color.muted).frame(width: 92, alignment: .leading)
-                Text(clean).cx(14).lineSpacing(3.2).flexStart().fixedSize(horizontal: false, vertical: true)
-            }.padding(.vertical, 9).frame(minHeight: 44).thinLine(true)
+            let blocks = JournalBlock.parse(clean)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(label).cx(13, .medium).foregroundStyle(Color.muted)
+                ForEach(blocks.indices, id: \.self) { index in
+                    JournalReading(block: blocks[index], size: 14)
+                }
+            }.flexStart().padding(.vertical, 12).frame(minHeight: 44).thinLine(true)
         }
     }
 }
@@ -366,7 +369,7 @@ struct RecordCard: View {
                 Text(date).cx(12).monospacedDigit().foregroundStyle(Color.muted)
             }.frame(minHeight: 24)
             if let text = row.body?.nonempty {
-                Text(text.replacingOccurrences(of: "\n\n", with: "  ").replacingOccurrences(of: "\n", with: " "))
+                Text(JournalBlock.excerpt(text))
                     .cx(14).lineSpacing(4.8).foregroundStyle(Color.muted)
                     .lineLimit(2).flexStart().frame(minHeight: 44, alignment: .topLeading)
             }
@@ -420,7 +423,7 @@ struct RecordCard: View {
             }
             Text(row.headline).cx(16, .bold).lineLimit(2)
             if let note = row.note?.nonempty ?? row.body?.nonempty {
-                Text(note).cx(14).lineSpacing(4).foregroundStyle(Color.muted).lineLimit(2).flexStart()
+                Text(JournalBlock.excerpt(note)).cx(14).lineSpacing(4).foregroundStyle(Color.muted).lineLimit(2).flexStart()
             }
             Text(row.displayDate + (row.publishedAt == nil ? " 收藏" : " 发表")).cx(12).monospacedDigit()
                 .foregroundStyle(Color.muted).padding(.top, 3)

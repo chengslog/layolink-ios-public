@@ -174,8 +174,12 @@ struct QuoteEditor: View {
             ? app.prefs.publicPrices == true
             : app.prefs.quotesEndpoint == endpoint.trimmed && !app.prefs.quotesEndpoint.isEmpty
     }
+    private var saveTitle: String {
+        if pending != nil { return "确认导入" }
+        return !app.prefs.hasPriceService && usePublic ? "启用并刷新" : "保存"
+    }
     var body: some View {
-        Floating("行情与显示", icon: "chart", sub: app.latestRatesNote ?? "可从电脑同步，也可设置独立来源。", width: 364, dismiss: close)
+        Floating("行情与显示", icon: "chart", sub: app.latestRatesNote ?? "行情独立更新，业务同步不含行情。", width: 364, dismiss: close)
         {
             VStack(alignment: .leading, spacing: 12) {
                 if let pending {
@@ -198,7 +202,7 @@ struct QuoteEditor: View {
                             compact: true, key: "quotes.source")
                     }
                     if usePublic {
-                        Footnote("仅向腾讯行情发送持有中标的的市场代码，向 Frankfurter 请求港元和美元参考汇率。行情可能延迟，不含历史走势和估值。")
+                        Footnote("向腾讯行情发送持有中和本年交易标的的市场代码，查询现价及未复权日线。向 Frankfurter 请求港元和美元参考汇率，并向沪深交易所查询港股通结算汇率。持仓数量、成交和收益计算留在本机，行情可能延迟。")
                     } else {
                         EntryText("行情 JSON 地址", $endpoint, "https://…", key: "quotes.url")
                             .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -240,7 +244,7 @@ struct QuoteEditor: View {
                 PanelButton(pending == nil ? "取消" : "返回", primary: false) {
                     if pending == nil { close() } else { pending = nil }
                 }
-                PanelButton(pending == nil ? "保存" : "确认导入") {
+                PanelButton(saveTitle) {
                     if let pending {
                         if app.perform("已导入行情", { w in try pending.apply(to: &w, now: app.now) }) {
                             self.pending = nil
@@ -257,7 +261,7 @@ struct QuoteEditor: View {
         .onAppear {
             if ready { return }
             ready = true
-            usePublic = app.prefs.publicPrices == true && !app.isPreview
+            usePublic = !app.isPreview && (!app.prefs.hasPriceService || app.prefs.publicPrices == true)
             endpoint = app.prefs.quotesEndpoint
             automatic = app.prefs.updatePrices
             minutes = app.prefs.refreshInterval ?? 15
@@ -282,6 +286,7 @@ struct QuoteEditor: View {
     }
     func save(clear: Bool = false) {
         do {
+            let firstPublic = usePublic && !app.prefs.hasPriceService
             if !clear && !usePublic { _ = try HTTPSClient.address(endpoint) }
             let items =
                 clear || usePublic || !unchanged || !token.isEmpty
@@ -295,6 +300,7 @@ struct QuoteEditor: View {
             app.serviceIssue = nil
             close()
             app.notice(clear ? "已移除行情服务" : "行情设置已保存")
+            if !clear && (automatic || firstPublic) { Task { await app.requestPrices(silent: true) } }
         } catch { app.message = error.localizedDescription }
     }
 }

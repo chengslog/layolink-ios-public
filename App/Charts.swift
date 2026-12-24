@@ -86,6 +86,11 @@ enum PrototypeLines {
 }
 
 struct PeriodSeries {
+    var note: String?
+    var supplied = false
+    func title(_ window: ReturnWindow) -> String {
+        window.rawValue + (supplied ? "收益率 · 外部来源" : "持仓参考收益率")
+    }
     let rateText: String?
     let data: [Double]
     let ticks: [String]
@@ -97,14 +102,31 @@ struct PeriodSeries {
     }
     init(_ w: Workspace, period index: Int, today: DayBoundary, mini: Bool = false) {
         let feeds = w.sample.feeds
-        let end = feeds.asOf ?? w.sample.day
+        let end = feeds.periodDay ?? feeds.asOf ?? w.sample.day
         let preview = w.sample.source == "preview-only" && feeds.asOf == nil
         let period = min(3, max(index, 0))
         let fresh = preview || end == DayBoundary.iso(DayBoundary.date(today.start))
         let text = feeds.periods.flatMap { $0.indices.contains(period) ? $0[period].nonempty : nil }
         let genuine = feeds.curves.flatMap { $0.indices.contains(period) ? $0[period] : nil }
         illustration = preview && genuine == nil
+        if !preview && !(fresh && Figures.rate(text) != nil && (genuine?.count ?? 0) >= 2) {
+            let result = w.investmentReturn(period: period, today: today)
+            if let value = result.values.last {
+                rateText = Figures.digits(value, signed: true, grouped: false) + "%"
+                data = result.values
+                note = result.note
+                let count = min(4, result.days.count)
+                let span = max(1, count - 1)
+                ticks = (0..<count).map { Figures.date(result.days[$0 * (result.days.count - 1) / span]) }
+                return
+            }
+            note = fresh ? result.note : "估值未更新 · " + result.note
+        }
         if fresh, let text, Figures.rate(text) != nil {
+            supplied = !preview
+            if supplied {
+                note = (genuine?.count ?? 0) < 2 ? "外部来源仅提供了收益率，未提供完整走势" : "外部数据，计算口径以来源说明为准"
+            }
             rateText = text
             data = genuine ?? (preview ? (mini ? PrototypeLines.mini : PrototypeLines.returns(period)) : [])
         } else {
@@ -239,7 +261,7 @@ struct HomeReturn: View {
                 Rectangle().fill(Color.hair).frame(width: 0.75, height: 61)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text("本月收益率").cx(12).foregroundStyle(Color.muted).frame(minHeight: 19)
+                Text(app.isPreview ? "本月收益率" : series.title(.month)).cx(12).foregroundStyle(Color.muted).frame(minHeight: 19)
                 Text(app.figure(series.rateText ?? "—")).cx(32, .bold).tracking(-0.7).monospacedDigit()
                     .foregroundStyle(app.colorFor(series.rate))
                     .lineLimit(1).minimumScaleFactor(0.67).frame(minHeight: 40)

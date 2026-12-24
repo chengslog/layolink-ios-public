@@ -106,7 +106,7 @@ if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
 fi
 selection=(-parallel-testing-enabled NO)
 if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testMobileSyncReceipts testUpdateCheckWithoutPairing testAreaCardStartsBelowGroupAndSavesOnDismissal testChecklistLiftAndCancel \
+  for test in testMobileSyncReceipts testUpdateCheckWithoutPairing testAreaCardStartsBelowGroupAndSavesOnDismissal testChecklistLiftAndOutsideSave testInlineSwitchAndInbox \
     testDismissCardToOriginalRow testDPickerDragDoesNotReorder testDProjectCardPreservesHeaderAndNote testFigureSettingJumpDoesNotToggle \
     testInvestmentMarketAndVisibility testInvestmentSearchAndTradeRevision testSourceAndPlans \
     testSPrivateTradeAndFundsAreSeparate testTradeReviewAfterBackgroundRelock testVoiceReleaseAndCancelWithoutMicrophone; do

@@ -174,6 +174,14 @@ final class TouchSensor: UIView, UIGestureRecognizerDelegate {
             return (0...BackSwipe.width).contains(panStartX) && handler?.acceptsSlide?(point) != false
         }
         guard point.x > 18 else { return false }
+        if gestureRecognizer === swipe && handler?.onRelease != nil {
+            var view = touch.view
+            while let current = view {
+                if let scroll = current as? UIScrollView, scroll.isScrollEnabled,
+                   scroll.contentSize.width > scroll.bounds.width + 1 { return false }
+                view = current.superview
+            }
+        }
         if gestureRecognizer === hold {
             guard handler?.acceptsHold?(point) == true else { return false }
             // The SwiftUI label can sit in an isolated background hosting view. Use the

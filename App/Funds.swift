@@ -58,7 +58,14 @@ struct FundsView: View {
                     .padding(.top, 2).padding(.bottom, 14).cxID("funds.total")
                 ledger("专款预留", Figures.cash(state.reserve)).thinLine()
                 ledger("投资现金", Figures.cash(state.cash)).thinLine()
-                ledger("持仓市值", Figures.cash(state.market))
+                ledger("持仓市值", Figures.cash(state.market)).thinLine()
+                ledger("持仓成本", Figures.cash(state.heldCost)).thinLine()
+                ledger("浮动盈亏", Figures.cash(state.pending == 0 ? state.floating : nil, signed: true)).thinLine()
+                ledger("浮动收益率", Figures.percent(state.floatingRate)).thinLine()
+                ledger("累计已落袋", Figures.cash(state.gain, signed: true)).thinLine()
+                ledger("累计证券收益率", Figures.percent(state.totalRate))
+                Text("浮动收益率按剩余持仓成本计算。累计证券收益率为浮动盈亏与累计已落袋之和除以累计买入成本，含费用，不含现金和分红。")
+                    .cx(11).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true).flexStart()
                 if let percent = state.allocation {
                     GeometryReader { g in
                         Capsule().fill(Color.haze)
@@ -98,7 +105,7 @@ struct FundsView: View {
                     let stock = row.0
                     let position = row.1
                     let detail = history == 1 ? "已实现盈亏" : Figures.units(position.quantity) + (stock.isETF ? " 份" : " 股")
-                    let gain = history == 1 ? position.realized : position.floating
+                    let gain = history == 1 ? position.realizedCNY : position.floatingCNY
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(stock.visibleName ?? "已隐藏标的").cx(14, .semibold).foregroundStyle(Color.deep).lineLimit(1)
@@ -107,7 +114,7 @@ struct FundsView: View {
                         if position.pending > 0 {
                             StatusTag(text: "待结算", tint: .warn, background: .surfaceWarn)
                         } else {
-                            Text(Figures.cash(gain, stock.currency, signed: true))
+                            Text(Figures.cash(gain, signed: true))
                                 .cx(15, .semibold).monospacedDigit()
                                 .foregroundStyle(Color.market(gain))
                                 .lineLimit(1).minimumScaleFactor(0.58)

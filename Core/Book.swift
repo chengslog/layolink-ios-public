@@ -114,6 +114,7 @@ struct Position: Equatable {
     var quantity = 0.0
     var cost: Double? = 0
     var costCNY: Double? = 0
+    var cumulativeBuyCNY: Double? = 0
     var realized: Double? = 0
     var realizedCNY: Double? = 0
     var fees: Double? = 0
@@ -146,6 +147,7 @@ struct Position: Equatable {
                 book.quantity += count
                 book.cost = sum(book.cost, sum(money.gross, money.fee))
                 book.costCNY = sum(book.costCNY, money.netCNY)
+                book.cumulativeBuyCNY = sum(book.cumulativeBuyCNY, money.netCNY)
             } else {
                 let tolerance = max(count, book.quantity) * Double.ulpOfOne * 8
                 guard book.quantity > 0, count <= book.quantity + tolerance else {
@@ -184,6 +186,15 @@ struct PortfolioSummary {
     var market: Double? = 0
     var gain: Double? = 0
     var floating: Double? = 0
+    var heldCost: Double? = 0
+    var cumulativeBuy: Double? = 0
+    static func percentage(_ amount: Double?, _ basis: Double?) -> Double? {
+        guard let amount, let basis, basis > 0, amount.isFinite, basis.isFinite else { return nil }
+        let rate = amount / basis * 100
+        return rate.isFinite ? rate : nil
+    }
+    var floatingRate: Double? { pending == 0 ? Self.percentage(floating, heldCost) : nil }
+    var totalRate: Double? { pending == 0 ? Self.percentage(Position.sum(gain, floating), cumulativeBuy) : nil }
     var pending = 0
     var investmentTotal: Double? { Position.sum(cash, market) }
     var equity: Double? { Position.sum(investmentTotal, reserve) }
@@ -212,7 +223,9 @@ extension Workspace {
     }
     func position(_ id: String) throws -> Position {
         guard let c = company(id) else { throw ChaoXiError.invalid("找不到该标的。") }
-        return try Position.calculate(stock: c, entries: allRecords, quote: quote(id), rate: exchange(c.currency))
+        let records = allRecords
+        return try Position.calculate(stock: c, entries: records, quote: quote(id),
+                                      rate: weightedRate(c, trades: records, day: orderingDay.iso))
     }
     func summary() throws -> PortfolioSummary {
         let fund = sample.feeds.funds
@@ -224,6 +237,8 @@ extension Workspace {
             if pos.trades == 0 { continue }
             total.details.append((stock, pos))
             total.market = Position.sum(total.market, pos.marketCNY)
+            total.heldCost = Position.sum(total.heldCost, pos.costCNY)
+            total.cumulativeBuy = Position.sum(total.cumulativeBuy, pos.cumulativeBuyCNY)
             total.gain = Position.sum(total.gain, pos.pending == 0 ? pos.realizedCNY : nil)
             total.floating = Position.sum(total.floating, pos.floatingCNY)
             total.pending += pos.pending
@@ -276,6 +291,7 @@ struct DailyProfit {
     let date: String
     let amount: Double?
     let note: String
+    var referenceRate: Double?
 }
 
 extension Workspace {

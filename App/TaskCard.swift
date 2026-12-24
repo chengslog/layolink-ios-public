@@ -26,31 +26,51 @@ extension TaskPage {
     func editingSurface(_ draft: TaskDraft, anchors: TaskCardAnchors.Value) -> some View {
         GeometryReader { g in
             let frames = anchors.mapValues { g[$0] }
-            let placement = frames[.row]?.minY ?? 0
-            let layout = frames[.entry].map { TaskCardLayout(entry: $0) } ?? TaskCardLayout(
+            let shift = (frames[.resting]?.minY ?? 0) - (frames[.shifted]?.minY ?? 0)
+            let row = frames[.row]?.offsetBy(dx: 0, dy: shift)
+            let section = frames[.section]?.offsetBy(dx: 0, dy: shift)
+            let target = frames[.entry].map { TaskCardLayout(entry: $0) } ?? TaskCardLayout(
                 height: g.size.height, bottom: bottom, footer: draft.existing && focus == nil,
                 headerEnd: frames[.header]?.maxY ?? 0, contextEnd: frames[.context]?.maxY ?? 0,
-                group: frames[.section], row: placement,
+                group: section, row: row?.minY ?? 0,
                 content: bodyHeight + TaskCardLayout.actions)
+            let pending = row.flatMap { bounds -> TaskExpansion? in
+                guard draft.existing, measuredID == draft.id else { return nil }
+                let start = section.map { $0.maxY + TaskCardLayout.groupGap } ?? frames[.resting]?.minY
+                return TaskExpansion(id: draft.id, row: bounds, layout: target,
+                                     firstInSection: abs(bounds.minY - (start ?? 0)) < 1)
+            }
+            let slot = expansion?.id == draft.id ? expansion : nil
+            let layout = slot?.layout ?? target
+            let folded = draft.existing && (slot == nil || closingCard) && (row != nil || slot != nil)
+            let origin = slot?.row ?? row
             let radius = layout.scrollTools ? CGFloat(12) : CXRadius.card
             ZStack(alignment: .top) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { closeTaskCard() }
                     .accessibilityHidden(true)
                 VStack(spacing: 0) {
-                    if !layout.scrollTools { editHeader(draft) }
+                    if !draft.existing && !layout.scrollTools { editHeader() }
                     cardScroll(draft, layout: layout).frame(height: layout.scrollHeight)
                     if layout.pinnedActions > 0 { taskActions(draft) }
                 }
+                .frame(height: folded ? origin?.height : layout.pinnedHeight + layout.viewport, alignment: .top)
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture { focus = nil } }
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .taskSurface(radius)
                 .accessibilityAction(named: Text("保存并收起")) { closeTaskCard() }
                 .accessibilityAction(.escape) { closeTaskCard() }
                 .pageMargins()
-                .scaleEffect(x: closingCard ? 0.94 : 1, y: 1, anchor: .top)
-                .offset(y: closingCard && draft.existing ? max(layout.top, placement - TaskCardLayout.toolbar) : layout.top)
+                .scaleEffect(x: closingCard && !draft.existing ? 0.94 : 1, y: 1, anchor: .top)
+                .opacity(folded ? 0 : 1)
+                .offset(y: folded ? (origin?.minY ?? layout.top) : layout.top)
                 if draft.existing && focus == nil && !layout.scrollTools {
                     operations(bulk: false).frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+            .onChange(of: pending, initial: true) { _, next in
+                guard let next, !closingCard, app.taskDraft?.id == next.id else { return }
+                withAnimation(reduceCardMotion ? nil : .easeInOut(duration: 0.26)) {
+                    expansion = next
                 }
             }
             .onChange(of: layout.clipsSection(frames[.section]), initial: true) { _, clipped in
@@ -63,17 +83,19 @@ extension TaskPage {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    if layout.scrollTools { editHeader(draft) }
+                    if !draft.existing && layout.scrollTools { editHeader() }
                     TaskCard(
                         draft: currentBinding(draft), focus: $focus, extra: showDetail,
                         show: { panel = $0 }, save: { closeTaskCard() }
                     ).background {
                         GeometryReader { size in
                             Color.clear.onChange(of: size.size.height, initial: true) { _, value in
-                                if !closingCard && abs(value - bodyHeight) > 1 { bodyHeight = value }
+                                guard !closingCard, app.taskDraft?.id == draft.id else { return }
+                                if abs(value - bodyHeight) > 1 { bodyHeight = value }
+                                measuredID = draft.id
                             }
                         }
-                    }
+                    }.id(draft.id)
                     if layout.pinnedActions == 0 { taskActions(draft) }
                     if layout.scrollTools && draft.existing && focus == nil { operations(bulk: false, inline: true) }
                 }
@@ -93,16 +115,16 @@ extension TaskPage {
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(120))
                             guard focus == .check(id) else { return }
-                            withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(id, anchor: .center) }
+                            withAnimation(reduceCardMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo(id, anchor: .center) }
                         }
                     }
                 }
         }
     }
 
-    private func editHeader(_ draft: TaskDraft) -> some View {
+    private func editHeader() -> some View {
         ZStack(alignment: .leading) {
-            Text(draft.existing ? "编辑待办" : "新建待办")
+            Text("新建待办")
                 .cx(14, .semibold).foregroundStyle(Color.muted).accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity)
             Button("取消") { closeTaskCard(cancel: true) }.cx(14).foregroundStyle(Color.action)
@@ -121,12 +143,18 @@ extension TaskPage {
         guard let draft = app.taskDraft, !closingCard, panel == nil else { return }
         let tonight = !cancel && !draft.item.done && draft.item.isEvening(app.day)
             && book.task(draft.id)?.isEvening(app.day) != true && draft.item.title.nonempty != nil
+        // A successful save can immediately remove or reorder the row. Retain
+        // the original section positions until the return animation finishes.
+        let before: [TaskBucket]? = draft.existing && !cancel && !reduceCardMotion
+            ? (embeddedHome ? book.todayPreview(on: app.day) : buckets) : nil
         guard cancel || app.commitTaskCard(in: scope) else { return }
+        closingGroups = before
         // Keep a folded destination visible for this visit without changing the stored preference.
         if !cancel, !draft.existing, folder != nil, book.task(draft.id) != nil { revealedTask = draft.id }
         focus = nil
         let finish = {
             guard app.taskDraft?.id == draft.id else { return }
+            closingGroups = nil
             app.finishEditing(preserve: false)
             if tonight { revealTonight([draft.id]) }
         }
@@ -292,7 +320,7 @@ struct TaskCard: View {
                             draft.useCurrentChecks(book.subitems(of: row.id))
                         }
                     } message: {
-                        Text("替换只放弃草稿中的检查项修改，保留标题和备注。点卡片外保存，点取消放弃修改。")
+                        Text("替换只放弃草稿中的检查项修改，保留标题和备注。点卡片外保存修改。")
                     }
             }
             if !draft.checks.isEmpty {

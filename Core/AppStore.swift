@@ -121,7 +121,7 @@ final class AppStore {
     @ObservationIgnored var linkSession = UUID()
     @ObservationIgnored var legacyWatch = false
     @ObservationIgnored var legacyReceipts = false
-    @ObservationIgnored var authorizationStopped = false
+    var authorizationStopped = false
     @ObservationIgnored var linkTimer: Task<Void, Never>?
     @ObservationIgnored var linkWake: (() -> Void)?
     private(set) var workspace: Workspace {
@@ -318,6 +318,19 @@ final class AppStore {
             let syncFixture = test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-TestHomeSync")
             try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
             if test { testClock = now }
+            if test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-JournalReadingFixture") {
+                let table = "| 分位 | 对应市净率 | 观察价格 |\n|---|---:|---:|\n| 30 | 1.313 | 2.50 港元 |"
+                workspace.sample.journal.plans = [
+                    CompanyPlan(id: "table-plan", stockId: "stock-0", valuation: "按历史分位观察\n\n" + table,
+                                positionLimit: "预算分档\n\n" + table)
+                ]
+                workspace.sample.journal.articles = [
+                    Record(id: "reading", stockId: "stock-0", title: "图文阅读样本",
+                           body: "![图片](assets/fixture.jpg)\n\n**摘要**：[公开资料](https://example.org/)\n\n" +
+                                String(repeating: "正文段落用于验证小屏阅读和滚动。\n\n", count: 15) + "正文末行",
+                           createdAt: ISO8601DateFormatter().string(from: now))
+                ]
+            }
             if syncFixture {
                 // Only an isolated simulator archive can display this offline test receipt.
                 workspace.local.link = LinkState(
@@ -367,9 +380,16 @@ final class AppStore {
             let result = try disk.commit(&copy) { book in
                 book.orderingDay = day
                 let value = try action(&book)
-                if book.local.link != nil && book.local.link == workspace.local.link &&
-                    (book.mobileSnapshot() != workspace.mobileSnapshot() || book.visibleOrder != workspace.visibleOrder) {
-                    book.local.link?.dirty = true
+                if book.sample.source != "preview-only" && book.sample.feeds.periods != nil
+                    && !book.materialized().sameInvestmentLedger(as: workspace.materialized()) {
+                    book.sample.feeds.periods = nil
+                    book.sample.feeds.curves = nil
+                }
+                if book.local.link != nil && book.local.link == workspace.local.link {
+                    let after = book.mobileSnapshot(), before = workspace.mobileSnapshot()
+                    if after.journal != before.journal || after.things != before.things || book.visibleOrder != workspace.visibleOrder {
+                        book.local.link?.dirty = true
+                    }
                 }
                 return value
             }

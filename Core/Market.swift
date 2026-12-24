@@ -128,7 +128,11 @@ enum PublicMarket {
     }
     static func load(_ w: Workspace, day: String) async throws -> (PriceFeed, String?) {
         guard w.sample.source != "preview-only" else { throw ChaoXiError.invalid("示例标的不查询公开行情。请切换到自己的资料后使用。") }
-        let stocks = w.companies(.holding)
+        let year = String(day.prefix(4)) + "-01-01"
+        let traded = Set(w.allRecords.filter { $0.isTrade && ($0.date ?? "") >= year }.compactMap(\.stockId))
+        let stocks = w.allCompanies.filter { $0.hidden != true && ($0.group == .holding || traded.contains($0.id)) }
+        async let backfill = PublicMarket.history(w, day: day, stocks: stocks)
+        async let spotRates = try? rates(for: day, currencies: ["HKD", "USD"])
         var market = [String: Quote]()
         let codes = Array(Set(stocks.compactMap(symbol))).sorted()
         for i in stride(from: 0, to: codes.count, by: 50) {
@@ -141,17 +145,27 @@ enum PublicMarket {
             }
         }
         try Task.checkCancellation()
-        let fx = try? await rates(for: day, currencies: ["HKD", "USD"])
+        let fx = await spotRates
         let observed = fx?.values.map(\.date).min()
         let fresh = observed.map { $0 >= (w.local.optionsValue.rateDate ?? "") } ?? false
         let validFX = fresh ? fx : nil
-        guard !market.isEmpty || validFX != nil else { throw ChaoXiError.invalid("行情和汇率暂时不可用，已保留上次结果。") }
+        var history = try await backfill
+        for (currency, row) in validFX ?? [:] {
+            history.fx[currency, default: []].append(.init(date: row.date, value: row.inverse))
+        }
+        guard !market.isEmpty || validFX != nil || !history.prices.isEmpty || !history.fx.isEmpty
+        else { throw ChaoXiError.invalid("行情和汇率暂时不可用，已保留上次结果。") }
         var warnings = [String]()
         if market.count < stocks.count { warnings.append("\(stocks.count-market.count) 个标的未更新") }
         if validFX == nil { warnings.append("参考汇率未更新") }
+        if stocks.contains(where: { $0.currency == "HKD" }) {
+            for key in ["HKD.sh", "HKD.sz"] where history.fx[key] == nil && w.local.priceHistory?.fx[key]?.last?.date != day {
+                warnings.append(key == "HKD.sh" ? "沪市港股通汇率未更新" : "深市港股通汇率未更新")
+            }
+        }
         let existing = w.sample.feeds.rates ?? [:]
         let updated = validFX.map { existing.merging($0.mapValues(\.inverse)) { _, value in value } }
-        let payload = PriceFeed(asOf: day, market: market, rates: updated, rateDay: validFX == nil ? nil : observed)
+        let payload = PriceFeed(asOf: day, market: market, rates: updated, rateDay: validFX == nil ? nil : observed, history: history)
         return (payload, warnings.isEmpty ? nil : warnings.joined(separator: "，"))
     }
 }

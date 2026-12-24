@@ -96,30 +96,13 @@ private struct ArticleBody: View {
     var initial: Int?
     var remember: (String, Int) -> Void
     @State private var anchor: Int?
+    @State private var parsedSource: String?
+    @State private var parsedBlocks = [JournalBlock]()
     var stock: Company? { row.stockId.flatMap { app.workspace.company($0) } }
-    var paragraphs: [String] {
-        guard let body = row.body?.nonempty else { return [] }
-        let sections = body.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
-        var chunks: [String] = []
-        for text in sections {
-            var rest = text.trimmingCharacters(in: .newlines)[...]
-            while !rest.isEmpty {
-                if rest.index(rest.startIndex, offsetBy: 860, limitedBy: rest.endIndex) == nil {
-                    chunks.append(String(rest))
-                    break
-                }
-                let end = rest.index(rest.startIndex, offsetBy: 750)
-                let stop = rest[..<end].lastIndex(where: { "。？！\n".contains($0) })
-                let cut = stop.map { rest.index(after: $0) } ?? end
-                chunks.append(String(rest[..<cut]))
-                rest = rest[cut...]
-            }
-        }
-        return chunks
-    }
     var body: some View {
         let masked = row.isTrade && app.isLocked
-        let chunks = masked ? [] : paragraphs
+        let source = masked ? nil : row.body
+        let chunks = parsedSource == source ? parsedBlocks : []
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -131,9 +114,10 @@ private struct ArticleBody: View {
                     Text(app.visibleHeadline(row)).cx(19, .bold).lineSpacing(3).padding(.top, 5).frame(minHeight: 32)
                         .textSelection(.enabled)
                     if !masked, let note = row.note?.nonempty, note != row.body?.nonempty {
-                        Text(note).cx(14).lineSpacing(4).foregroundStyle(Color.muted)
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                            .flexStart().padding(.top, 6)
+                        let notes = JournalBlock.parse(note)
+                        ForEach(notes.indices, id: \.self) { i in
+                            JournalReading(block: notes[i], size: 14).padding(.top, 6)
+                        }
                     }
                     HStack(spacing: 15) {
                         Button {
@@ -179,16 +163,23 @@ private struct ArticleBody: View {
                     if row.isTrade { tradeMeta(masked: masked) }
                 }.padding(.bottom, 12).id(-1)
                 ForEach(chunks.indices, id: \.self) { index in
-                    Text(chunks[index]).cx(15).foregroundStyle(Color.bodyText)
-                        .lineSpacing(7).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        .flexStart()
+                    JournalReading(block: chunks[index], articleID: row.section == .articles ? row.id : nil)
                         .padding(.top, index == 0 ? 3 : 0).padding(.bottom, index == chunks.count - 1 ? 3 : 16).id(
                             index)
                 }
             }.scrollTargetLayout().padding(16).plate(CXRadius.card)
                 .pageMargins().padding(.top, PageSpacing.detailCard).scrollTail(22)
-        }.scrollPosition(id: $anchor, anchor: .top).scrollTopFeather()
-            .onAppear { if let initial, initial >= 0, initial < chunks.count { anchor = initial } }
+        }.scrollPosition(id: $anchor, anchor: .top)
+            .task(id: source) {
+                guard source != parsedSource else { return }
+                let blocks = await Task.detached(priority: .userInitiated) {
+                    JournalBlock.parse(source ?? "")
+                }.value
+                guard !Task.isCancelled else { return }
+                parsedSource = source
+                parsedBlocks = blocks
+                if let initial, initial >= 0, initial < blocks.count { anchor = initial }
+            }
             .onChange(of: anchor) { _, value in if let value { remember(row.key, value) } }
             .accessibilityElement(children: .contain).cxID("reader." + row.key)
     }

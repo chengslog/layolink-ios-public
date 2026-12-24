@@ -74,6 +74,7 @@ final class Checker {
     }
 
     func verify() throws {
+        try verifyInvestmentReading()
         try verifyReleases()
         try verifyAppearance()
         let firstBytes = try read("Resources/Preview.json")
@@ -1475,9 +1476,9 @@ extension Checker {
         let first = editor(firstRow, section: label)
         try check(first.top == 94 && 59 + first.top == 153 && first.top - label.maxY == 10,
                   "Today first task stays below its label at the same height as the first home card")
-        try check(first.top == firstRow && editor(firstRow + 45, section: label).top == first.top,
-                  "second task never clips the first section heading")
-        try check(editor(304, section: label).top + TaskCardLayout.toolbar == 304,
+        try check(first.top == firstRow && editor(firstRow + 45, section: label).top == firstRow + 45,
+                  "second task opens at its own row")
+        try check(editor(304, section: label).top == 304,
                   "middle task follows the tapped row")
         try check(editor(52, section: label.offsetBy(dx: 0, dy: -90)).top == start,
                   "scrolled heading leaves no phantom gap")
@@ -1921,7 +1922,7 @@ extension Checker {
         app.taskDraft?.item.title = ""
         try check(!app.commitTaskCard(in: today) && app.taskDraft?.id == id, "existing title must not be blank")
         app.finishEditing(preserve: false)
-        try check(app.workspace.local == saved, "cancel discards only the edit")
+        try check(app.workspace.local == saved, "rejected blank title leaves the saved task intact")
         app.change { $0.keepInput = true }
         app.startTask(in: today)
         let retained = app.taskDraft!.id
@@ -1978,7 +1979,7 @@ extension Checker {
                     let end = height - bottom - (footer ? 60 : 6)
                     try check(layout.top >= 56 && layout.viewport >= 44
                               && layout.top + layout.pinnedHeight + layout.viewport <= (layout.scrollTools ? height - bottom + (bottom == 6 ? 6 : 0) : end), "D long card safe area")
-                    if note + TaskCardLayout.toolbar + 44 <= end {
+                    if note + TaskCardLayout.actions + 44 <= end {
                         try check(layout.top >= note, "D preserve visible note")
                     }
                 }
@@ -1986,12 +1987,31 @@ extension Checker {
         }
         let inline = TaskCardLayout(height: 820, bottom: 40, footer: true, headerEnd: 56,
                                     contextEnd: 126, row: 410, content: 210)
-        try check(inline.top + TaskCardLayout.toolbar == 410 && inline.viewport == 210, "D tap anchor")
+        try check(inline.pinnedHeight == 0 && inline.top == 410 && inline.viewport == 210, "D tap anchor")
+        for row in [CGFloat(94), 410, 760] {
+            for content in [CGFloat(144), 1600] {
+                let layout = TaskCardLayout(height: 820, bottom: 40, footer: true, headerEnd: 56,
+                                            contextEnd: 84, row: row, content: content)
+                let slot = TaskExpansion(id: "row", row: CGRect(x: 0, y: row, width: 360, height: 45),
+                                         layout: layout, firstInSection: row == 94)
+                let upperGap: CGFloat = slot.firstInSection ? 0 : TaskExpansion.gap
+                if slot.firstInSection { try check(slot.lift == 0, "first row keeps its section heading") }
+                for step in 0...20 {
+                    let t = CGFloat(step) / 20
+                    let prior = row - slot.lift * t
+                    let next = prior + 45 + slot.extra * t
+                    let top = row + (layout.top - row) * t
+                    let end = top + 45 + (layout.viewport - 45) * t
+                    try check(top - prior >= upperGap * t - 0.01 &&
+                              next - end >= TaskExpansion.gap * t - 0.01, "inline neighbors clear during motion")
+                }
+            }
+        }
         let short = TaskCardLayout(height: 80, bottom: 6, footer: false, headerEnd: 56,
                                    contextEnd: 126, row: 0, content: 300)
         try check(short.top >= 0 && short.viewport >= 0, "D transient keyboard geometry")
         try check(short.scrollTools && short.top + short.viewport <= 80 && short.viewport >= 44,
-                  "Integration: toolbar remains usable in a short keyboard viewport")
+                  "Integration: tools remain usable in a short keyboard viewport")
         for height: CGFloat in [54, 150, 188, 235, 313, 512, 780] {
             for row: CGFloat in [24, 118, 680] {
                 let card = TaskCardLayout(height: height, bottom: 6, footer: false, headerEnd: 60,
@@ -1999,7 +2019,7 @@ extension Checker {
                 try check(card.viewport >= 44 && card.top + card.pinnedHeight + card.viewport <= height,
                           "D recheck keyboard touch target")
                 if height >= 150 { try check(card.top >= 104, "D recheck protect title and note") }
-                try check(card.scrollTools == (height <= 188), "D recheck toolbar mode")
+                try check(card.scrollTools == (height <= 188), "D recheck scrolling tools")
             }
         }
         var w = try Workspace(sample: seed, day: day)
@@ -3818,6 +3838,204 @@ extension Checker {
 }
 
 extension Checker {
+    func verifyInvestmentReading() throws {
+        let today = try DayBoundary(iso: "2026-12-24")
+        let now = DayBoundary.date(today.start)
+        let stock = Company(id: "a", name: "测试甲", code: "510300", market: "ETF", currency: "CNY", status: "holding")
+        let hk = Company(id: "h", name: "测试乙", code: "00992", market: "港股", currency: "HKD", status: "holding")
+        let empty = Snapshot.empty(at: now)
+        var w = try Workspace(sample: empty, day: today)
+        try w.saveCompany(stock)
+        try w.saveCompany(hk)
+        func fill(_ id: String, _ date: String, _ q: Double, _ price: Double, _ fee: Double) throws -> Record {
+            var row = Record.new(.trades, company: id, date: DayBoundary.date(try DayBoundary(iso: date).start))
+            row.quantity = abs(q)
+            row.price = price
+            row.fees = fee
+            row.type = q > 0 ? "buy" : "sell"
+            return row
+        }
+        var screenshot = w
+        try screenshot.saveCompany(.init(id: "b", name: "测试丙", code: "600000", market: "A股", currency: "CNY", status: "holding"))
+        try screenshot.saveCompany(.init(id: "c", name: "测试丁", code: "000001", market: "A股", currency: "CNY", status: "holding"))
+        try screenshot.saveRecord(fill("a", "2026-11-10", 200, 10, 0))
+        try screenshot.saveRecord(fill("a", "2026-11-11", -100, 40, 49.4))
+        for n in 0..<13 {
+            var text = Record.new(n.isMultiple(of: 2) ? .ideas : .reviews, company: "a", date: now)
+            text.title = "记录 \(n)"
+            try screenshot.saveRecord(text)
+        }
+        try check(screenshot.allRecords.count == 15 && screenshot.companies(.holding).count == 4
+                  && screenshot.companies(.holding).allSatisfy { screenshot.quote($0.id) == nil }, "four rows without quotes, 15 records")
+        try check(abs((try screenshot.summary().gain ?? 0) - 2950.6) < 1e-8
+                  && screenshot.investmentReturn(period: 1, today: today).values.isEmpty, "settled gain independent of monthly valuation")
+        try w.saveRecord(fill("a", "2026-11-10", 100, 8, 0))
+        try w.saveRecord(fill("a", "2026-12-23", 10, 11, 1))
+        try w.saveRecord(fill("a", today.iso, -20, 12, 2))
+        try check(w.investmentReturn(period: 1, today: today).values.isEmpty, "missing source is not zero")
+        let raw = Data(#"{"data":{"sh510300":{"day":[["2026-11-30","9","10"],["2026-12-23","10","11"],["2026-12-25","12","15"]],"qfqday":[["2026-11-30","6","8"]]}}}"#.utf8)
+        let closes = try PublicMarket.dailyCloses(raw, symbol: "sh510300", from: "2026-11-01", through: today.iso)
+        try check(closes.map(\.value) == [10, 11], "daily raw closes ignore adjusted/future prices")
+        let q = Quote(stockId: "a", asOf: today.iso, code: stock.code, last: 13, change: 2, curve: [], currency: "CNY", market: "ETF")
+        var history = PortfolioHistory()
+        history.prices[PortfolioHistory.key(stock)] = closes
+        let feed = PriceFeed(asOf: today.iso, market: ["a": q], history: history)
+        try feed.apply(to: &w, now: now)
+        let result = w.investmentReturn(period: 1, today: today)
+        try check(result.days == ["2026-11-30", "2026-12-23", "2026-12-24"], "actual dates only")
+        try check(abs((result.values.last ?? 0) - 29700.0 / 1111.0) < 1e-8, "opening 1000, purchases 111, sales 238, close 1170")
+        for period in [2, 3] {
+            let long = w.investmentReturn(period: period, today: today)
+            try check(abs((long.values.last ?? 0) - 49700.0 / 911.0) < 1e-8, "quarter and year use actual buy cost when opening empty")
+        }
+        try check(w.investmentReturn(period: 0, today: today).values.isEmpty, "Monday opening requires Friday close")
+        try check(w.referenceProfit(on: today).amount == 200, "desktop daily gross, no fees")
+        try check(abs((w.referenceProfit(on: today).referenceRate ?? 0) - 20000.0 / 1210) < 1e-8, "desktop daily base")
+        try check(abs((try w.summary().totalRate ?? 0) - 49700.0 / 911) < 1e-8, "desktop cumulative buy cost denominator")
+        let remaining = 911.0 * 90 / 110
+        try check(abs((try w.summary().floatingRate ?? 0) - (1170 - remaining) / remaining * 100) < 1e-8, "desktop funds unrealized denominator")
+        try check(w.quote("a")?.curve == [10, 11, 13], "real stock curve")
+        try w.setFunds(cash: 5000, reserve: 600)
+        try w.addFlow(.init(date: today.iso, amount: 5000, currency: "CNY", kind: "入金", memo: ""))
+        try check(w.investmentReturn(period: 1, today: today).values == result.values, "cash flows excluded")
+        try w.addFlow(.init(date: today.iso, amount: 12, currency: "CNY", kind: "分红", memo: ""))
+        try check(w.investmentReturn(period: 1, today: today).values == result.values &&
+                  InvestmentReturn.explanation.contains("分红"), "cash dividend excluded and disclosed")
+        var cycle = try Workspace(sample: empty, day: today)
+        try cycle.saveCompany(stock)
+        try cycle.saveRecord(fill("a", "2026-12-21", 10, 20, 1))
+        try cycle.saveRecord(fill("a", "2026-12-22", -10, 22, 1))
+        let flat = cycle.investmentReturn(period: 1, today: today)
+        try check(abs((flat.values.last ?? 0) - 1800.0 / 201) < 1e-8, "flat account needs no current quote")
+        try check(flat.days == ["2026-12-22"], "no artificial points on days after exit")
+        try cycle.saveRecord(fill("a", "2026-12-23", 20, 11, 1))
+        try feed.apply(to: &cycle, now: now)
+        let reopened = cycle.investmentReturn(period: 1, today: today)
+        try check(abs((reopened.values.last ?? 0) - 5700.0 / 422) < 1e-8 &&
+                  abs((try cycle.summary().totalRate ?? 0) - 5700.0 / 422) < 1e-8, "re-entry preserves all earlier net proceeds and buy costs")
+        try check(abs((try cycle.summary().floatingRate ?? 0) - 3900.0 / 221) < 1e-8, "re-entry resets remaining cost only")
+        var hole = w
+        try hole.saveRecord(fill("h", "2026-11-10", 1, 1, 0))
+        hole.local.priceHistory?.fx["HKD"] = [.init(date: "2026-11-30", value: 0.8), .init(date: today.iso, value: 0.9)]
+        let hkKey = PortfolioHistory.key(hk)
+        hole.local.priceHistory?.prices[hkKey] = [.init(date: "2026-11-30", value: 9)]
+        try check(hole.investmentReturn(period: 1, today: today).values.isEmpty, "partial closing market cannot stand for portfolio")
+        hole.local.priceHistory?.prices[hkKey]?.append(.init(date: today.iso, value: 10))
+        let sparse = hole.investmentReturn(period: 1, today: today)
+        try check(sparse.days == ["2026-11-30", today.iso] && sparse.note.contains("跳过"), "no partial marks or invented points")
+        hole.local.priceHistory?.fx["HKD"]?.removeFirst()
+        try check(hole.investmentReturn(period: 1, today: today).values.isEmpty, "future FX cannot fill the opening mark")
+        var boundary = try Workspace(sample: empty, day: today)
+        try boundary.saveCompany(stock)
+        try boundary.saveRecord(fill("a", "2026-04-01", 10, 1, 0))
+        let stockKey = PortfolioHistory.key(stock)
+        let monday = try DayBoundary(iso: "2026-06-01")
+        boundary.local.priceHistory = PortfolioHistory(prices: [stockKey: [
+            .init(date: "2026-05-29", value: 10), .init(date: monday.iso, value: 11)
+        ]])
+        let weekend = boundary.investmentReturn(period: 1, today: monday)
+        try check(weekend.values.last == 10 && weekend.note.contains("2026-05-29"), "opening weekend uses last Friday")
+        let holiday = try DayBoundary(iso: "2026-10-09")
+        boundary.local.priceHistory?.prices[stockKey] = [
+            .init(date: "2026-09-30", value: 10), .init(date: holiday.iso, value: 11)
+        ]
+        try check(boundary.investmentReturn(period: 0, today: holiday).values.isEmpty, "unverified gap is not assumed to be a holiday")
+        boundary.local.priceHistory?.fetched[stockKey] = holiday.iso
+        try check(boundary.investmentReturn(period: 0, today: holiday).values.last == 10, "historical series spans closure at week boundary")
+        let saturday = try DayBoundary(iso: "2026-10-10")
+        try check(boundary.investmentReturn(period: 1, today: saturday).days == ["2026-09-30", holiday.iso], "no Saturday copy of Friday quote")
+        try check(boundary.investmentReturn(period: 1, today: DayBoundary(iso: "2026-11-01")).values.isEmpty,
+                  "no fake zero before the first trading day of a new month")
+        boundary.local.priceHistory?.prices[stockKey]?[0].date = "2026-09-24"
+        try check(boundary.investmentReturn(period: 0, today: holiday).values.isEmpty, "do not bridge long stale intervals")
+        let tomorrow = try DayBoundary(iso: "2026-12-25")
+        try check(w.investmentReturn(period: 1, today: tomorrow).values.isEmpty, "stale market never presented as current")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = LocalArchive(file: directory.appendingPathComponent("local.json"))
+        try disk.save(w.local)
+        w = try disk.open(sample: empty, day: today)
+        try check(w.investmentReturn(period: 1, today: today).values == result.values, "reopen price history")
+        let old = PriceFeed(asOf: today.iso, market: [:], periods: Array(repeating: "2%", count: 4),
+                            curves: Array(repeating: [1.0, 2.0], count: 4))
+        try old.apply(to: &w, now: now)
+        try PriceFeed(asOf: tomorrow.iso, market: [:], rates: ["USD": 7]).apply(to: &w, now: DayBoundary.date(tomorrow.start))
+        try check(w.sample.feeds.periodDay == today.iso && w.sample.feeds.curves == old.curves, "refresh does not redatestamp or erase periods")
+        let local = w.materialized()
+        var remote = local
+        remote.feeds = .init(periods: nil, market: [:])
+        remote.journal.articles.append(.new(.articles, company: "a", date: now))
+        let restored = AppStore.mergeFeeds(local, remote)
+        try check(restored.market["a"]?.last == 13 && restored.curves == old.curves, "NAS article change preserves prices and periods")
+        remote.journal.entries[0].price = 1
+        try check(AppStore.mergeFeeds(local, remote).periods == nil, "changed ledger invalidates old percentages")
+        var h = try fill("h", today.iso, 10, 9, 0)
+        h.exchangeRate = 0.8
+        h.connectChannel = "sh"
+        try w.saveRecord(h)
+        var second = try fill("h", today.iso, 20, 9, 0)
+        second.exchangeRate = 0.8
+        second.connectChannel = "sz"
+        try w.saveRecord(second)
+        let foreign = Quote(stockId: "h", asOf: today.iso, code: hk.code, last: 10, change: 1, curve: [], currency: "HKD", market: "港股")
+        w.sample.feeds.market["h"] = foreign
+        try check(w.investmentReturn(period: 1, today: today).values.isEmpty, "no currency substitution")
+        let sh = Data(#"ijConnectFx({"result":[{"validDate":"20261224","currencyType":"HKD","buyPrice":" 0.9","sellPrice":"1.1"}]});"#.utf8)
+        let tab = Data(#"[{"metadata":{"tabkey":"tab1","pageno":1,"pagecount":0}},{"metadata":{"tabkey":"tab2","pageno":1,"pagecount":3}}]"#.utf8)
+        try check(try ConnectValuation.pageCount(tab, page: 1) == 3, "read all settlement pages, not reference tab")
+        try reject("ignore repeated first SZSE page") { _ = try ConnectValuation.pageCount(tab, page: 2) }
+        let sz = Data(#"[{"metadata":{"tabkey":"tab1"},"data":[]},{"metadata":{"tabkey":"tab2"},"data":[{"sxrq":"2026-12-24","yhbzl":"HKD","mrhl":0.93,"mchl":1.1}]}]"#.utf8)
+        w.local.priceHistory?.fx["HKD.sh"] = try ConnectValuation.parse(sh, route: "sh", from: today.iso, to: today.iso)
+        w.local.priceHistory?.fx["HKD.sz"] = try ConnectValuation.parse(sz, route: "sz", from: today.iso, to: today.iso)
+        try check(abs((try w.position("h").marketCNY ?? 0) - 276) < 1e-9, "route weighted settlement buy rates")
+        try check(abs((w.referenceProfit(on: today).amount ?? 0) - 227.6) < 1e-8, "channel-specific daily profit")
+        try check(abs((w.investmentReturn(period: 1, today: today).values.last ?? 0) - 35700.0 / 1327.0) < 1e-8, "historical costs at trade rates, current holdings at channel rates")
+        h.settlementStatus = "pending"
+        try w.saveRecord(h)
+        try check(w.investmentReturn(period: 1, today: today).note.contains("交割"), "no estimated pending return")
+        let table = "| 分位 | 金额 |\n|---|---:|\n| 第 30 分位 | 1.2 万元 |"
+        let body = "![图片](assets/demo.jpg)\n\n**摘要**：[原文](https://example.org/a)\n\n" + table + "\n\n尾段  \n"
+        let blocks = JournalBlock.parse(body)
+        try check(blocks.count == 4 && blocks.first == .picture("图片", "assets/demo.jpg"), "inline image isolated")
+        try check(blocks[2] == .table([["分位", "金额"], ["第 30 分位", "1.2 万元"]], [false, true]), "GFM rows and numeric alignment")
+        try check(JournalBlock.excerpt(body).hasPrefix("摘要：原文"), "article preview hides source")
+        try check(JournalBlock.webURL("javascript:alert(1)") == nil && JournalBlock.webURL("https://a:b@example.org") == nil && JournalBlock.webURL("https://example.org") != nil, "safe links")
+        for section in [JournalSection.articles, .reviews, .ideas] {
+            var entry = Record.new(section, company: "a", date: now)
+            entry.body = body
+            entry.title = "隔离阅读样本"
+            try w.saveRecord(entry)
+            try check(w.record(key: entry.key)?.body == body, "unchanged markdown on save")
+        }
+        var link = LinkState(address: "https://nas.invalid/base", enabled: true, device: "test", epoch: "E",
+                             cursor: "A", rev: 1, next: 2, view: Data())
+        let asset = ArticleAsset(link: link, articleId: "article", path: "assets/demo.jpg")!
+        let token = String(repeating: "a", count: 64)
+        let request = try asset.request(token: token)
+        try check(request.url?.absoluteString == "https://nas.invalid/base/v1/article-asset" && request.httpMethod == "POST"
+                  && request.value(forHTTPHeaderField: "Authorization") == "Bearer " + token, "asset endpoint and authorization")
+        let payload = try JSONDecoder().decode([String: String].self, from: request.httpBody!)
+        try check(payload == ["epoch":"E","articleId":"article","path":"assets/demo.jpg"], "only three NAS fields")
+        link.epoch = "new"
+        try check(asset != ArticleAsset(link: link, articleId: "article", path: asset.path) &&
+                  ArticleAsset(link: nil, articleId: "article", path: asset.path) == nil, "epoch and unpair isolation")
+        for path in ["assets/../secret.png", "assets/%2e%2e/p.jpg", "assets//p.jpg", "https://foreign.invalid/photo.png", "assets/a.svg"] {
+            try check(!ArticleAsset.valid(path), "unsafe image path")
+        }
+        try check([401,403,404,410].allSatisfy { ArticleAsset.response($0) == .invalidate }
+                  && ArticleAsset.response(200) == .replace && ArticleAsset.response(503) == .offline, "cache revalidation")
+        let file = ArticleImageFile(url: directory.appendingPathComponent("image"))
+        func image(_ code: Int?, _ payload: UInt8 = 0) -> UInt8? {
+            file.resolve(code.map { HTTPResult(data: Data([payload]), status: $0) }) { $0.first }
+        }
+        try check(image(nil) == nil && image(200, 1) == 1 && image(nil) == 1, "offline before and after fetch")
+        try check(image(200, 2) == 2 && image(503) == 2 && image(nil) == 2, "same path replaced then offline")
+        for status in [401, 403, 404, 410] {
+            try check(image(200, 3) == 3 && image(status) == nil && image(nil) == nil, "retire denied image")
+        }
+        print("PASS   投资周期、双渠道结算、缓存重开、同步、表格和 NAS 附件协议")
+    }
+
     func verifyReleases() throws {
         let token = String(repeating: "a", count: 64)
         let base = try LinkAPI.pairedBase("https://nas.example:8443/link", token: token)

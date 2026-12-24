@@ -250,10 +250,10 @@ extension View {
     func thinLine(_ top: Bool = false) -> some View {
         overlay(alignment: top ? .top : .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
     }
-    func scrollTopFeather() -> some View {
+    func scrollTopFeather(_ enabled: Bool = true) -> some View {
         mask {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: PageSpacing.fade)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: enabled ? PageSpacing.fade : 0)
                 Color.black
             }
         }
@@ -705,6 +705,7 @@ struct ResultScroll<Content: View>: View {
     @Environment(\.cxScrollTail) private var minimum
     let empty: NoRows?
     let tail: CGFloat
+    var feather = true
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -721,7 +722,7 @@ struct ResultScroll<Content: View>: View {
                         empty.pageMessage.padding(.horizontal, 28)
                     }
                 }.padding(.bottom, margin)
-            }.scrollIndicators(.hidden).scrollTopFeather()
+            }.scrollIndicators(.hidden).scrollTopFeather(feather)
         }
     }
 }

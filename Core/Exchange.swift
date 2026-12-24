@@ -238,15 +238,20 @@ struct Reconcile {
         if pc.feeds.valuations == nil { result.feeds.valuations = phone.feeds.valuations }
         if let stamp = phone.feeds.asOf, stamp > (pc.feeds.asOf ?? "") {
             result.feeds.asOf = stamp
-            if phone.feeds.periods != nil && phone.journal == result.journal {
-                result.feeds.periods = phone.feeds.periods
-                result.feeds.curves = phone.feeds.curves
-            }
             if let rates = phone.feeds.rates { result.feeds.rates = rates }
         }
-        if result.journal != pc.journal {
+        let phonePeriod = phone.feeds.periodDay ?? phone.feeds.asOf ?? phone.day
+        let pcPeriod = pc.feeds.periodDay ?? pc.feeds.asOf ?? pc.day
+        if phone.feeds.periods != nil && phone.sameInvestmentLedger(as: result)
+            && (pc.feeds.periods == nil || phonePeriod > pcPeriod || !pc.sameInvestmentLedger(as: result)) {
+            result.feeds.periods = phone.feeds.periods
+            result.feeds.curves = phone.feeds.curves
+            result.feeds.periodDay = phonePeriod
+        } else if !pc.sameInvestmentLedger(as: result) {
             result.feeds.periods = nil
             result.feeds.curves = nil
+        } else if result.feeds.periods != nil {
+            result.feeds.periodDay = pcPeriod
         }
         let quotes = Dictionary(uniqueKeysWithValues: result.journal.stocks.map { ($0.id, $0) })
         result.feeds.market = result.feeds.market.filter { key, quote in
@@ -254,6 +259,14 @@ struct Reconcile {
             return quote.code == stock?.code && quote.currency == stock?.currency && quote.market == stock?.market
         }
         return result
+    }
+}
+
+extension Snapshot {
+    func sameInvestmentLedger(as other: Snapshot) -> Bool {
+        journal.stocks.sorted { $0.id < $1.id } == other.journal.stocks.sorted { $0.id < $1.id }
+            && journal.entries.filter(\.isTrade).sorted { $0.id < $1.id }
+            == other.journal.entries.filter(\.isTrade).sorted { $0.id < $1.id }
     }
 }
 

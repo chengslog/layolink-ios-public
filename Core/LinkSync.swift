@@ -521,7 +521,7 @@ extension AppStore {
                     merged.things.tasks[i].reminder = old.reminder
                 }
             }
-            merged.feeds = mergeFeeds(workspace.materialized(), merged)
+            merged.feeds = Self.mergeFeeds(workspace.materialized(), merged)
             let incoming = remote.companyOrder ?? []
             let mine = workspace.visibleOrder
             var preferred = incoming
@@ -597,15 +597,26 @@ extension AppStore {
         throw ChaoXiError.invalid("资料仍在变化，稍后继续同步。")
     }
 
-    private func mergeFeeds(_ local: Snapshot, _ merged: Snapshot) -> Snapshot.Feeds {
+    nonisolated static func mergeFeeds(_ local: Snapshot, _ merged: Snapshot) -> Snapshot.Feeds {
         var copy = merged
+        let companies = Dictionary(uniqueKeysWithValues: merged.journal.stocks.map { ($0.id, $0) })
+        for (id, quote) in local.feeds.market {
+            guard let stock = companies[id], stock.code == quote.code, stock.currency == quote.currency,
+                  stock.market == quote.market, quote.asOf >= (copy.feeds.market[id]?.asOf ?? "") else { continue }
+            copy.feeds.market[id] = quote
+        }
+        copy.feeds.asOf = local.feeds.asOf ?? copy.feeds.asOf
         copy.feeds.historical = local.feeds.historical
         copy.feeds.funds = local.feeds.funds
         copy.feeds.valuations = local.feeds.valuations
         copy.feeds.rates = local.feeds.rates ?? copy.feeds.rates
-        if local.journal == merged.journal {
+        if local.sameInvestmentLedger(as: merged) {
+            copy.feeds.periodDay = local.feeds.periodDay ?? local.feeds.asOf ?? local.day
             copy.feeds.periods = local.feeds.periods
             copy.feeds.curves = local.feeds.curves
+        } else {
+            copy.feeds.periods = nil
+            copy.feeds.curves = nil
         }
         return copy.feeds
     }

@@ -128,6 +128,7 @@ struct PriceFeed: Codable {
     var curves: [[Double]]?
     var valuations: [String: [MeasurementPoint]]?
     var rateDay: String?
+    var history: PortfolioHistory?
     func apply(to workspace: inout Workspace, now: Date = Date()) throws {
         guard DayBoundary.stamp(asOf) != nil, asOf >= (workspace.sample.feeds.asOf ?? ""),
             asOf <= DayBoundary.iso(now)
@@ -171,13 +172,61 @@ struct PriceFeed: Codable {
             guard day <= asOf, day >= (workspace.local.optionsValue.rateDate ?? ""), !rates.isEmpty else {
                 throw ChaoXiError.invalid("参考汇率日期无效或已过期。")
             }
-            try workspace.updateRates(rates, date: day)
         }
-        workspace.sample.feeds.asOf = asOf
-        workspace.sample.feeds.market.merge(market) { _, new in new }
-        if let valuations { workspace.sample.feeds.valuations = valuations }
-        workspace.sample.feeds.periods = periods
-        workspace.sample.feeds.curves = curves
+        var archive = workspace.local.priceHistory ?? PortfolioHistory()
+        var input = history ?? PortfolioHistory()
+        let companies = workspace.allCompanies
+        let allowed = Set(companies.map(PortfolioHistory.key))
+        guard Set(input.prices.keys).isSubset(of: allowed),
+              Set(input.fx.keys).isSubset(of: Set(companies.map(\.currency) + ["HKD", "USD", "HKD.sh", "HKD.sz"])),
+              (Array(input.prices.values) + Array(input.fx.values)).allSatisfy({ rows in
+                  rows.count <= 550 && rows.allSatisfy { $0.value > 0 && $0.value.isFinite && $0.date <= asOf && DayBoundary.stamp($0.date) != nil }
+              }), input.fx.values.allSatisfy({ $0.allSatisfy { $0.value <= 1000 } })
+        else { throw ChaoXiError.invalid("无效的历史价格或汇率。") }
+        if let rates { try workspace.updateRates(rates, date: rateDay ?? asOf) }
+        var feeds = workspace.sample.feeds
+        for (id, var quote) in market {
+            guard let stock = workspace.company(id) else { continue }
+            let key = PortfolioHistory.key(stock)
+            input.prices[key, default: []].append(.init(date: quote.asOf, value: quote.last))
+            if quote.curve.isEmpty {
+                let points = PortfolioHistory.combine(archive.prices[key] ?? [], input.prices[key] ?? [])
+                let dated = points.filter { $0.date <= quote.asOf }.suffix(60).map(\.value)
+                if let previous = workspace.quote(id), previous.curve.count > dated.count {
+                    var values = previous.curve
+                    if previous.asOf == quote.asOf && !values.isEmpty { values.removeLast() }
+                    values.append(quote.last)
+                    quote.curve = Array(values.suffix(60))
+                } else { quote.curve = dated }
+            }
+            feeds.market[id] = quote
+        }
+        if let rates, history == nil {
+            for (key, rate) in rates where key != "CNY" {
+                input.fx[key, default: []].append(.init(date: rateDay ?? asOf, value: rate))
+            }
+        }
+        archive.merge(input, companies: companies)
+        workspace.local.priceHistory = archive
+        if let valuations {
+            var series = feeds.valuations ?? [:]
+            for (key, points) in valuations {
+                var dates = [String: MeasurementPoint]()
+                for item in (series[key] ?? []) + points { dates[item.date] = item }
+                series[key] = Array(dates.values.sorted { $0.date < $1.date }.suffix(12000))
+            }
+            feeds.valuations = series
+        }
+        if let periods {
+            feeds.periodDay = asOf
+            feeds.periods = periods
+            feeds.curves = curves
+        } else if feeds.periods != nil {
+            feeds.periodDay = feeds.periodDay ?? feeds.asOf ?? workspace.sample.day
+            if feeds.periodDay == asOf, let curves { feeds.curves = curves }
+        }
+        feeds.asOf = asOf
+        workspace.sample.feeds = feeds
         workspace.local.optionsValue.lastPrices = now
     }
     static func load(from url: String, token: String) async throws -> Self {

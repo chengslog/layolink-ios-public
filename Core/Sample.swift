@@ -282,6 +282,7 @@ struct Snapshot: Codable, Equatable {
     }
 
     struct Feeds: Codable, Equatable {
+        var periodDay: String?
         var periods: [String]?
         var market: [String: Quote]
         var funds: Funds?

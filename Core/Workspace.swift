@@ -63,6 +63,7 @@ enum Schedule: String, CaseIterable, Identifiable {
 }
 
 struct LocalEdits: Codable, Equatable {
+    var priceHistory: PortfolioHistory?
     var link: LinkState?
     var version = 1
     var edition: Snapshot?

@@ -154,9 +154,19 @@ enum PageSpacing {
     }
 }
 
-// Existing cards float over a stationary list. All frames are in the overlay's
-// coordinates, so scrolled-away headings don't leave a permanent blank space.
-struct TaskCardLayout {
+// The row remains measurable at its original height. The extra space belongs to
+// the scroll content, so later sections and the home shortcuts move with it.
+struct TaskExpansion: Equatable {
+    static let gap: CGFloat = 24
+    let id: String
+    let row: CGRect
+    let layout: TaskCardLayout
+    var firstInSection = false
+    var lift: CGFloat { max(0, row.minY + (firstInSection ? 0 : Self.gap) - layout.top) }
+    var extra: CGFloat { max(0, layout.top + lift + layout.viewport + Self.gap - row.maxY) }
+}
+
+struct TaskCardLayout: Equatable {
     // Align the small checkbox's leading edge with the title while keeping its full hit target.
     static let titleInset: CGFloat = 44
     static let checkMark: CGFloat = 14
@@ -168,7 +178,7 @@ struct TaskCardLayout {
     let top: CGFloat
     let viewport: CGFloat
     let scrollTools: Bool
-    var pinnedHeight: CGFloat { scrollTools ? 0 : Self.toolbar }
+    let pinnedHeight: CGFloat
     var pinnedActions: CGFloat { !scrollTools && viewport >= Self.actions + 44 ? Self.actions : 0 }
     var scrollHeight: CGFloat { viewport - pinnedActions }
 
@@ -187,7 +197,8 @@ struct TaskCardLayout {
     init(entry: CGRect) {
         top = entry.minY
         scrollTools = entry.height < Self.toolbar + 44
-        viewport = max(0, entry.height - (scrollTools ? 0 : Self.toolbar))
+        pinnedHeight = scrollTools ? 0 : Self.toolbar
+        viewport = max(0, entry.height - pinnedHeight)
     }
 
     init(height: CGFloat, bottom: CGFloat, footer: Bool, headerEnd: CGFloat, contextEnd: CGFloat,
@@ -197,13 +208,14 @@ struct TaskCardLayout {
         let header = max(0, headerEnd)
         let boundary = max(header + PageSpacing.detailCard, contextEnd + Self.groupGap)
         let available = max(0, height - bottom)
-        let capacity = max(0, height - bottom - (footer ? 60 : 6) - Self.toolbar)
+        pinnedHeight = 0
+        let capacity = max(0, height - bottom - (footer ? 60 : 6))
         var protected = boundary
         var ceiling = CGFloat.infinity
         if let group, group.height > 0, group.maxY > header, group.maxY <= row + 1 {
             let below = max(boundary, group.maxY + Self.groupGap)
             let nearTop = group.minY <= boundary + 1
-            // A group near the top can keep its label even with the toolbar
+            // A group near the top can keep its label even with the tools
             // scrolling. Farther down, leave room for both the field and tools.
             let scrollEnd = bottom == 6 ? height : available
             if below + 44 + Self.actions <= capacity || (nearTop && below + 44 <= scrollEnd) {
@@ -214,17 +226,17 @@ struct TaskCardLayout {
                 ceiling = max(boundary, group.minY)
             }
         }
-        scrollTools = capacity - protected < 44
+        scrollTools = capacity - protected < 44 + Self.actions
         if scrollTools {
             // Keep full-size controls inside the scrollable card. At the keyboard the
             // six-point gap is decorative; reclaim only what is needed for one row.
             let reclaim = bottom == 6 ? min(6, max(0, protected + 44 - available)) : 0
             let end = min(max(0, height), available + reclaim)
             top = min(protected, max(0, end - 44))
-            viewport = min(end - top, max(0, content) + Self.toolbar + (footer ? 52 : 0))
+            viewport = min(end - top, max(0, content) + (footer ? 52 : 0))
         } else {
             viewport = min(max(0, content), capacity - protected)
-            top = min(max(protected, row - Self.toolbar), capacity - viewport, ceiling)
+            top = min(max(protected, row), capacity - viewport, ceiling)
         }
     }
 }
@@ -855,7 +867,7 @@ extension AppStore {
         switch draft.cardAction(comparedTo: original) {
         case .dismiss: return true
         case .needsTitle:
-            message = "请填写待办标题，或点「取消」放弃本次修改。"
+            message = draft.existing ? "请填写待办标题后再保存。" : "请填写待办标题，或点「取消」放弃本次修改。"
             return false
         case .save: break
         }

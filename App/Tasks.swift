@@ -177,6 +177,8 @@ struct TodayView: View {
     var openRow: (TodoItem) -> Void
     var quickSchedule: (TodoItem) -> Void
     var clippedSection: Bool
+    var expansion: TaskExpansion?
+    var closingGroups: [TaskBucket]?
     private let scope = TaskScope.list(.today)
     var body: some View {
         HomeFeed { size in
@@ -216,7 +218,7 @@ struct TodayView: View {
     }
     @ViewBuilder private var todayBlock: some View {
         let book = app.workspace
-        let sections = book.todayPreview(on: app.day)
+        let sections = closingGroups ?? book.todayPreview(on: app.day)
         let progress = book.progress(scope, day: app.day)
         let count = progress.total - progress.done
         VStack(alignment: .leading, spacing: 0) {
@@ -235,7 +237,7 @@ struct TodayView: View {
                 }
             }.taskAnchor(.context)
                 .padding(.bottom, count > 0 || !app.prefs.hideProgress ? TaskCardLayout.groupGap : 0)
-            if count == 0 {
+            if count == 0 && closingGroups == nil {
                 Button {
                     app.openList(scope, adding: true)
                 } label: {
@@ -249,19 +251,21 @@ struct TodayView: View {
                     .frame(minHeight: 62).contentShape(Rectangle())
                 }
             }
-            ForEach(sections) { group in
-                if group.id == "evening" {
-                    TonightHeading(count: group.rows.count).padding(.top, 7).makesRoom(for: .heading(group.id))
-                        .taskSectionAnchor(group, editingID: app.taskDraft?.id, clipped: clippedSection)
-                        .padding(.bottom, TaskCardLayout.groupGap)
+            VStack(spacing: 0) {
+                ForEach(sections) { group in
+                    if group.id == "evening" {
+                        TonightHeading(count: group.rows.count).padding(.top, 7).makesRoom(for: .heading(group.id))
+                            .taskSectionAnchor(group, editingID: app.taskDraft?.id, clipped: clippedSection)
+                            .padding(.bottom, TaskCardLayout.groupGap)
+                    }
+                    ForEach(group.rows) { item in
+                        homeTask(item, in: group.id)
+                            .taskSlot(item.id, selected: app.taskDraft?.id, expansion: expansion)
+                            .id(group.id + "-row:" + item.id)
+                    }
                 }
-                ForEach(group.rows) { item in
-                    homeTask(item, in: group.id)
-                        .taskAnchor(.row, when: item.id == app.taskDraft?.id)
-                        .id(group.id + "-row:" + item.id)
-                }
-            }
-            if app.drag?.openingSpace == true { Color.clear.frame(height: LiftState.insertionHeight) }
+                if app.drag?.openingSpace == true { Color.clear.frame(height: LiftState.insertionHeight) }
+            }.taskRows(expansion)
             TextLink("全部待办 · \(count) 项") { app.openList(scope) }.cxID("today.all")
         }
     }
