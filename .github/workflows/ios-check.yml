@@ -41,8 +41,7 @@ jobs:
   verify:
     if: ${{ !inputs.quick_check }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
-    # Use the standard Intel pool for full tests when ARM hosts are saturated.
-    runs-on: ${{ (inputs.device_only || inputs.update_regression) && 'macos-26' || 'macos-26-intel' }}
+    runs-on: macos-26
     timeout-minutes: ${{ inputs.device_only && 5 || inputs.update_regression && 18 || 90 }}
     steps:
       - name: Check out the iPhone project
