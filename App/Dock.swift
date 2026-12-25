@@ -210,6 +210,7 @@ struct ActionDock: View {
     @Environment(AppStore.self) var app
     let voice: VoiceInput
     let dock: DockLayout
+    let viewportHeight: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionMotion
     @State private var waiting: Task<Void, Never>?
@@ -221,6 +222,20 @@ struct ActionDock: View {
     @State private var pending = VoiceDraft()
     @State private var cancelled = false
     @State private var include = false
+    @State private var referencePrompt: String?
+    private var outboundReferences: String {
+        guard [.plan,.compatible].contains(app.studioOptions.provider) else { return "" }
+        var lines: [String] = []
+        if include, let text = app.assistantContext.selection?.nonempty { lines.append("当前页面\n" + text) }
+        if app.studio.consumed != true, let text = app.studio.material.nonempty { lines.append("材料\n" + text) }
+        for card in app.revisionCards {
+            let values = card.values.keys.sorted().map { $0 + " " + card[$0] }
+            lines.append(card.kind.rawValue + " · " + values.joined(separator:"，"))
+        }
+        guard !lines.isEmpty else { return "" }
+        let service = app.studioOptions.provider == .compatible ? app.prefs.endpoint : "ChatGPT"
+        return ([service,app.assistantInput] + lines).joined(separator:"\n\n")
+    }
     @State private var showHistory = false
     @State private var verifying = false
     @State private var unlockAttempt: UUID?
@@ -243,7 +258,10 @@ struct ActionDock: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .allowsHitTesting(false)
             }
-            if typingNow { conversation.transition(.opacity) }
+            if typingNow {
+                conversation.padding(.horizontal,-DockLayout.sideInset).transition(.opacity)
+                    .onChange(of:app.studioExpanded) { _, expanded in if expanded { typing = false } }
+            }
             DockGlassGroup {
                 ZStack(alignment: left ? .bottomLeading : .bottomTrailing) {
                     if typingNow || (holding && app.voiceResumesEditor) {
@@ -359,7 +377,7 @@ struct ActionDock: View {
                 }
                 Mark(cancelled ? "X" : "MicFilled", 25, .white)
             } else {
-                Mark("plus", 26, app.showMenu ? .pressedAction : .action)
+                Mark(typingNow ? "MicFilled" : "plus", 26, app.showMenu ? .pressedAction : .action)
                     .frame(width: DockLayout.height, height: DockLayout.height)
                     .background(Color.action.opacity(app.showMenu ? 0.12 : 0), in: Circle())
                     .dockGlass(in: Circle())
@@ -392,7 +410,7 @@ struct ActionDock: View {
     }
     private func addItem() {
         guard !app.assistantBusy else { return }
-        if typingNow { abandonResult(); app.hideAssistant() }
+        if typingNow { abandonResult(); typing = true; return }
         app.newItem()
     }
     private func abandonResult() {
@@ -502,10 +520,13 @@ struct ActionDock: View {
         Task { @MainActor in
             guard let output = await voice.finish(token), pending.ticket == ticket else { return }
             let current = app.assistantInput
-            guard let result = pending.finish(ticket, current: current, result: output, focused: typing && !showHistory),
+            let auto = pending.maySend(final:output.final,text:output.text)
+            guard let result = pending.finish(ticket, current: current, result: output.text, focused: typing && !showHistory),
                 typingNow, scene == .active else { return }
             if result != current { app.assistantInput = result }
-            if output.isEmpty { voiceReport = wasLive ? "没听清，请再试一次" : hint }
+            if app.studioOptions.immediate && auto && !include && app.studio.material.isEmpty && app.studio.cards.isEmpty { submit() }
+            if !output.final && !output.text.isEmpty { voiceReport = "未收到完整听写，请核对后发送" }
+            if output.text.isEmpty { voiceReport = wasLive ? "没听清，请再试一次" : hint }
         }
     }
     private func activateKeyboard() {
@@ -519,18 +540,25 @@ struct ActionDock: View {
             app.hideAssistant()
             return
         }
+        let references = outboundReferences
+        if !references.isEmpty {
+            referencePrompt = references
+            typing = false
+            return
+        }
+        sendReviewedInput()
+    }
+    private func sendReviewedInput() {
         voiceReport = ""
         typing = false
         showHistory = false
-        do {
-            let token = app.prefs.endpoint.isEmpty ? "" : try Secret.modelKey.read()
-            app.ask(token, include: include)
-        } catch { app.message = error.localizedDescription }
+        app.submitStudio(include: include)
+        include = false
     }
     @ViewBuilder private var assistantEntry: some View {
         HStack(spacing: 2) {
             if left { sendButton } else { historyToggle }
-            TextField("问助手，或说说你的计划", text: Binding(
+            TextField(app.studio.cards.isEmpty ? "问助手，或说说你的计划" : "继续补充…", text: Binding(
                 get: { app.assistantInput },
                 set: { value in
                     guard typingNow else { return }
@@ -563,12 +591,20 @@ struct ActionDock: View {
         }.cxID("assistant.history")
     }
     @ViewBuilder private var conversation: some View {
-        let online = app.prefs.endpoint.nonempty != nil
+        let online = [.plan,.compatible].contains(app.studioOptions.provider)
         VStack(alignment: .leading, spacing: 7) {
+            Capsule().fill(Color.fog.opacity(0.7)).frame(width:38,height:4).frame(maxWidth:.infinity)
+                .contentShape(Rectangle().inset(by:-10))
+                .gesture(DragGesture(minimumDistance:12).onEnded { value in
+                    if value.translation.height < -18 { typing = false; app.studioExpanded = true }
+                    if value.translation.height > 18 {
+                        if app.studioExpanded { app.studioExpanded = false } else { app.hideAssistant() }
+                    }
+                })
             HStack(spacing: 6) {
-                Mark("Sparkles", 16)
-                Text(app.assistantContext.title).cx(13, .semibold).foregroundStyle(Color.ink).lineLimit(1)
-                Text(online ? "联网助手" : "本地整理").cx(10, .semibold)
+                Image(systemName:"waveform").foregroundStyle(Color.action)
+                Text("叠应助手").cx(13, .semibold).foregroundStyle(Color.ink).lineLimit(1)
+                Text(app.studioOptions.provider.rawValue).cx(10, .semibold)
                     .foregroundStyle(online ? Color.auxiliary : Color.muted)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(online ? Color.auxiliary.opacity(0.11) : Color.surfaceControl, in: Capsule())
@@ -585,8 +621,23 @@ struct ActionDock: View {
                         .hitArea(48, 38)
                     }
                 }
-                IconTap("X", "关闭助手", size: 17, color: .fog, width: 36) { app.hideAssistant() }.cxID("assistant.close")
-            }.frame(height: 34)
+                if !app.studio.cards.isEmpty {
+                    Button {
+                        typing = false
+                        app.studioExpanded.toggle()
+                    } label: {
+                        Image(systemName:app.studioExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .frame(width:30,height:32)
+                    }.accessibilityLabel("切换全屏")
+                }
+                IconTap("ChevronDown", "关闭助手", size: 17, color: .fog, width: 36) { app.hideAssistant() }.cxID("assistant.close")
+            }.frame(height: 34).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance:24).onEnded { value in
+                    if value.translation.height < -30 { typing = false; app.studioExpanded = true }
+                    if value.translation.height > 30 {
+                        if app.studioExpanded { app.studioExpanded = false } else { app.hideAssistant() }
+                    }
+                })
             if pending.ticket != nil {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -615,21 +666,21 @@ struct ActionDock: View {
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
             }
-            if showHistory {
+            if app.isLocked && (showHistory || app.studio.cards.contains(where: { $0.kind.financial })) {
+                Button("解锁后查看会话和账务草稿") {
+                    if app.prefs.useBiometrics {
+                        if let request = app.beginAuthentication() { Task { _ = await app.authorizeFunds(request) } }
+                    } else { app.revealFigures() }
+                }.padding(.vertical,12)
+            } else if showHistory {
                 if !app.assistantSession.isEmpty {
                     HStack {
                         Text("会话记录 · \(app.assistantSession.count)").cx(12, .medium).monospacedDigit()
                             .foregroundStyle(Color.muted)
                         Spacer()
                         Button("清空会话") {
-                            if app.update({ w in
-                                w.local.assistant = nil
-                                return true
-                            }) == true {
-                                app.assistantSession = []
-                                app.assistantReply = nil
-                                showHistory = false
-                            }
+                            app.clearStudio()
+                            showHistory = false
                         }.cx(12, .medium).foregroundStyle(Color.danger).hitArea(56, 30)
                     }.padding(.bottom, 2)
                 }
@@ -652,56 +703,32 @@ struct ActionDock: View {
                         if app.assistantSession.isEmpty { NoRows(title: "暂无会话") }
                     }.flexStart()
                 }.frame(maxHeight: 175).defaultScrollAnchor(.bottom)
-            } else if let answer = app.assistantReply {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(answer.reply).cx(14).foregroundStyle(Color.bodyText).lineSpacing(3).textSelection(.enabled)
-                        if !answer.tasks.isEmpty {
-                            VStack(spacing: 6) {
-                                ForEach(Array(answer.tasks.prefix(4))) { row in
-                                    HStack(spacing: 8) {
-                                        Mark("Square", 13, .action)
-                                        Text(row.title).cx(13, .medium).foregroundStyle(Color.deep)
-                                            .lineLimit(2).flexStart()
-                                    }
-                                    .padding(.horizontal, 10).padding(.vertical, 7)
-                                    .background(
-                                        Color.surfaceSoft,
-                                        in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
+            } else {
+                AssistantDeck(viewportHeight:viewportHeight - (voiceReport.isEmpty ? 0 : 60)
+                    - ((app.toast != nil || app.undo != nil) ? 60 : 0))
+            }
+        }.padding(.horizontal, 18).padding(.vertical, 10)
+            .dockGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .sheet(isPresented:Binding(get:{ referencePrompt != nil },set:{ if !$0 { referencePrompt = nil } })) {
+                NavigationStack {
+                    ScrollView { Text(referencePrompt ?? "").textSelection(.enabled).padding() }
+                        .navigationTitle("核对本次引用")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement:.cancellationAction) { Button("取消") { referencePrompt = nil } }
+                            ToolbarItem(placement:.confirmationAction) {
+                                Button("确认发送") {
+                                    let saved = referencePrompt
+                                    referencePrompt = nil
+                                    guard let saved, saved == outboundReferences, app.assistantOpen, !app.assistantBusy,
+                                          !app.chatRequiresUnlock, !app.isLocked else { return }
+                                    sendReviewedInput()
                                 }
                             }
                         }
-                        let validSources = answer.sources.compactMap { raw -> URL? in
-                            guard let url = URL(string: raw), url.scheme == "https" else { return nil }
-                            return url
-                        }
-                        if !validSources.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(validSources.enumerated()), id: \.offset) { _, url in
-                                        Link(destination: url) {
-                                            HStack(spacing: 4) {
-                                                Text(url.host ?? url.absoluteString).cx(11, .medium)
-                                                    .foregroundStyle(Color.action).lineLimit(1)
-                                                Mark("ArrowUpRight", 11, .action)
-                                            }
-                                            .padding(.horizontal, 9).frame(minHeight: 26)
-                                            .background(Color.surfaceTint, in: Capsule())
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }.flexStart()
-                }.frame(maxHeight: 145).scrollBounceBehavior(.basedOnSize)
-                if answer.action != nil {
-                    Button { app.actOnAnswer() } label: {
-                        Text(answer.action == "tasks" ? "查看并选择待办" : "核对草稿")
-                            .cx(14, .semibold).frame(maxWidth: .infinity, minHeight: 38)
-                    }.buttonStyle(CapsuleActionStyle()).cxID("assistant.review")
                 }
             }
-        }.padding(.horizontal, 14).padding(.vertical, 10).plate(24)
+            .onChange(of:app.studioGeneration) { _,_ in referencePrompt = nil }
     }
 }
 private struct VoicePill: View {

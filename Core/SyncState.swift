@@ -122,8 +122,8 @@ extension AppStore {
         original.edition = workspace.sample
         try saved.save(original)
         if let pending { try saved.stage(pending) }
+        try saved.verify(original)
         guard try saved.outbox() == pending,
-              try JSONDecoder().decode(LocalEdits.self, from: Data(contentsOf: saved.file)) == original,
               try disk.outbox() == pending else { throw ChaoXiError.invalid("未能核实备份，保留待传状态。") }
         guard update({ book in
             book.local.syncInFlight = nil
@@ -179,7 +179,7 @@ extension AppStore {
             next.local.replacingTransfer = nil
             next.local.originalRejections = staged.acknowledged
         }
-        try replaceData(next, backUp: preview.first)
+        try replaceData(next, backUp: preview.first || !choices.isEmpty)
         if let staged, staged.transfer == receipt && staged.profile == file.profile && staged.sender == next.local.phoneID {
             try disk.clearOutbox(staged)
         }

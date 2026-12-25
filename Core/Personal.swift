@@ -57,6 +57,7 @@ struct Preferences: Codable, Equatable {
     var useBiometrics = false
     var privateFigures = false
     var keepChat = true
+    var studio: StudioOptions?
     var useSpeech = false
     var alerts = false
     var updatePrices = true
@@ -69,6 +70,7 @@ struct Preferences: Codable, Equatable {
     var publicPrices: Bool?
     var hasPriceService: Bool { publicPrices == true || !quotesEndpoint.isEmpty }
     mutating func disconnectServices() {
+        studio = nil
         endpoint = ""
         searchEndpoint = ""
         useSearch = false
@@ -172,6 +174,9 @@ struct CashFlow: Codable, Equatable, Identifiable {
     var currency: String
     var kind: String
     var memo: String
+    var account: String?
+    var linkedStock: String?
+    var pairID: String?
 }
 
 extension TodoItem {

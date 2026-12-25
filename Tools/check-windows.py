@@ -30,10 +30,11 @@ def main():
     # This parses Swift syntax. Windows cannot resolve Apple SDK types or link an iOS application.
     env = dict(os.environ)
     env.pop("SDKROOT", None)
-    for sources in (core + app, tests):
+    share = [str(ROOT / "Share/ShareController.swift"), str(ROOT / "Core/ShareInbox.swift")]
+    for sources in (core + app, tests, share):
         subprocess.run([swift, "-frontend", "-parse", "-target", "arm64-apple-ios17.0", *sources],
                        cwd=ROOT, check=True, env=env)
-    print(f"PASS   iOS syntax only: {len(core + app)} app source files, {len(tests)} UI test source file(s)")
+    print(f"PASS   iOS syntax only: {len(core + app)} app source files, {len(tests)} UI test source file(s), native share extension")
     print("PENDING   iOS SDK type checking, device build, simulator tests and device signing")
 
 

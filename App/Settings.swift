@@ -257,9 +257,14 @@ struct PreferenceView: View {
                 if app.update({ book in
                     book.local.optionsValue.keepChat = false
                     book.local.assistant = nil
+                    book.local.assistantLog = nil
+                    book.local.workInProgress?["studio"] = nil
                     book.local.workInProgress?["assistant-text"] = nil
                     return true
                 }) == true {
+                    app.studio = StudioDraft()
+                    app.priorCards = []
+                    app.report = LocalReport()
                     app.assistantSession = []
                     app.assistantInput = ""
                     app.assistantReply = nil

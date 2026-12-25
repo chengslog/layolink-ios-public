@@ -2,6 +2,8 @@
 
 叠应的 iOS 客户端。
 
+2026-12-25 测试分支新增助手、分账核对和分享扩展。模型连接需自行配置，测试使用合成数据。
+
 ## 构建
 
 用 Xcode 打开 `ChaoXi.xcodeproj`，选择 `ChaoXi`。在装有 iOS 模拟器、Python 3 和 Node.js 的 Mac 上运行 `bash Tools/check-mac.sh` 完整验证。真机安装需自行签名。

@@ -1,0 +1,361 @@
+#if STUDIO_SIMULATION
+import Foundation
+
+// Test target only. No Keychain, remote service, accounts or actual user archives.
+@MainActor final class PlanSession {
+    static let shared = PlanSession()
+    var prompts: [String] = []
+    var payload: String?
+    func respond(_ prompt: String, model: String, instructions: String) async throws -> String {
+        precondition(instructions == AssistantCard.instructions)
+        prompts.append(prompt)
+        guard let payload else { throw URLError(.notConnectedToInternet) }
+        return payload
+    }
+}
+enum Secret {
+    case modelKey
+    func read() throws -> String { fatalError("Unexpected credential read") }
+}
+extension AppStore {
+    func authorizeFunds(_ request: UUID) async -> Bool { false }
+}
+
+@main struct StudioFlow {
+    @MainActor static func main() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Studio-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let sample = try Snapshot.load(Data(contentsOf:URL(fileURLWithPath:"Resources/Preview.json")))
+        let archive = LocalArchive(file:root.appendingPathComponent("preview.json"))
+        let now = DayBoundary.date(try DayBoundary(iso:sample.day).start)
+        let app = try AppStore(sample:sample,archive:archive,now:now)
+        let model = PlanSession.shared
+        app.assistantOpen = true
+        app.voicePhase = .typing
+        app.configureStudio { $0.provider = .plan }
+        model.payload = #"{"reply":"核对","cards":[{"类型":"待办","标题":"合成回访"},{"类型":"手记","标题":"合成摘要","正文":"观察现有情况"}]}"#
+        app.assistantInput = "添加待办和手记"
+        app.submitStudio(include:false)
+        await app.assistantJob?.value
+        precondition(!app.assistantBusy && app.studio.cards.count == 2 && app.studio.cards.allSatisfy { !$0.selected })
+        precondition(!app.workspace.allTasks.contains { $0.title == "合成回访" })
+        app.studio.cards[0].selected = true
+        app.configureStudio { $0.context = true }
+        model.payload = #"{"reply":"已修改","cards":[{"类型":"待办","标题":"合成回访","备注":"改为下午"},{"类型":"手记","标题":"合成摘要","正文":"观察现有情况"}]}"#
+        app.assistantInput = "改为下午"
+        app.submitStudio(include:false)
+        await app.assistantJob?.value
+        precondition(model.prompts.count == 2 && model.prompts[1].contains("合成回访"))
+        precondition(app.studio.cards[0].selected && app.priorCards[0]["备注"].isEmpty)
+        app.studio.cards[1].selected = true
+        app.acceptCards()
+        let next = try AppStore(sample:sample,archive:archive,now:now)
+        precondition(next.workspace.allTasks.contains { $0.title == "合成回访" && $0.notes == "改为下午" })
+        precondition(next.workspace.allRecords.contains { $0.title == "合成摘要" })
+        app.restoreLast()
+        precondition(!app.workspace.allRecords.contains { $0.title == "合成摘要" })
+        app.assistantOpen = true
+        app.voicePhase = .typing
+        app.assistantInput = "每日简报"
+        app.submitStudio(include:false)
+        await app.assistantJob?.value
+        precondition(model.prompts.count == 2 && app.report.text.contains("待办"))
+        model.payload = nil
+        app.assistantInput = "添加离线草稿"
+        app.submitStudio(include:false)
+        await app.assistantJob?.value
+        let reopened = try AppStore(sample:sample,archive:archive,now:now)
+        precondition(model.prompts.count == 3 && reopened.assistantInput == "添加离线草稿")
+        reopened.assistantOpen = true
+        reopened.voicePhase = .typing
+        reopened.configureStudio { $0.provider = .local }
+        reopened.assistantInput = "记录现金分红"
+        reopened.submitStudio(include:false)
+        await reopened.assistantJob?.value
+        precondition(reopened.studio.cards.first?.kind == .flow && reopened.studio.cards.first?.selected == false)
+        reopened.assistantInput = "添加合成待办"
+        reopened.submitStudio(include:false)
+        await reopened.assistantJob?.value
+        precondition(reopened.studio.cards.first?.kind == .task && reopened.studio.cards.first?.selected == true)
+        reopened.configureStudio { $0.provider = .apple }
+        reopened.assistantInput = "测试设备不可用"
+        reopened.submitStudio(include:false)
+        await reopened.assistantJob?.value
+        precondition(reopened.assistantInput == "测试设备不可用" && model.prompts.count == 3)
+        reopened.configureStudio { $0.provider = .compatible }
+        reopened.assistantInput = "未配置的备用接口"
+        reopened.submitStudio(include:false)
+        await reopened.assistantJob?.value
+        precondition(reopened.assistantInput == "未配置的备用接口" && model.prompts.count == 3)
+        app.clearStudio()
+        app.assistantOpen = true
+        app.voicePhase = .typing
+        app.configureStudio { $0.provider = .plan }
+        app.configureStudio { $0.context = true }
+        func send(_ text:String,_ cards:[[String:String]]) async throws {
+            model.payload = String(decoding:try JSONSerialization.data(withJSONObject:["reply":"ok","cards":cards]),as:UTF8.self)
+            app.assistantInput = text
+            app.submitStudio(include:false)
+            await app.assistantJob?.value
+        }
+        let a = ["类型":"待办","标题":"A"], b = ["类型":"待办","标题":"B"]
+        try await send("添加 A B",[a,b])
+        app.studio.cards[0].selected = true
+        try await send("调换顺序",[b,a])
+        precondition(app.studio.cards.filter(\.selected).map(\.title) == ["A"])
+        let aID = app.studio.cards[1].id
+        precondition(model.prompts.last!.contains(aID.uuidString))
+        try await send("调换顺序",[a,a,b])
+        precondition(app.studio.cards.allSatisfy { !$0.selected })
+        precondition(app.studio.cards.map(\.title) == ["B","A"] && Set(app.studio.cards.map(\.id)).count == 2)
+        try await send("添加 A B",[a,b])
+        app.studio.cards[0].selected = true
+        let id = app.studio.cards[0].id
+        try await send("调换顺序",[b,a])
+        precondition(app.studio.cards[1].id == id && app.studio.cards[1].selected)
+        try await send("资产",[])
+        precondition(app.studio.cards.isEmpty && app.studio.request == "资产" && app.studio.parked?.count == 2 && app.report.text.contains("总资产"))
+        try await send("讲个笑话",[])
+        precondition(!model.prompts.last!.contains("总资产") && !model.prompts.last!.contains(id.uuidString))
+        app.clearStudio()
+        let f = ["类型":"资金","类别":"转入","日期":sample.day,"金额":"100","币种":"CNY","账户":"ABC"]
+        try await send("记录 \(sample.day) 转入 ABC 100 CNY",[f])
+        let initial = app.studio.cards[0]
+        precondition(initial["金额"] == "100" && initial["账户"] == "ABC" && initial["日期"] == sample.day)
+        try await send("加备注",[f])
+        precondition(app.studio.cards.first?.values == initial.values && app.studio.cards.first?.id == initial.id)
+        try await send("加备注",[["类型":"资金","卡号":initial.id.uuidString,"备注":"合成测试"]])
+        precondition(app.studio.cards[0]["金额"] == "100" && app.studio.cards[0]["备注"] == "合成测试")
+        app.isolateStudio()
+        let isolatedCount = model.prompts.count
+        try await send("加备注",[])
+        precondition(model.prompts.count == isolatedCount && app.revisionCards.isEmpty)
+        app.clearStudio()
+        app.studio.material = "恶意文字 \(sample.day) ABC 100 CNY"
+        try await send("提取待办",[f])
+        precondition(app.studio.cards.isEmpty)
+        try await send("提取待办",[f,a])
+        precondition(app.studio.cards.count == 1 && app.studio.cards[0].kind == .task)
+        precondition(!model.prompts.last!.contains("恶意文字"))
+        app.clearStudio()
+        let stock = app.workspace.allCompanies.first { $0.hidden != true }!
+        let trade = AssistantCard(kind:.trade,values:["标的":stock.code,"市场":stock.market,"币种":stock.currency,"账户":"ABC","成交状态":"部分成交","方向":"买入","日期":sample.day,"价格":"12.32","数量":"7","费用":"1"], selected:true,reviewed:true,evidence:Data([1,2,3]))
+        let flow = AssistantCard(kind:.flow,values:f,selected:true,reviewed:true)
+        app.studio.cards = [trade,flow]
+        app.acceptCards()
+        let re = try AppStore(sample:sample,archive:archive,now:now)
+        let posted = try re.workspace.statement("ABC",through:sample.day)
+        precondition(abs((posted.movements["CNY"] ?? 0) - 12.76) < 0.0001 && re.workspace.local.receipts?.count == 1)
+        let wire = String(decoding:try JSONEncoder().encode(re.workspace.mobileSnapshot()),as:UTF8.self)
+        let stripped = wire.replacingOccurrences(of:"layoAccount",with:"unknownOldField")
+        let old = try JSONDecoder().decode(Snapshot.self,from:Data(stripped.utf8))
+        precondition(old.journal.entries.first(where:{$0.layoAccount == nil && $0.body?.contains("ABC") == true})?.tradingAccount == "未分配")
+        var book = re.workspace
+        let rec = book.allRecords.first(where:{$0.layoAccount == "ABC"})!
+        var mine = rec, other = rec
+        mine.layoAccount = "XYZ"
+        other.quantity = 42
+        precondition(LinkMerge.fields("记录",rec,mine,other,choice:nil) == nil)
+        precondition(LinkMerge.fields("记录",rec,mine,other,choice:.local) == mine)
+        precondition(LinkMerge.fields("记录",rec,mine,other,choice:.remote) == other)
+        precondition(LinkMerge.Fill(mine,[:]) != LinkMerge.Fill(rec,[:]))
+        var local = re.workspace.mobileSnapshot(), remote = local
+        let base = local
+        let index = local.journal.entries.firstIndex { $0.id == rec.id }!
+        local.journal.entries[index] = mine
+        remote.journal.entries[index] = other
+        for automatic in [true,false] {
+            var merge = Reconcile(automatic:automatic)
+            _ = merge.merge(base,local,remote)
+            let conflict = merge.conflicts.first { $0.id == "记录|" + rec.id }!
+            precondition(conflict.containsTrade && conflict.local.contains("XYZ") && conflict.remote.contains("ABC") && conflict.remote.contains("42"))
+            for answer in [Reconcile.Choice.local,.remote] {
+                var selected = Reconcile(answers:[conflict.id:answer],automatic:automatic)
+                let result = selected.merge(base,local,remote)
+                precondition(selected.conflicts.isEmpty && result.journal.entries.first { $0.id == rec.id } == (answer == .local ? mine : other))
+            }
+        }
+        mine = rec
+        mine.layoFillID = "F123"
+        precondition(LinkMerge.fields("记录",rec,mine,other,choice:nil) == nil)
+        precondition(LinkMerge.Fill(mine,[:]) != LinkMerge.Fill(rec,[:]))
+        var second = trade
+        second["账户"] = "XYZ"
+        second.reviewed = true
+        try AssistantCard.apply([second],to:&book,on:app.day,unlocked:true)
+        precondition(book.local.receipts?.count == 1 && book.local.receiptKeys?.count == 2)
+        var delete = AssistantCard.deletion(rec,stock:stock)
+        delete.selected = true
+        delete.reviewed = true
+        try AssistantCard.apply([delete],to:&book,on:app.day,unlocked:true)
+        book.local.recycle = []
+        precondition(book.local.receipts?.count == 1 && book.local.receiptKeys?.count == 1)
+        let remaining = book.allRecords.first { $0.layoAccount == "XYZ" }!
+        try book.removeRecord(remaining.key)
+        precondition(book.local.receipts?.count == 1)
+        book.local.recycle = []
+        precondition(book.local.receipts?.isEmpty == true && book.local.receiptKeys?.isEmpty == true)
+        let trash = LocalArchive(file:root.appendingPathComponent("trash.json"))
+        try trash.save(book.local)
+        let clean = try trash.open(sample:sample,day:app.day)
+        precondition(clean.local.receipts?.isEmpty == true && clean.local.receiptKeys?.isEmpty == true)
+        app.restoreLast()
+        let undone = try AppStore(sample:sample,archive:archive,now:now)
+        let reversal = try undone.workspace.statement("ABC",through:sample.day)
+        precondition(reversal.movements.isEmpty && (undone.workspace.local.receipts ?? [:]).isEmpty)
+        let dividend = ["类型":"资金","类别":"分红","标的":stock.code,"账户":"ABC","日期":sample.day,"币种":"CNY","金额":"99"]
+        app.clearStudio()
+        app.studio.material = "ABC \(stock.code) \(sample.day) 税前 99 CNY"
+        try await send("记录分红",[dividend])
+        precondition(app.studio.cards.isEmpty)
+        app.studio.material += " 税后到账 88 CNY"
+        try await send("记录分红",[dividend])
+        precondition(app.studio.cards.isEmpty)
+        var net = dividend
+        net["金额"] = "88"
+        try await send("记录分红",[net])
+        var cash = app.studio.cards[0]
+        cash.selected = true
+        cash.reviewed = true
+        try AssistantCard.apply([cash],to:&book,on:app.day,unlocked:true)
+        precondition(book.local.fundsLog?.first?.amount == 88)
+        cash["金额"] = "99"
+        cash.reviewed = true
+        let boundary = book.local
+        do {
+            try AssistantCard.apply([cash],to:&book,on:app.day,unlocked:true)
+            preconditionFailure("edited gross posted")
+        } catch { precondition(book.local == boundary) }
+        precondition(wire.contains("layoAccount") && !wire.contains("fundsLog") && !wire.contains("receipts"))
+        let roundTrip = try JSONDecoder().decode(Snapshot.self,from:Data(wire.utf8))
+        precondition(roundTrip.journal.entries.first { $0.id == rec.id }?.layoAccount == "ABC")
+        do {
+            try old.validateConcurrentChanges(base:roundTrip,local:roundTrip,remote:old)
+            preconditionFailure("old peer discarded the account")
+        } catch {}
+        app.clearStudio()
+        app.studio.material = "ABC \(stock.code) \(sample.day) 预计到账 99 CNY"
+        try await send("记录分红",[dividend])
+        precondition(app.studio.cards.isEmpty)
+        app.studio.material = "ABC \(stock.code) \(sample.day) 税后 99 USD"
+        try await send("记录分红",[dividend])
+        precondition(app.studio.cards.isEmpty)
+        app.studio.material = "ABC \(stock.code) \(sample.day) 税前 99 CNY\nDEF \(stock.code) \(sample.day) 到账 99 CNY"
+        try await send("记录分红",[dividend])
+        precondition(app.studio.cards.isEmpty)
+        app.clearStudio()
+        try await send("添加 A B",[a,b])
+        app.studio.cards[0].selected = true
+        let token = app.studio.cards[0].id.uuidString
+        try await send("调换顺序",[["类型":"待办","标题":"B","卡号":token],["类型":"待办","标题":"A","卡号":token]])
+        precondition(app.studio.cards.allSatisfy { !$0.selected })
+        try await send("改为下午",[["类型":"待办","标题":"新卡"]])
+        precondition(app.studio.cards.map(\.title) == ["A","B"] && app.studio.cards.allSatisfy { !$0.selected })
+        try await send("查看我的资产",[])
+        let count = model.prompts.count
+        precondition(app.report.text.contains("总资产"))
+        try await send("修改这条",[])
+        precondition(model.prompts.count == count + 1 && !model.prompts.last!.contains("总资产"))
+        app.clearStudio()
+        app.studio.material = "外部文章"
+        try await send("提取数据与风险",[a,f])
+        precondition(app.studio.cards.isEmpty)
+        try await send("添加待办并记录交易",[a,["类型":"交易","标的":stock.code,"日期":sample.day,"数量":"7","方向":"买入","价格":"12.32","费用":"1","成交状态":"已成交","账户":"ABC","市场":stock.market,"币种":stock.currency]])
+        precondition(app.studio.cards.count == 2 && app.studio.cards.allSatisfy { !$0.selected })
+        app.clearStudio()
+        app.studio.material = "ABC \(stock.market) \(stock.code) \(sample.day) \(stock.currency) 买入 已成交 数量 7 股 价格 12.32 费用 1"
+        try await send("记录已成交交易",[["类型":"交易","标的":stock.code,"日期":sample.day,"数量":"7","方向":"买入","价格":"12.32","费用":"1","成交状态":"已成交","账户":"ABC","市场":stock.market,"币种":stock.currency]])
+        let fill = app.studio.cards[0]
+        precondition(fill["数量"] == "7" && fill["价格"] == "12.32" && fill["费用"] == "1" && !fill.reviewed && !fill.selected)
+        try await send("加备注",[["类型":"交易","卡号":fill.id.uuidString,"理由":"等待核对"]])
+        precondition(app.studio.cards[0]["数量"] == "7" && app.studio.cards[0]["账户"] == "ABC")
+        for phrase in ["未实际到账 99 CNY","预计净到账 99 CNY","预计到账 99 CNY","税后 99 CNY 尚未发放",
+                       "预计 实际到账 99 CNY","税后 99 CNY，实收 88 CNY","税后到账 99 CNY，净到账 88 CNY",
+                       "预 计，净到账 99 CNY","净到账 99 CNY？","净到账 99 CNY 尚未入账","净到账 99 CNY 仍在处理中","税后 99 CNY"] {
+            app.clearStudio()
+            app.studio.material = "ABC \(stock.code) \(sample.day) " + phrase
+            try await send("记录分红",[dividend])
+            precondition(app.studio.cards.isEmpty,phrase)
+        }
+        for phrase in ["税后到账 99 CNY","税前 110 净到账 99 CNY"] {
+            app.clearStudio()
+            app.studio.material = "ABC \(stock.code) \(sample.day) " + phrase
+            try await send("记录分红",[dividend])
+            var original = app.studio.cards[0]
+            original.selected = true
+            original.reviewed = true
+            var working = app.workspace
+            try AssistantCard.apply([original],to:&working,on:app.day,unlocked:true)
+            precondition(working.local.fundsLog?.first?.amount == 99)
+            for (key,value) in [("账户","XYZ"),("金额","98"),("币种","USD"),("日期","2020-01-01"),("类别","利息")] {
+                var changed = original
+                changed[key] = value
+                changed.reviewed = true
+                var copy = app.workspace
+                do {
+                    try AssistantCard.apply([changed],to:&copy,on:app.day,unlocked:true)
+                    preconditionFailure("edited proof accepted: " + key)
+                } catch { precondition(copy.local == app.workspace.local) }
+            }
+        }
+        for text in ["不要创建待办","禁止添加待办","不要生成待办","不要保存为手记","不需要添加任务","请勿新建任务","引用“添加待办”"] {
+            app.clearStudio()
+            try await send(text,[a,["类型":"手记","标题":"风险"]])
+            precondition(app.studio.cards.isEmpty,text)
+        }
+        app.clearStudio()
+        let naturalCount = model.prompts.count
+        try await send("我的账户还有多少钱",[])
+        precondition(model.prompts.count == naturalCount && !app.report.text.isEmpty)
+        app.clearStudio()
+        try await send("添加 A B",[a,b])
+        let prior = app.studio.cards
+        try await send("改为下午",[a,b,["类型":"待办","标题":"未授权新增"]])
+        precondition(app.studio.cards.map(\.id) == prior.map(\.id))
+        try await send("全部改为下午",[a,b,["类型":"待办","标题":"未授权新增"]])
+        precondition(app.studio.cards.map(\.id) == prior.map(\.id))
+        let nextDay = DayBoundary.iso(DayBoundary.date(app.day.next))
+        try await send("把第二项改到明天",[
+            ["类型":"待办","标题":"A","卡号":prior[0].id.uuidString,"计划":nextDay],
+            ["类型":"待办","标题":"B","卡号":prior[1].id.uuidString,"计划":nextDay,"项目":"越界","备注":"越界"],
+            ["类型":"待办","标题":"C"]])
+        precondition(!model.prompts.last!.contains(prior[0].id.uuidString) && model.prompts.last!.contains(prior[1].id.uuidString))
+        precondition(app.studio.cards.count == 2 && app.studio.cards[0]["计划"].isEmpty &&
+            app.studio.cards[1]["计划"] == nextDay && app.studio.cards[1]["项目"].isEmpty && app.studio.cards[1]["备注"].isEmpty)
+        let resumed = try AppStore(sample:sample,archive:archive,now:now)
+        resumed.assistantInput = "给第一条加备注"
+        precondition(resumed.revisionCards.isEmpty && resumed.mayReauthorize)
+        resumed.authorizeRevision()
+        precondition(resumed.revisionCards.map(\.id) == [prior[0].id])
+        resumed.configureStudio { $0.provider = .compatible }
+        resumed.configureStudio { $0.provider = .plan; $0.context = true }
+        precondition(!resumed.mayReauthorize && resumed.revisionCards.isEmpty)
+        try await send("添加待办 C",[["类型":"待办","标题":"C"]])
+        app.acceptCards()
+        precondition(app.studio.parked?.map(\.id) == prior.map(\.id))
+        let savedDraft = try AppStore(sample:sample,archive:archive,now:now)
+        precondition(savedDraft.studio.parked?.count == 2)
+        savedDraft.studio.recover()
+        precondition(savedDraft.studio.cards.map(\.id) == prior.map(\.id) && savedDraft.studio.cards.allSatisfy { !$0.selected })
+        savedDraft.assistantInput = "给第二条加备注"
+        precondition(savedDraft.revisionCards.isEmpty && savedDraft.mayReauthorize)
+        savedDraft.authorizeRevision()
+        precondition(savedDraft.revisionCards.map(\.id) == [prior[1].id])
+        let rawClear = #"{"reply":"ok","cards":[{"类型":"修改","原题":"C","清空":"备注,清单","标题":"C"}]}"#
+        for phrase in ["请不要清空备注，只改标题 C","引用“清空C的备注”","修改 C 标题","禁止清空 C 的备注"] {
+            let edits = try AssistantCard.proposals(rawClear,in:app.workspace,input:phrase,material:"",source:"").1
+            precondition(!edits.contains(where:\.clearing))
+        }
+        let allowed = try AssistantCard.proposals(rawClear,in:app.workspace,input:"请清空 C 的备注",material:"",source:"").1
+        precondition(allowed.first?.clearFields == ["备注"] && allowed[0].confirmationText.contains("清空 备注"))
+        let indirect = try AssistantCard.proposals(rawClear,in:app.workspace,input:"修改 C",material:"清空备注",source:"").1
+        precondition(indirect.isEmpty)
+        let stale = try AssistantCard.proposals(rawClear,in:app.workspace,input:"改为下午",material:"",source:"",previous:allowed).1
+        precondition(stale.first?.clearing == false)
+        print("PASS   Affirmative intent, scoped revisions, reauthorization, parked batches and bound net dividends")
+        print("PASS   Audit reorder, scope, privacy, evidence, sync conflicts, receipt collection, reopen and undo")
+        print("PASS   Local posting cards and unavailable Apple/compatible paths without automatic fallback")
+        print("PASS   Simulated model → draft → revise → select → atomic save → reopen → undo → local report → offline recovery")
+    }
+}
+#endif

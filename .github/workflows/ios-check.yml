@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   quick:
-    if: inputs.quick_check
+    if: inputs.quick_check && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -39,7 +39,7 @@ jobs:
           swiftc -frontend -parse Validation/main.swift
 
   verify:
-    if: ${{ !inputs.quick_check }}
+    if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
     runs-on: macos-26
     timeout-minutes: ${{ inputs.device_only && 5 || inputs.update_regression && 18 || 90 }}
@@ -59,10 +59,9 @@ jobs:
           CHAOXI_DEVICE_ONLY: ${{ inputs.device_only && 'true' || 'false' }}
           CHAOXI_UPDATE_REGRESSION: ${{ inputs.update_regression && 'true' || 'false' }}
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/check"
-      - name: Save only the validated unsigned device package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: LayoLink-unsigned
-          path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 1
+      - name: Verify the local package without artifact or cache storage
+        run: |
+          package="$RUNNER_TEMP/check/evidence/LayoLink-unsigned.ipa"
+          unzip -tq "$package"
+          shasum -a 256 "$package"
+          stat -f '%z bytes' "$package"

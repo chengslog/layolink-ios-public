@@ -89,10 +89,12 @@ struct ServiceView: View {
     @State private var browsing = false
     @State private var loaded = false
     @State private var remove = false
+    @State private var testingModels = false
     var unchanged: Bool { app.prefs.endpoint == endpoint.trimmed && !app.prefs.endpoint.isEmpty }
     var body: some View {
         SettingsShell("助手服务") {
-            OptionGroup("当前方式") {
+            StudioSettings()
+            OptionGroup("备用接口状态") {
                 SettingRow(
                     "Sparkles", .optionViolet, app.prefs.endpoint.isEmpty ? "本机整理" : "已配置联网助手",
                     app.prefs.endpoint.isEmpty ? "按输入整理草稿，可离线使用" : app.prefs.chatModel
@@ -105,6 +107,7 @@ struct ServiceView: View {
             }
             OptionGroup("兼容 Chat Completions 的服务") {
                 VStack(spacing: 13) {
+                    Button("填入 DeepSeek 接口") { endpoint = "https://api.deepseek.com/v1"; token = "" }
                     EntryText("HTTPS 服务地址", $endpoint, "https://…/v1", key: "service.address")
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     EntryText("模型名称", $model, "填写服务中的模型名", key: "service.model").textInputAutocapitalization(.never)
@@ -119,7 +122,24 @@ struct ServiceView: View {
                     }
                 }.padding(.vertical, 14)
             }
-            Footnote("点击发送时，会把输入交给已配置的服务。保留会话时会附带最近 10 条消息。只有选择引用正文时，才会发送所选页面内容。地址变更后请重新填写密钥。")
+            Footnote("保存后使用备用接口，可能产生独立费用。OpenAI API 仅通过自行管理的安全服务接入，不在手机保存 OpenAI API 密钥。地址变更请重新填写授权。")
+            if unchanged {
+                PanelButton("测试已保存的接口 · 仅读取模型目录",primary:false) {
+                    let saved = app.prefs
+                    testingModels = true
+                    Task { @MainActor in
+                        defer { testingModels = false }
+                        do {
+                            guard app.prefs.endpoint == saved.endpoint else { return }
+                            let request = try StudioProvider.modelProbe(endpoint:saved.endpoint,key:Secret.modelKey.read())
+                            let result = try await HTTPSClient.shared.perform(request)
+                            let names = try StudioProvider.modelNames(result)
+                            guard app.prefs.endpoint == saved.endpoint else { return }
+                            app.notice(names.contains(saved.chatModel) ? "已找到保存的模型" : "目录未列出已保存的模型")
+                        } catch { app.message = error.localizedDescription }
+                    }
+                }.disabled(testingModels)
+            }
             PanelButton("保存服务") { save() }.cxID("service.save")
             if !app.prefs.endpoint.isEmpty {
                 PanelButton("改用本机整理", primary: false) { remove = true }
@@ -141,12 +161,18 @@ struct ServiceView: View {
     func save(clear: Bool = false) {
         do {
             if !clear {
-                _ = try HTTPSClient.address(endpoint)
+                _ = try StudioProvider.compatibleURL(endpoint)
                 _ = try model.required("模型名称")
                 if browsing { _ = try HTTPSClient.address(search) }
             }
             let auth = clear || !unchanged || !token.isEmpty ? [(Secret.modelKey, clear ? "" : token.trimmed)] : []
+            app.isolateStudio()
             try app.configure(auth) {
+                var studio = $0.studio ?? StudioOptions()
+                studio.provider = clear ? .local : .compatible
+                studio.context = false
+                studio.audience = UUID()
+                $0.studio = studio
                 $0.endpoint = clear ? "" : endpoint.trimmed
                 $0.chatModel = clear ? "" : model.trimmed
                 $0.useSearch = !clear && browsing

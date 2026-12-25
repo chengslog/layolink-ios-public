@@ -236,3 +236,72 @@ struct PriceFeed: Codable {
         return try JSONDecoder().decode(Self.self, from: result.checked())
     }
 }
+
+// The user supplies a dedicated random key. Neither the key nor the file is
+// uploaded, stored in settings or shared with the synchronization transport.
+struct ReceiptPackage: Codable, Equatable {
+    static let limit = 128 * 1024 * 1024
+    private static let header = Data("CXImages1".utf8)
+    let version: Int
+    let bindings: [String:String]
+    let identities: [String:[String]]
+    let images: [String:Data]
+    private static func records(_ state: LocalEdits) throws -> [String:[String]] {
+        let rows = state.records + (state.edition?.journal.entries ?? []) + (state.recycle ?? []).flatMap(\.records)
+        var result: [String:[String]] = [:]
+        for r in rows where r.isTrade {
+            guard result[r.id] == nil else { throw ChaoXiError.invalid("成交标识不唯一。") }
+            result[r.id] = [r.stockId ?? "",r.tradingAccount,r.layoFillID ?? "",r.type ?? "",r.displayDate,
+                            TransactionForm.text(r.price),TransactionForm.text(r.quantity)]
+        }
+        return result
+    }
+    init(_ state: LocalEdits) throws {
+        let known = try Self.records(state)
+        var links = [String:String]()
+        let data = state.receipts ?? [:]
+        for id in known.keys {
+            let key = state.receiptKeys?[id] ?? id
+            if data[key] != nil { links[id] = key }
+        }
+        guard !links.isEmpty, Set(links.values) == Set(data.keys) else { throw ChaoXiError.invalid("没有可完整导出的成交凭证。") }
+        version = 1
+        bindings = links
+        identities = known.filter { links[$0.key] != nil }
+        images = data
+    }
+    func restore(into state: inout LocalEdits) throws {
+        let known = try Self.records(state)
+        guard version == 1, !bindings.isEmpty, Set(bindings.keys) == Set(identities.keys),
+              Set(bindings.values) == Set(images.keys) else { throw ChaoXiError.invalid("凭证文件不完整。") }
+        var keys = state.receiptKeys ?? [:], data = state.receipts ?? [:]
+        for (id,key) in bindings {
+            guard identities[id] == known[id], let bytes = images[key], !bytes.isEmpty, bytes.count <= 10_000_000,
+                  keys[id] == nil || keys[id] == key, data[key] == nil || data[key] == bytes else {
+                throw ChaoXiError.invalid("成交或原图与当前账本不符。")
+            }
+            keys[id] = key
+            data[key] = bytes
+        }
+        state.receiptKeys = keys
+        state.receipts = data
+    }
+    #if canImport(CryptoKit)
+    func seal(_ key: String) throws -> Data {
+        let plain = try JSONEncoder().encode(self)
+        guard plain.count + 28 + Self.header.count <= Self.limit else { throw ChaoXiError.invalid("凭证包超过 128 MB。") }
+        let secret = SymmetricKey(data:try Pairing.material(key))
+        guard let bytes = try AES.GCM.seal(plain,using:secret,authenticating:Self.header).combined else {
+            throw ChaoXiError.invalid("凭证加密失败。")
+        }
+        return Self.header + bytes
+    }
+    static func read(_ bytes: Data, key: String) throws -> Self {
+        guard bytes.starts(with:header), bytes.count <= limit else { throw ChaoXiError.invalid("凭证包格式错误。") }
+        let seal = try AES.GCM.SealedBox(combined:Data(bytes.dropFirst(header.count)))
+        let secret = SymmetricKey(data:try Pairing.material(key))
+        let plain = try AES.GCM.open(seal,using:secret,authenticating:header)
+        return try JSONDecoder().decode(Self.self,from:plain)
+    }
+    #endif
+}

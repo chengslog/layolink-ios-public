@@ -131,6 +131,29 @@ struct Position: Equatable {
         return a + b
     }
     static func calculate(stock: Company, entries: [Record], quote: Quote?, rate: Double?) throws -> Position {
+        let groups = Dictionary(grouping:entries.filter { $0.stockId == stock.id && $0.isTrade },by:\.tradingAccount)
+        if groups.count > 1 {
+            var combined = Position()
+            for key in groups.keys.sorted() {
+                let p = try calculate(stock:stock,entries:groups[key] ?? [],quote:quote,rate:rate)
+                combined.quantity += p.quantity
+                combined.trades += p.trades
+                combined.pending += p.pending
+                combined.fees = sum(combined.fees,p.fees)
+                combined.cost = sum(combined.cost,p.cost)
+                combined.costCNY = sum(combined.costCNY,p.costCNY)
+                combined.cumulativeBuyCNY = sum(combined.cumulativeBuyCNY,p.cumulativeBuyCNY)
+                combined.realized = sum(combined.realized,p.realized)
+                combined.realizedCNY = sum(combined.realizedCNY,p.realizedCNY)
+            }
+            combined.marketValue = combined.quantity == 0 ? 0 : quote.map { $0.last * combined.quantity }
+            combined.marketCNY = combined.quantity == 0 ? 0 : combined.marketValue.flatMap { value in rate.map { value * $0 } }
+            guard [combined.quantity,combined.cost,combined.costCNY,combined.realized,combined.realizedCNY].compactMap({$0})
+                .allSatisfy({ $0.isFinite && abs($0) <= 9_007_199_254_740_991 }) else {
+                throw ChaoXiError.invalid("账户合计超出可计算范围。")
+            }
+            return combined
+        }
         var book = Position()
         let ordered = entries.filter { $0.stockId == stock.id && $0.isTrade }.sorted { a, b in
             if a.date != b.date { return (a.date ?? "") < (b.date ?? "") }

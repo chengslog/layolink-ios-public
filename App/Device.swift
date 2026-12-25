@@ -8,7 +8,7 @@ import SwiftUI
 import UserNotifications
 
 enum Secret: String {
-    case linkToken, pairing, modelKey, priceKey
+    case planSession, linkToken, pairing, modelKey, priceKey
     private var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -68,7 +68,15 @@ final class PhoneAlerts: NSObject, UNUserNotificationCenterDelegate, @unchecked 
         let ours = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("cx.") }
         if Task.isCancelled { return }
         center.removePendingNotificationRequests(withIdentifiers: ours)
-        guard book.local.optionsValue.alerts, book.sample.source != "preview-only" else { return }
+        guard book.sample.source != "preview-only" else { return }
+        if book.local.optionsValue.studio?.proactive == true {
+            let content = UNMutableNotificationContent()
+            content.title = "叠应 · 每日简报"
+            content.body = "打开助手，查看今天的待办和复盘。"
+            let trigger = UNCalendarNotificationTrigger(dateMatching:DateComponents(hour:8,minute:0),repeats:true)
+            try? await center.add(UNNotificationRequest(identifier:"cx.brief",content:content,trigger:trigger))
+        }
+        guard book.local.optionsValue.alerts else { return }
         let now = DayBoundary.timestamp(Date())
         let rows = book.allTasks.filter { $0.status == "todo" && ($0.reminder ?? 0) > now }.sorted {
             ($0.reminder ?? 0) < ($1.reminder ?? 0)
@@ -94,6 +102,13 @@ final class PhoneAlerts: NSObject, UNUserNotificationCenterDelegate, @unchecked 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse)
         async
     {
+        if response.notification.request.identifier == "cx.brief" {
+            await MainActor.run {
+                QuickIntentRoute.brief = true
+                QuickIntentRoute.handlePending()
+            }
+            return
+        }
         guard let key = response.notification.request.content.userInfo["task"] as? String else { return }
         await MainActor.run { NotificationCenter.default.post(name: .cxOpenTask, object: key) }
     }
@@ -107,6 +122,7 @@ final class VoiceInput {
     var meter: VoiceMeter? { capture.meter }
     private var activated = false
     private var ended = false
+    private var finalReceived = false
     private var status = "正在准备"
     var releaseHint: String { status == "正在准备" ? "没听清，请再试一次" : status }
     var hint: String { live ? "正在听" : status }
@@ -171,6 +187,7 @@ final class VoiceInput {
                     if let text = text?.nonempty { self.transcript = text }
                     if failed || final {
                         self.ended = true
+                        self.finalReceived = final && !failed && text?.nonempty != nil
                         self.status = failed ? "听写中断" : "听写结束"
                         self.stopCapture()
                     }
@@ -221,11 +238,11 @@ final class VoiceInput {
         stopCapture()
         return generation
     }
-    func finish(_ token: UUID) async -> String? {
+    func finish(_ token: UUID) async -> (text: String, final: Bool)? {
         guard generation == token else { return nil }
         if job != nil && !ended { try? await Task.sleep(for: .milliseconds(400)) }
         guard generation == token else { return nil }
-        let result = transcript
+        let result = (transcript, finalReceived)
         cancel()
         return result
     }
@@ -236,6 +253,7 @@ final class VoiceInput {
         job = nil
         recognizer = nil
         ended = false
+        finalReceived = false
         transcript = ""
         status = "正在准备"
     }
@@ -261,9 +279,27 @@ extension AppStore {
 
 @MainActor enum QuickIntentRoute {
     static weak var current: AppStore?
+    static var brief = false
+    static var material: String?
     static var pending: String?
     static func handlePending() {
-        guard let app = current, let title = pending else { return }
+        guard let app = current else { return }
+        if brief, app.studioOptions.proactive, !app.chatRequiresUnlock, !app.assistantBusy,
+           app.editor == nil, app.assistantInput.isEmpty, app.studio == StudioDraft() {
+            brief = false
+            app.assistantInput = "每日简报"
+            app.assistantOpen = true
+            app.voicePhase = .typing
+            app.submitStudio(include:false)
+        }
+        if let material, !app.isLocked, !app.assistantBusy, app.studio.material.isEmpty, app.editor == nil {
+            self.material = nil
+            app.studio.consumed = nil
+            app.studio.material = material
+            app.assistantOpen = true
+            app.voicePhase = .typing
+        }
+        guard let title = pending else { return }
         pending = nil
         let proposal = Proposal(title: title, rows: [.init(title: title)], source: "快捷指令")
         if app.update({ w in
@@ -272,6 +308,16 @@ extension AppStore {
         }) == true && app.taskDraft == nil && app.editor == nil {
             app.editor = .proposal(proposal.id)
         }
+    }
+}
+struct ShareAssistantIntent: AppIntent {
+    static var title: LocalizedStringResource = "用叠应助手分析分享内容"
+    static var openAppWhenRun: Bool = true
+    @Parameter(title:"分享的文本或链接") var content: String
+    @MainActor func perform() async throws -> some IntentResult {
+        QuickIntentRoute.material = try content.required("分享内容",limit:12000)
+        QuickIntentRoute.handlePending()
+        return .result()
     }
 }
 struct CaptureIntent: AppIntent {

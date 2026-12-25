@@ -207,7 +207,12 @@ final class AppStore {
     var selection: Set<String> = []
     var isSelecting = false
     var activePanel = false
-    var assistantOpen = false
+    var studioGeneration = UUID()
+    var remoteCardIDs = Set<UUID>()
+    var explicitRevision = false
+    var assistantOpen = false {
+        didSet { if oldValue != assistantOpen { studioGeneration = UUID() } }
+    }
     // A press can temporarily cover an existing editor. Scene callbacks may
     // arrive before the dock gets a chance to end that gesture.
     private(set) var voiceResumesEditor = false
@@ -221,6 +226,10 @@ final class AppStore {
         }
     }
     var assistantInput = ""
+    var studio = StudioDraft()
+    var priorCards: [AssistantCard] = []
+    var report = LocalReport()
+    var studioExpanded = false
     var assistantReply: AssistantAnswer?
     var assistantBusy = false
     var assistantSession: [AssistantMessage] = []
@@ -350,12 +359,16 @@ final class AppStore {
     init(sample: Snapshot, archive: LocalArchive, now: Date) throws {
         disk = archive
         let current = DayBoundary(now)
-        workspace = try archive.open(sample: sample, day: current)
+        var issue: String?
+        workspace = try archive.open(sample: sample, day: current) { issue = $0 }
         day = current
         restoreAssistantDraft()
+        if let issue { message = issue }
     }
 
-    func saveLink(_ next: Workspace) throws {
+    func saveLink(_ proposed: Workspace) throws {
+        var next = proposed
+        next.local.pruneReceipts()
         let changed = workspace.materialized() != next.materialized() || workspace.visibleOrder != next.visibleOrder
         try disk.save(next.local)
         try disk.verify(next.local)

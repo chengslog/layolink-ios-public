@@ -24,6 +24,52 @@ def check_identity(info):
             'Unexpected build version')
     require(info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'Not a device build')
 
+def check_extension(info):
+    require(info.get("CFBundleIdentifier") == "com.chengslog.chaoxi.studio-share"
+            and info.get("CFBundleExecutable") == "StudioShare"
+            and info.get("CFBundlePackageType") == "XPC!"
+            and info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"]
+            and info.get("CFBundleVersion") == BUILD and info.get("CFBundleShortVersionString") == VERSION,
+            "Wrong extension identity, target platform or version")
+    ext = info.get("NSExtension", {})
+    require(ext.get("NSExtensionPointIdentifier") == "com.apple.share-services"
+            and ext.get("NSExtensionPrincipalClass") == "StudioShare.ShareController", "Invalid share entry point")
+
+def check_rights(info, rights, team=None):
+    from urllib.parse import urlsplit
+    bundle = info["CFBundleIdentifier"]
+    owner = rights.get("com.apple.developer.team-identifier")
+    require(owner and (team is None or owner == team), "Signing team mismatch")
+    require(rights.get("application-identifier") == owner + "." + bundle, "App identifier mismatch")
+    require(rights.get("com.apple.security.application-groups") == ["group.com.chengslog.chaoxi.studio"],
+            "Missing or unexpected shared group")
+    domains = rights.get("com.apple.developer.associated-domains", [])
+    if bundle == "com.chengslog.chaoxi" and (info.get("SIWCClientID") or info.get("SIWCCallback")):
+        url = urlsplit(info.get("SIWCCallback",""))
+        require(url.scheme == "https" and url.hostname and url.path and info.get("SIWCClientID"),
+                "Incomplete native callback")
+        require(sorted(domains) == ["applinks:"+url.hostname, "webcredentials:"+url.hostname],
+                "Signed domains do not match callback")
+    else:
+        require(not domains, "Unexpected associated domains")
+    return owner
+
+def verify_signed(app):
+    share = app / "PlugIns/StudioShare.appex"
+    require(list(app.rglob("*.appex")) == [share] and not share.is_symlink(), "Expected only StudioShare")
+    team = None
+    for bundle, validate in [(app,check_identity),(share,check_extension)]:
+        info = plistlib.loads((bundle/"Info.plist").read_bytes())
+        validate(info)
+        binary = bundle / info["CFBundleExecutable"]
+        require(subprocess.check_output(["xcrun","lipo","-archs",str(binary)],text=True).strip() == "arm64",
+                "Unexpected architecture")
+        subprocess.run(["codesign","--verify","--strict",str(bundle)],check=True)
+        rights = plistlib.loads(subprocess.check_output(["codesign","-d","--entitlements","-",
+                                                         str(bundle)],stderr=subprocess.DEVNULL))
+        team = check_rights(info,rights,team)
+    print("PASS   Local signatures, nested app ID, team, shared group and associated domains")
+
 def package(app, output):
     require(app.is_dir() and app.name == 'ChaoXi.app' and not output.exists(), 'Invalid input or output')
     info = plistlib.loads((app / 'Info.plist').read_bytes())
@@ -39,8 +85,17 @@ def package(app, output):
     require(all(info.get(k) for k in ('NSFaceIDUsageDescription','NSMicrophoneUsageDescription',
                          'NSSpeechRecognitionUsageDescription')), 'Missing usage description')
     require(not (app/'embedded.mobileprovision').exists() and not (app/'_CodeSignature').exists(), 'Unexpected signature')
-    arch = subprocess.check_output(['xcrun','lipo','-archs',str(app/'ChaoXi')], text=True).strip()
-    require(arch == 'arm64', 'Unexpected architecture: ' + arch)
+    share = app / "PlugIns/StudioShare.appex"
+    require(list(app.rglob("*.appex")) == [share] and not share.is_symlink(), "Expected only StudioShare")
+    check_extension(plistlib.loads((share / "Info.plist").read_bytes()))
+    require(not (share/"embedded.mobileprovision").exists() and not (share/"_CodeSignature").exists(),
+            "Unexpected extension signature")
+    for binary in [app/"ChaoXi",share/"StudioShare"]:
+        require(subprocess.check_output(["xcrun","lipo","-archs",str(binary)],text=True).strip() == "arm64",
+                "Unexpected architecture")
+        load = subprocess.check_output(["xcrun","otool","-l",str(binary)],text=True)
+        require("LC_CODE_SIGNATURE" not in load, "Unexpected embedded signature in unsigned package")
+    arch = "arm64"
     print('Device', info['CFBundleIdentifier'],info.get('CFBundleShortVersionString'),info.get('CFBundleVersion'), arch)
     with zipfile.ZipFile(output,'x',zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for source in sorted(app.rglob('*')):
@@ -56,9 +111,17 @@ def package(app, output):
         for name in ('ChaoXi','Info.plist','Assets.car','Preview.json','Notices.txt'):
             require(z.getinfo('Payload/ChaoXi.app/'+name).file_size > 0, 'Missing '+name)
         check_identity(plistlib.loads(z.read('Payload/ChaoXi.app/Info.plist')))
+        path = "Payload/ChaoXi.app/PlugIns/StudioShare.appex/"
+        check_extension(plistlib.loads(z.read(path + "Info.plist")))
+        share_binary = z.getinfo(path+"StudioShare")
+        require(share_binary.file_size > 0 and bool((share_binary.external_attr >> 16) & stat.S_IXUSR),
+                "Missing share executable or executable permission")
         mode = z.getinfo('Payload/ChaoXi.app/ChaoXi').external_attr >> 16
         require(bool(mode & stat.S_IXUSR),'Executable permission lost')
     print('PASS   Unsigned device package verified. Local device signing still required.')
 
 if __name__=='__main__':
-    package(Path(sys.argv[1]), Path(sys.argv[2]))
+    if sys.argv[1] == "--verify-signed":
+        verify_signed(Path(sys.argv[2]))
+    else:
+        package(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -719,6 +719,8 @@ struct RecordEditor: View {
             ).keyboardType(.decimalPad)
         }
         if code != "CNY" { settlement(code) }
+        EntryText("账户别名", $draft.row.layoAccount.plain, "历史未分配请留空", key:"trade.account")
+        EntryText("成交编号", $draft.row.layoFillID.plain, "券商成交编号（可选）", key:"trade.fill")
         EntryText("交易理由", $draft.row.body.plain, "补充这次交易的理由", lines: true, key: "trade.reason")
         if app.isPreview && record == nil {
             Button("填入示例成交 · 100 股 × 28") {

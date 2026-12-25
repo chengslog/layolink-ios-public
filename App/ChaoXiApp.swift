@@ -57,6 +57,8 @@ struct StartView: View {
             guard let app else { return }
             if phase == .active {
                 app.fundsBackgrounded(false)
+                QuickIntentRoute.handlePending()
+                shareNotice(app)
                 app.refreshDay()
                 Task { await refresh(app) }
             } else {
@@ -94,12 +96,18 @@ struct StartView: View {
             app.editTask(key)
         }
     }
+    private func shareNotice(_ app: AppStore) {
+        guard app.testClock == nil, !app.assistantOpen, !app.chatRequiresUnlock,
+              let ids = try? ShareInbox.shared().identifiers(), !ids.isEmpty else { return }
+        app.notice("有待核对的分享，长按加号打开助手")
+    }
     private func start() {
         do {
             let model = try AppStore()
             model.reminderUpdate = { book in Task { await PhoneAlerts.shared.refresh(book) } }
             PhoneAlerts.shared.attach()
             QuickIntentRoute.current = model
+            shareNotice(model)
             QuickIntentRoute.handlePending()
             model.linkWake = { [weak model] in model?.scheduleLink() }
             app = model
@@ -183,7 +191,7 @@ struct RootView: View {
                             if app.assistantOpen && (app.toast != nil || app.undo != nil) {
                                 NoticeBar()
                             }
-                            ActionDock(voice: voice, dock: dock).padding(.horizontal, DockLayout.sideInset)
+                            ActionDock(voice: voice, dock: dock, viewportHeight:g.size.height - dock.bottom).padding(.horizontal, DockLayout.sideInset)
                         }.padding(.bottom, dock.bottom).zIndex(8)
                     }
                     if let reveal = app.folderReveal {

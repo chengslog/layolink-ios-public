@@ -69,6 +69,39 @@ for field, wrong in [
 print('PASS   Distinct display and short names, 2 accepted and 12 rejected device identities')
 
 
+check_extension = runpy.run_path(str(base / 'package-device.py'))['check_extension']
+share = dict(CFBundleIdentifier='com.chengslog.chaoxi.studio-share',CFBundleExecutable='StudioShare',
+             CFBundlePackageType='XPC!',CFBundleSupportedPlatforms=['iPhoneOS'],CFBundleVersion=BUILD,
+             CFBundleShortVersionString=VERSION,NSExtension=dict(NSExtensionPointIdentifier='com.apple.share-services',
+             NSExtensionPrincipalClass='StudioShare.ShareController'))
+check_extension(share)
+for field in share:
+    try:
+        check_extension({k:v for k,v in share.items() if k != field})
+    except SystemExit:
+        continue
+    raise SystemExit("Missing field accepted in extension: " + field)
+print("PASS   Share identity and seven missing-field cases")
+check_rights = runpy.run_path(str(base / "package-device.py"))["check_rights"]
+team = "SYNTHETIC1"
+group = "com.apple.security.application-groups"
+domain = "com.apple.developer.associated-domains"
+rights = {"com.apple.developer.team-identifier":team, group:["group.com.chengslog.chaoxi.studio"],
+          "application-identifier":team+"."+share["CFBundleIdentifier"]}
+require(check_rights(share,rights,team) == team)
+app_info = dict(identity,SIWCClientID="test",SIWCCallback="https://example.org/auth")
+app_rights = {**rights,"application-identifier":team+"."+identity["CFBundleIdentifier"],
+              domain:["applinks:example.org","webcredentials:example.org"]}
+require(check_rights(app_info,app_rights) == team)
+for info,config,owner in [(share,rights,"WRONG"),(share,{**rights,group:[]},team),
+                          (share,{**rights,domain:["applinks:example.org"]},team),
+                          (app_info,{**app_rights,domain:[]},team),(app_info,rights,team)]:
+    try:
+        check_rights(info,config,owner)
+    except SystemExit:
+        continue
+    raise SystemExit("Unsafe signed entitlement set accepted")
+print("PASS   Two synthetic entitlement sets accepted, five invalid sets blocked")
 require(choose(data) == (phone, runtime))
 data['devices'] = {}
 data['runtimes'][-1]['supportedDeviceTypes'] = data['devicetypes']

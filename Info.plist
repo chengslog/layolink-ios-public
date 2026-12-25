@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>SIWCClientID</key><string>$(SIWC_PUBLIC_CLIENT_ID)</string>
+    <key>SIWCCallback</key><string>$(SIWC_CALLBACK_URL)</string>
     <key>CFBundleName</key>
     <string>叠应</string>
     <key>CFBundleLocalizations</key>

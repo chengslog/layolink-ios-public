@@ -164,6 +164,27 @@ private struct ArticleBody: View {
                 }.padding(.bottom, 12).id(-1)
                 ForEach(chunks.indices, id: \.self) { index in
                     JournalReading(block: chunks[index], articleID: row.section == .articles ? row.id : nil)
+                        .contextMenu {
+                            if !masked && !app.chatRequiresUnlock {
+                                Button("引用此段问助手") {
+                                    let text: String
+                                    switch chunks[index] {
+                                    case .paragraph(let s), .heading(let s), .code(let s): text = s
+                                    case .table(let rows,_): text = rows.map { $0.joined(separator:" · ") }.joined(separator:"\n")
+                                    case .picture(let caption,_): text = caption
+                                    }
+                                    guard app.studio.material.isEmpty else {
+                                        app.notice("请先移除助手中的旧材料")
+                                        return
+                                    }
+                                    app.studio.consumed = nil
+                                    app.studio.material = String(text.prefix(12000))
+                                    app.studio.source = row.url ?? ""
+                                    app.assistantOpen = true
+                                    app.voicePhase = .typing
+                                }
+                            }
+                        }
                         .padding(.top, index == 0 ? 3 : 0).padding(.bottom, index == chunks.count - 1 ? 3 : 16).id(
                             index)
                 }
@@ -215,6 +236,11 @@ private struct ArticleBody: View {
         let isBuy = row.type == "buy"
         return VStack(spacing: 0) {
             if !masked {
+                item("账户",row.tradingAccount)
+                if let fill = row.layoFillID { item("成交编号",fill) }
+                if let data = app.workspace.local.receipts?[app.workspace.local.receiptKeys?[row.id] ?? row.id], let image = UIImage(data:data) {
+                    Image(uiImage:image).resizable().scaledToFit().accessibilityLabel("本机成交凭证")
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         StatusTag(

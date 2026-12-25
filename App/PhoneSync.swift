@@ -252,6 +252,9 @@ struct LinkSettings: View {
     @State private var confirm = false
     @State private var archive = false
     @State private var decisions: [String: Reconcile.Choice] = [:]
+    @State private var reviewLegacy = false
+    @State private var legacyCount = 0
+    @State private var legacySnapshot: LinkState?
     private var state: LinkState? { app.workspace.local.link }
     var body: some View {
         let enabled = state?.enabled == true
@@ -292,7 +295,10 @@ struct LinkSettings: View {
                     }
                     EntryText("HTTPS 服务根地址", field($address), "https://域名:端口", key: "link.address")
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    PasswordEntry("本机令牌", field($token), "已保存可留空")
+                    if state?.restored == true {
+                        Text("设备还原后已暂停同步。请核对工作区和未确认批次，重新输入本机令牌。若旧批次状态不明，请封存后重新配对。").cx(13).foregroundStyle(Color.warn)
+                    }
+                    PasswordEntry("本机令牌", field($token), state?.restored == true ? "请重新输入" : "已保存可留空")
                     HStack(spacing: 10) {
                         PanelButton("仅测试连接", primary: false) { connect(false) }.cxID("link.test")
                         PanelButton("配对并启用") {
@@ -330,7 +336,7 @@ struct LinkSettings: View {
                         in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
                 }
                 if app.isLocked && app.linkConflicts.contains(where: { $0.containsTrade }) {
-                    PanelButton("显示金额并核对交易冲突", primary: false) { app.revealFigures() }
+                    PanelButton("显示金额并核对交易冲突", primary: false) { app.requestTransferAccess() }
                 }
                 ForEach(app.linkConflicts.filter { !app.isLocked || !$0.containsTrade }) { row in
                     VStack(alignment: .leading, spacing: 6) {
@@ -413,6 +419,16 @@ struct LinkSettings: View {
         } message: {
             Text("将替换上一次手工备份。请先核对待传和已入账交易，重新配对时不会重放原队列。")
         }
+        .alert("首次接入有 \(legacyCount) 笔成交缺少账户",isPresented:$reviewLegacy) {
+            Button("取消",role:.cancel) { legacySnapshot = nil }
+            Button("按未分配接入") {
+                let checked = legacySnapshot
+                legacySnapshot = nil
+                if let checked { connect(true,reviewed:checked) }
+            }
+        } message: {
+            Text("这些交易会以未分配显示。涉及两端相似成交时仍需单独核对，可在资金页按凭证分配账户。")
+        }
         .alert("启用自动双向同步？", isPresented: $confirm) {
             Button("取消", role: .cancel) {}
             Button("启用") { connect(true) }
@@ -448,7 +464,7 @@ struct LinkSettings: View {
         app.reportLink(reason, issue: true)
         app.message = reason
     }
-    private func connect(_ enable: Bool) {
+    private func connect(_ enable: Bool, reviewed: LinkState? = nil) {
         if enable, let reason = app.pairingBlocker { showIssue(reason); return }
         let url = address.trimmed
         let entered = token.trimmed
@@ -456,6 +472,7 @@ struct LinkSettings: View {
         Task {
             defer { testing = false }
             do {
+                if state?.restored == true && entered.isEmpty { throw ChaoXiError.invalid("请重新输入本机令牌。") }
                 let key = try entered.isEmpty && state?.address == url ? Secret.linkToken.read() : entered
                 let api = try LinkAPI.secure(url, token: key)
                 let fresh = try await api.connect(url)
@@ -474,7 +491,22 @@ struct LinkSettings: View {
                 }
                 if let reason = app.pairingBlocker { throw ChaoXiError.invalid(reason) }
                 guard state?.enabled != true else { throw ChaoXiError.invalid("连接状态已变化，请重新核对。") }
+                if state == nil && !fresh.waitingForFirst {
+                    let remote = try LinkAPI.packet(fresh)
+                    let count = remote.snapshot.journal.entries.filter { $0.isTrade && $0.layoAccount == nil }.count
+                    if count > 0 && (reviewed?.view != fresh.view || reviewed?.device != fresh.device ||
+                        reviewed?.epoch != fresh.epoch || reviewed?.address != fresh.address) {
+                        legacyCount = count
+                        legacySnapshot = fresh
+                        reviewLegacy = true
+                        return
+                    }
+                }
                 var link = state ?? fresh
+                if link.restored == true && link.pending != nil {
+                    throw ChaoXiError.invalid("请先核对上次未确认批次，封存并断开旧连接后重新配对。不会自动重放。")
+                }
+                link.restored = nil
                 link.enabled = true
                 let previous = try Secret.linkToken.read()
                 try Secret.linkToken.save(key)

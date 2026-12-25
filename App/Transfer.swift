@@ -1,5 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import CryptoKit
+
+extension AppStore {
+    func requestTransferAccess() {
+        if prefs.useBiometrics {
+            guard let request = beginAuthentication() else { return }
+            Task { _ = await authorizeFunds(request) }
+        } else { revealFigures() }
+    }
+}
 
 struct TransferView: View {
     @Environment(AppStore.self) var app
@@ -34,6 +44,8 @@ struct TransferView: View {
         SettingsShell("同步与数据") {
             LinkSettings()
             current
+            Footnote("待办、交易、待传批次和恢复副本可随设备备份。原图、助手草稿和会话仅在本机，换机前请另行导出原图。手工备份及同步删除副本各保留最近一次，离线封存长期保留。")
+            ReceiptTransfer().disabled(busy)
             localFiles.disabled(linkLocked || busy)
             if !waiting && !linkLocked {
                 OptionGroup("资料与备份") {
@@ -237,6 +249,10 @@ struct TransferDialog: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if proposal.first {
                         Text("将备份本机现有资料，切换到思源中的内容。不会合并示例资料。").cx(14, .medium).lineSpacing(3)
+                        let unassigned = data.journal.entries.filter { $0.isTrade && $0.layoAccount == nil }
+                        if !unassigned.isEmpty {
+                            Text("有 \(unassigned.count) 笔成交缺账户，其中 \(unassigned.filter { $0.layoFillID == nil }.count) 笔同时缺成交编号。将标为未分配，请在资金页核对，切勿按备注推断。").cx(13).foregroundStyle(Color.warn)
+                        }
                         let stats: [(String, Int)] = [
                             ("待办", data.things.tasks.count),
                             ("项目", data.things.projects.count),
@@ -279,7 +295,7 @@ struct TransferDialog: View {
                                             StatusTag(text: row.action, tint: style.0, background: style.1)
                                             Text(row.kind).cx(12).foregroundStyle(Color.muted)
                                             if row.containsTrade && app.isLocked {
-                                                Button("显示交易金额") { app.revealFigures() }.cx(14).hitArea()
+                                                Button("显示交易金额") { app.requestTransferAccess() }.cx(14).hitArea()
                                             } else {
                                                 Text(row.title).cx(14).lineLimit(3)
                                             }
@@ -293,7 +309,7 @@ struct TransferDialog: View {
                     if !proposal.conflicts.isEmpty {
                         FieldCaption("双端都有修改 · 已选择 \(choices.count) / \(proposal.conflicts.count)")
                         if hiddenTradeConflict {
-                            Button("显示金额并核对交易冲突") { app.revealFigures() }.cx(14).hitArea()
+                            Button("显示金额并核对交易冲突") { app.requestTransferAccess() }.cx(14).hitArea()
                         }
                         ForEach(proposal.conflicts.filter { !app.isLocked || !$0.containsTrade }) { row in
                             VStack(alignment: .leading, spacing: 2) {
@@ -348,5 +364,90 @@ struct TransferDialog: View {
             }
             .contentShape(Rectangle())
         }
+    }
+}
+
+private struct ReceiptTransfer: View {
+    @Environment(AppStore.self) private var app
+    @State private var key = ""
+    @State private var generated = ""
+    @State private var output: LocalDocument?
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var purge = false
+    @State private var pending: ReceiptPackage?
+    @State private var previewingImages = false
+    var body: some View {
+        OptionGroup("凭证与恢复范围") {
+            VStack(alignment:.leading,spacing:12) {
+                Button("复核业务备份资格") {
+                    do {
+                        try app.disk.migrate()
+                        app.notice("分离及备份标记已复核，系统备份进度请在设备设置中查看")
+                    } catch { app.message = "未能完成分离或标记复核，资料仍保留。请释放空间后再试。" }
+                }
+                if app.isLocked {
+                    Button("解锁后管理成交凭证") { app.requestTransferAccess() }
+                } else {
+                    Text("请把独立密钥与导出文件分开保管。密钥丢失将无法还原。").cx(12)
+                    Button("生成独立导出密钥") {
+                        generated = SymmetricKey(size:.bits256).withUnsafeBytes { raw in
+                            raw.map { String(format:"%02x",$0) }.joined()
+                        }
+                        key = generated
+                    }
+                    if !generated.isEmpty { Text(generated).cx(12).textSelection(.enabled) }
+                    SecureField("64 位独立密钥",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("加密导出当前凭证") {
+                        do {
+                            let pack = try ReceiptPackage(app.workspace.local)
+                            let sealed = try pack.seal(key)
+                            guard try ReceiptPackage.read(sealed,key:key) == pack else { throw ChaoXiError.invalid("加密复核失败。") }
+                            output = LocalDocument(sealed)
+                            exporting = true
+                        } catch { app.message = error.localizedDescription }
+                    }.disabled(key.isEmpty || key != generated)
+                    Button("验证并导入凭证") { importing = true }.disabled(key.isEmpty)
+                    Button("清除恢复副本中的已保存原图",role:.destructive) { purge = true }
+                }
+            }.padding(.vertical,12)
+        }
+        .onDisappear { key = ""; generated = ""; pending = nil; output = nil }
+        .onChange(of:app.isLocked) { _, locked in
+            if locked { key = ""; generated = ""; pending = nil; output = nil }
+        }
+        .fileExporter(isPresented:$exporting,document:output,contentType:.data,defaultFilename:"receipts.cxmedia") { result in
+            output = nil
+            if case .failure(let error) = result { app.message = error.localizedDescription }
+            else { app.notice("已导出，请单独保管密钥") }
+        }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
+            do {
+                guard !app.isLocked else { return }
+                let bytes = try LocalDocument.read(try result.get(),limit:ReceiptPackage.limit)
+                let pack = try ReceiptPackage.read(bytes,key:key)
+                var copy = app.workspace.local
+                try pack.restore(into:&copy)
+                pending = pack
+                previewingImages = true
+            } catch { app.message = "密钥、文件或对应交易不匹配，未导入。" }
+        }
+        .alert("已验证 \(pending?.bindings.count ?? 0) 笔成交，导入原图？",
+               isPresented:$previewingImages) {
+            Button("取消",role:.cancel) { pending = nil }
+            Button("确认导入") {
+                guard !app.isLocked, let pack = pending else { return }
+                _ = app.perform("已导入凭证") { try pack.restore(into:&$0.local) }
+                pending = nil
+            }
+        }
+        .alert("移除手工、自动和离线恢复副本中的成交图片？",isPresented:$purge) {
+            Button("取消",role:.cancel) {}
+            Button("清除副本图片",role:.destructive) {
+                guard !app.isLocked else { return }
+                do { try app.disk.clearRecoveryImages(); app.notice("已处理恢复副本，当前账本未改动") }
+                catch { app.message = "部分副本未能处理，请检查本机存储后重试。" }
+            }
+        } message: { Text("保留当前账本、待传内容和未保存的草稿。此前导出的副本不会改变。") }
     }
 }

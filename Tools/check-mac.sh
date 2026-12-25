@@ -31,6 +31,14 @@ check_project() (
   python3 -B Tools/verify-project.py "$out/project.json" | tee "$out/evidence/project.txt"
 )
 check_project || exit 1
+for target in ChaoXi StudioShare; do
+  expected=Share/Inbox.entitlements
+  if [[ "$target" == ChaoXi && -f Build/SIWC/Native.xcconfig ]]; then expected=SIWC.entitlements; fi
+  for config in Debug Release; do
+    xcodebuild -project ChaoXi.xcodeproj -target "$target" -configuration "$config" -sdk iphoneos -showBuildSettings |
+      awk -v path="$expected" '$1 == "CODE_SIGN_ENTITLEMENTS" { found=1; if ($3 != path) exit 1 } END { if (!found) exit 1 }'
+  done
+done
 python3 -B Tools/check-public.py
 python3 -B Tools/check-appearance.py
 python3 -B Tools/test-helpers.py
@@ -63,10 +71,16 @@ fi
 xcrun --sdk iphoneos swiftc -parse-as-library -typecheck -target arm64-apple-ios17.0 \
   -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -DDEBUG -module-name ChaoXi \
   Core/*.swift App/*.swift 2>&1 | tee "$out/evidence/ios-types.log"
+xcrun --sdk iphoneos swiftc -parse-as-library -typecheck -application-extension -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -swift-version 5 -DDEBUG -module-name StudioShare \
+  Core/ShareInbox.swift Share/ShareController.swift 2>&1 | tee "$out/evidence/share-types.log"
 xcodebuild -project ChaoXi.xcodeproj -list -json > "$out/evidence/targets.json"
 xcrun --sdk macosx swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -whole-module-optimization -num-threads 3 Core/*.swift Validation/main.swift \
   -o "$out/validate" 2>&1 | tee "$out/evidence/domain-build.log"
+xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -parse-as-library \
+  -D STUDIO_SIMULATION -num-threads 3 Core/*.swift App/AssistantService.swift Validation/StudioFlow.swift -o "$out/StudioFlow"
+"$out/StudioFlow"
 mkdir -m 700 "$out/interop"
 node Tools/interop.cjs send "$out/interop"
 CHAOXI_INTEROP="$out/interop" "$out/validate" "$PWD" | tee "$out/evidence/domain.txt"

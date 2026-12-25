@@ -84,6 +84,7 @@ struct TodoItem: Codable, Identifiable, Equatable {
     var goalStageId: String?
     var recurrenceSourceId: String?
     var recurrenceGeneratedAt: Int64?
+    var layoAssistant: Bool?
     var done: Bool { status == "done" }
 }
 
@@ -230,6 +231,10 @@ struct Record: Codable, Identifiable, Equatable {
     var actualAmountCny: Double?
     var feeSource: String?
     var tradeFx: TradeFx?
+    var layoAccount: String?
+    var layoFillID: String?
+    var layoFollowUpID: String?
+    var layoAssistant: Bool?
     struct TradeFx: Codable, Equatable {
         var currency: String
         var date: String

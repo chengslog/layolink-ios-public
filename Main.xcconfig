@@ -1,0 +1,3 @@
+// The optional local override belongs only to the app, never the extension.
+CODE_SIGN_ENTITLEMENTS = Share/Inbox.entitlements
+#include? "Build/SIWC/Native.xcconfig"

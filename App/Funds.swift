@@ -125,6 +125,7 @@ struct FundsView: View {
                 }
             }.padding(16).plate()
 
+            AccountReconciliation()
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     app.editor = .cash
@@ -159,6 +160,10 @@ struct FundsView: View {
                                         .cx(14, .semibold).monospacedDigit().foregroundStyle(Color.market(flow.amount))
                                         .lineLimit(1).minimumScaleFactor(0.58)
                                 }.frame(minHeight: 38)
+                                if let name = flow.account {
+                                    Text(name + (flow.linkedStock.flatMap { app.workspace.company($0)?.name }.map { " · " + $0 } ?? ""))
+                                        .cx(12).foregroundStyle(Color.muted)
+                                }
                                 if !flow.memo.isEmpty {
                                     Text(flow.memo).cx(12).foregroundStyle(Color.muted).padding(.bottom, 6)
                                 }
@@ -187,6 +192,7 @@ struct FundsView: View {
 struct MoneyDraft: Codable, Equatable {
     var cash = ""
     var reserve = ""
+    var account: String?
     var movement = 0
     var date = Date()
     var note = ""
@@ -233,7 +239,7 @@ struct FlowEditor: View {
                     let flow = CashFlow(
                         date: DayBoundary.iso(draft.date),
                         amount: [1, 3].contains(draft.movement) ? -amount : amount, currency: "CNY",
-                        kind: kinds[draft.movement], memo: draft.note.trimmed)
+                        kind: kinds[draft.movement], memo: draft.note.trimmed,account:try LedgerAccount.checked(draft.account))
                     try w.addFlow(flow)
                 }
             },
@@ -243,7 +249,86 @@ struct FlowEditor: View {
                 DatePicker("发生日期", selection: draft.date, in: ...app.now, displayedComponents: .date).cx(14)
                 EntryText(outflow ? "支出金额（−）· CNY" : "入账金额（+）· CNY", draft.cash, "0.00", key: "flow.cash")
                     .keyboardType(.decimalPad).monospacedDigit()
+                EntryText("账户别名", draft.account.plain, "留空归入未分配", key:"flow.account")
                 EntryText("备注", draft.note, "可选", lines: true, key: "flow.note")
             })
+    }
+}
+
+private struct AccountReconciliation: View {
+    @Environment(AppStore.self) private var app
+    @State private var name = ""
+    @State private var selected = ""
+    @State private var reviewed: [Record] = []
+    @State private var cashAccount = ""
+    @State private var currency = "CNY"
+    @State private var amount = ""
+    @State private var confirmBalance = false
+    @State private var show = false
+    private var legacy: [Record] {
+        app.workspace.allRecords.filter { $0.isTrade && $0.tradingAccount == LedgerAccount.legacy }
+    }
+    private var rows: [Record] { legacy.filter { $0.stockId == selected } }
+    var body: some View {
+        DisclosureGroup("账户对账与历史归属") {
+            VStack(alignment:.leading,spacing:12) {
+                ForEach(app.workspace.ledgerAccounts,id:\.self) { key in
+                    if let statement = try? app.workspace.statement(key,through:app.day.iso) {
+                        Text(key + " · 市值 " + Figures.cash(statement.marketCNY)).cx(14,.semibold)
+                        ForEach(statement.movements.keys.sorted(),id:\.self) { currency in
+                            Text("已结算净变动 " + Figures.cash(statement.movements[currency],currency)).cx(13)
+                        }
+                        ForEach(statement.balances.keys.sorted(),id:\.self) { currency in
+                            Text("对账后余额 " + Figures.cash(statement.balances[currency],currency)).cx(13,.semibold)
+                        }
+                        if statement.pending > 0 { Text("待交割 \(statement.pending) 笔").cx(12) }
+                    }
+                }
+                Text("净变动不含期初余额，未分配的现金与持仓不会自动归入其他账户。").cx(12)
+                DisclosureGroup("登记账户实有余额") {
+                    Text("只建立本机分账起点，后续按该账户成交与流水调整。不会重复增加总现金，总览仍按原资金对账口径计算。").cx(12)
+                    TextField("账户别名",text:$cashAccount)
+                    TextField("三位币种",text:$currency).textInputAutocapitalization(.characters)
+                    TextField("当前余额",text:$amount)
+                    Button("核对并登记") { confirmBalance = true }
+                        .disabled(cashAccount.nonempty == nil || amount.nonempty == nil)
+                        .confirmationDialog("将「\(cashAccount)」当前余额设为 \(amount) \(currency)？",isPresented:$confirmBalance,titleVisibility:.visible) {
+                            Button("确认登记") {
+                                guard app.fundsUnlocked, app.path.last == .funds else { return }
+                                if app.perform("已对账",{ w in
+                                    try w.reconcileAccount(cashAccount,currency:currency.uppercased(),
+                                        amount:TransactionForm.number(amount,label:"余额"),on:app.day)
+                                }) { amount = ""; cashAccount = "" }
+                            }
+                        }
+                }
+                if !legacy.isEmpty {
+                    Picker("历史成交",selection:$selected) {
+                        Text("请选择标的").tag("")
+                        ForEach(app.workspace.allCompanies.filter { c in
+                            c.hidden != true && legacy.contains { $0.stockId == c.id }
+                        }) { stock in Text(stock.name + " · " + stock.code).tag(stock.id) }
+                    }
+                    if !rows.isEmpty {
+                        TextField("核对后输入账户别名",text:$name)
+                        ForEach(rows) { row in
+                            Text(row.displayDate + " · " + row.headline + (row.suggestedAccount.map { " · 原备注 " + $0 } ?? ""))
+                                .cx(12)
+                        }
+                        Button("归入账户 · 共 \(rows.count) 笔") { reviewed = rows; show = true }
+                            .disabled(name.nonempty == nil)
+                    }
+                }
+            }.padding(.top,12)
+        }.padding(16).plate().confirmationDialog("将该标的全部 \(reviewed.count) 笔未分配成交划入「\(name)」？",isPresented:$show,titleVisibility:.visible) {
+            Button("确认迁移") {
+                guard app.fundsUnlocked, app.path.last == .funds, !reviewed.isEmpty, rows == reviewed else {
+                    app.message = "数据已变更，请重新核对。"; return
+                }
+                if app.perform("已迁移历史成交",{ try $0.assignLegacy(stock:selected,account:name) }) {
+                    selected = ""; name = ""
+                }
+            }
+        }
     }
 }

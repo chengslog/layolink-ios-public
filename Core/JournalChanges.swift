@@ -107,6 +107,13 @@ extension Workspace {
         guard DayBoundary.stamp(row.displayDate) != nil else { throw ChaoXiError.invalid("请核对日期。") }
         if row.isTrade {
             guard let id = row.stockId, let stock = company(id) else { throw ChaoXiError.invalid("请选择交易标的。") }
+            row.layoAccount = try LedgerAccount.checked(row.layoAccount)
+            row.layoFillID = row.layoFillID?.nonempty
+            if (row.layoFillID?.count ?? 0) > 128 { throw ChaoXiError.invalid("成交编号过长。") }
+            if allRecords.contains(where:{ other in
+                other.id != row.id && other.sameExecution(as:row) &&
+                    (other.layoAssistant == true || row.layoAssistant == true || (row.layoFillID != nil && other.layoFillID != nil))
+            }) { throw ChaoXiError.invalid("账户内可能已有这笔成交，请核对成交编号。") }
             row.priceCurrency = row.priceCurrency ?? stock.currency
             if row.pendingFees && (stock.currency != "HKD" || row.connectChannel == nil) {
                 throw ChaoXiError.invalid("普通交易请填写实际费用，没有费用可填 0。")
@@ -175,7 +182,8 @@ extension Workspace {
         local.cashBaseline = makeBaseline(cash)
     }
     mutating func addFlow(_ movement: CashFlow) throws {
-        guard movement.amount.isFinite, movement.amount != 0, abs(movement.amount) < 9e15,
+        guard try LedgerAccount.checked(movement.account) == movement.account,
+            movement.amount.isFinite, movement.amount != 0, abs(movement.amount) < 9e15,
             DayBoundary.stamp(movement.date) != nil,
             !(local.fundsLog ?? []).contains(where: { $0.id == movement.id })
         else { throw ChaoXiError.invalid("请核对流水金额和日期。") }

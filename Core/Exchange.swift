@@ -77,6 +77,7 @@ extension Snapshot {
             feeds: .init(periods: nil, market: [:]))
     }
     func validateForSync() throws {
+        try validateLedgerIdentity()
         _ = try Self.load(JSONEncoder().encode(self), allowedSource: ExchangeFile.typeName)
         guard Set(journal.plans.map(\.stockId)).count == journal.plans.count,
             things.projects.allSatisfy({ p in
@@ -215,8 +216,13 @@ struct Reconcile {
         result.journal.stocks = rows("标的", d.stocks, e.stocks, f.stocks) { $0.name + " · " + $0.code }
         result.journal.plans = rows("计划", d.plans, e.plans, f.plans) { $0.buyReason ?? "投资计划" }
         result.journal.entries = rows("记录", d.entries, e.entries, f.entries) {
-            let fill = $0.isTrade ? " · 数量 " + String($0.quantity ?? 0) + " · 价格 " + String($0.price ?? 0) : ""
-            return $0.headline + " · " + $0.displayDate + fill + " " + String(($0.body ?? "").prefix(62))
+            if $0.isTrade {
+                let details = [$0.headline,$0.displayDate,"账户 " + $0.tradingAccount,"成交编号 " + ($0.layoFillID ?? "无"),
+                               "数量 " + TransactionForm.text($0.quantity),"价格 " + TransactionForm.text($0.price),
+                               "费用 " + TransactionForm.text($0.fees)]
+                return details.joined(separator:" · ")
+            }
+            return $0.headline + " · " + $0.displayDate + " " + String(($0.body ?? "").prefix(62))
         }
         result.journal.articles = rows("文章", d.articles, e.articles, f.articles) {
             $0.headline + " · " + $0.displayDate
@@ -310,8 +316,12 @@ extension Workspace {
                 return (self, [])
             }
             var reconcile = Reconcile(answers: answers)
-            next = reconcile.merge(origin, materialized(), file.snapshot)
+            let mine = materialized()
+            next = reconcile.merge(origin, mine, file.snapshot)
+            var frozen = Set(reconcile.conflicts.map(\.id))
+            LinkMerge.reviewTrades(origin,mine,file.snapshot,merged:&next,merge:&reconcile,frozen:&frozen)
             if !reconcile.conflicts.isEmpty { return (self, reconcile.conflicts) }
+            try next.validateConcurrentChanges(base:origin,local:mine,remote:file.snapshot)
         } else {
             guard acceptingFirst else { throw ChaoXiError.invalid("首次接入前请核对同步预览。") }
             current = LocalEdits(anchor: DayBoundary(now).start)

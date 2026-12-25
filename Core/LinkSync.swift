@@ -8,6 +8,7 @@ import FoundationNetworking
 struct LinkState: Codable, Equatable {
     var address: String
     var enabled = false
+    var restored: Bool?
     var device: String
     var epoch: String
     var cursor: String
@@ -409,6 +410,7 @@ extension AppStore {
 
     func runLink(_ api: LinkAPI, answers: [String: Reconcile.Choice] = [:]) async throws {
         guard !linkBusy, !inTransfer, var state = workspace.local.link, state.enabled else { return }
+        guard state.restored != true else { throw ChaoXiError.invalid("还原后请重新配对并核对待传批次。") }
         guard workspace.sample.source != "preview-only", !hasUnconfirmedExchange else { throw ChaoXiError.invalid("请先备份并切换出示例资料，或完成旧版待传批次。") }
         linkBusy = true
         defer { linkBusy = false }
@@ -544,6 +546,7 @@ extension AppStore {
                 if frozen.contains("order") { preferred = mine }
                 var proposed = LinkMerge.replacing(merged, frozen: frozen, from: remote.snapshot)
                 proposed.feeds = .init(periods: nil, market: [:])
+                try proposed.validateConcurrentChanges(base:LinkMerge.replacing(base,frozen:frozen,from:remote.snapshot),local:local,remote:remote.snapshot)
                 try proposed.validateForSync()
             }
             let deletions = TransferSummary(before: local, after: merged).deletions
@@ -558,6 +561,7 @@ extension AppStore {
                 try disk.linkRecovery.save(saved)
             }
             choices = [:]
+            try merged.validateConcurrentChanges(base:LinkMerge.replacing(base,frozen:frozen,from:local),local:local,remote:remote.snapshot)
             try merged.validateForSync()
             var book = workspace
             book.sample = merged

@@ -69,7 +69,17 @@ struct LocalEdits: Codable, Equatable {
     var edition: Snapshot?
     var tags: [GroupItem]?
     var options: Preferences?
-    var recycle: [TrashBatch]?
+    var recycle: [TrashBatch]? {
+        didSet { if (oldValue?.count ?? 0) > (recycle?.count ?? 0) { pruneReceipts() } }
+    }
+    mutating func pruneReceipts() {
+        guard receipts != nil || receiptKeys != nil else { return }
+        let live = records + (edition?.journal.entries ?? []) + (recycle ?? []).flatMap(\.records)
+        let ids = Set(live.filter(\.isTrade).map(\.id))
+        receiptKeys = receiptKeys?.filter { ids.contains($0.key) }
+        let keys = Set(ids.map { receiptKeys?[$0] ?? $0 })
+        receipts = receipts?.filter { keys.contains($0.key) }
+    }
     var drafts: [Proposal]?
     var origin: Snapshot?
     var pairedID: String?
@@ -84,7 +94,13 @@ struct LocalEdits: Codable, Equatable {
     var metrics: [Study]?
     var fundsLog: [CashFlow]?
     var cashBaseline: CashBaseline?
+    var accountAnchors: [String:[String:AccountAnchor]]?
     var assistant: [AssistantMessage]?
+    // Stored only in the recoverable file. In-memory copies use the joined representation.
+    var privateGeneration: UUID?
+    var receipts: [String:Data]?
+    var receiptKeys: [String:String]?
+    var assistantLog: [String]?
     var workInProgress: [String: Data]?
     var readPositions: [String: Double]?
     var rejected: [String]?

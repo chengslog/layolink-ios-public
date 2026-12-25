@@ -915,9 +915,12 @@ extension AppStore {
         composing = false
     }
     var chatRequiresUnlock: Bool {
-        prefs.useBiometrics && !accessGranted && (assistantInput.nonempty != nil || !assistantSession.isEmpty)
+        prefs.useBiometrics && !accessGranted && (assistantInput.nonempty != nil || !assistantSession.isEmpty || studio != StudioDraft())
     }
     func restoreAssistantDraft() {
+        studio = prefs.keepChat ? (unpack(StudioDraft.self, key:"studio") ?? StudioDraft()) : StudioDraft()
+        priorCards = []
+        report = LocalReport()
         assistantSession = prefs.keepChat ? (workspace.local.assistant ?? []) : []
         assistantInput = prefs.keepChat ? (unpack(String.self, key: "assistant-text") ?? "") : ""
     }
@@ -947,6 +950,7 @@ extension AppStore {
         assistantBusy = false
         assistantReply = nil
         if prefs.keepChat {
+            if studio == StudioDraft() { discard("studio") } else { stash(studio,key:"studio") }
             if assistantInput.nonempty != nil {
                 stash(assistantInput, key: "assistant-text")
             } else {
@@ -955,9 +959,14 @@ extension AppStore {
         } else {
             discard("assistant-text")
             assistantInput = ""
+            studio = StudioDraft()
+            discard("studio")
             assistantSession = []
             assistantReply = nil
         }
+        priorCards = []
+        report = LocalReport()
+        studioExpanded = false
         assistantOpen = false
         voicePhase = .inactive
     }
@@ -993,14 +1002,13 @@ extension AppStore {
             context.title = context.section?.rawValue ?? "待办"
         }
         let config = prefs
-        let history = assistantSession
         let today = day
         assistantBusy = true
         assistantReply = nil
         assistantJob = Task { [weak self] in
             do {
                 let answer = try await AssistantEngine.answer(
-                    input, context: context, day: today, config: config, token: token, history: history)
+                    input, context: context, day: today, config: config, token: token, history: [])
                 guard !Task.isCancelled, let self else { return }
                 self.assistantBusy = false
                 self.assistantSession.append(.init(role: "user", text: input, context: context.title))
@@ -1121,6 +1129,9 @@ enum VoiceHold {
 // A final result may replace only the provisional text from the same release.
 // The text binding invalidates this ticket even for an edit followed by undo.
 struct VoiceDraft {
+    func maySend(final: Bool, text: String) -> Bool {
+        ticket != nil && final && prefix.isEmpty && text.nonempty != nil
+    }
     private(set) var ticket: UUID?
     private var prefix = ""
     private var displayed = ""

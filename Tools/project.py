@@ -1,4 +1,4 @@
-"""Rebuild the two-target Xcode project without a package manager or Apple credentials."""
+"""Rebuild the three-target Xcode project without a package manager or Apple credentials."""
 from pathlib import Path
 import hashlib, json, re
 import xml.etree.ElementTree as xml
@@ -24,13 +24,13 @@ def block(value,level=0):
     if re.fullmatch(r'[A-Za-z0-9_./]+',str(value)):return str(value)
     return json.dumps(str(value),ensure_ascii=False)
 
-targets=['ChaoXi','ChaoXiUITests']
+targets=['ChaoXi','ChaoXiUITests','StudioShare']
 groups,products=[],[]
 sources={k:[] for k in targets}
 resources=[]
-for directory in ['Core','App','Resources','UITests']:
+for directory in ['Core','App','Resources','UITests','Share']:
     children=[]
-    target=targets[directory=='UITests']
+    target=targets[2 if directory=='Share' else int(directory=='UITests')]
     for path in sorted((base/directory).iterdir()):
         if path.suffix not in ['.swift','.json','.xcassets','.txt']:continue
         name=directory+'/'+path.name
@@ -41,10 +41,12 @@ for directory in ['Core','App','Resources','UITests']:
         (sources[target] if kind=='sourcecode.swift' else resources).append(build)
     groups.append(obj(directory,'PBXGroup',children=children,path=directory,sourceTree='<group>'))
 for i,t in enumerate(targets):
-    ext=['app','xctest'][i]
-    products.append(obj(t+'-product','PBXFileReference',explicitFileType=['wrapper.application','wrapper.cfbundle'][i],
+    ext=['app','xctest','appex'][i]
+    products.append(obj(t+'-product','PBXFileReference',explicitFileType=['wrapper.application','wrapper.cfbundle','wrapper.app-extension'][i],
                         includeInIndex=0,path=t+'.'+ext,sourceTree='BUILT_PRODUCTS_DIR'))
 groups.append(obj('products','PBXGroup',children=products,name='Products',sourceTree='<group>'))
+app_config = obj('Main.xcconfig','PBXFileReference',lastKnownFileType='text.xcconfig',path='Main.xcconfig',sourceTree='<group>')
+groups.append(app_config)
 obj('main','PBXGroup',children=groups,sourceTree='<group>')
 def config_list(target):
     settings=[]
@@ -72,23 +74,37 @@ def config_list(target):
                             INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone='UIInterfaceOrientationPortrait',
                             ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',
                             LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
+            elif target==targets[2]:
+                conf.update(PRODUCT_BUNDLE_IDENTIFIER='com.chengslog.chaoxi.studio-share',SKIP_INSTALL='YES',
+                            INFOPLIST_FILE='Share/Info.plist',APPLICATION_EXTENSION_API_ONLY='YES',
+                            CODE_SIGN_ENTITLEMENTS='Share/Inbox.entitlements',
+                            LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks','@executable_path/../../Frameworks'])
             else:
                 conf.update(PRODUCT_BUNDLE_IDENTIFIER='com.chengslog.chaoxi.uitests',
                             TEST_TARGET_NAME=targets[0],SKIP_INSTALL='YES',
                             LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks','@loader_path/Frameworks'])
-        settings.append(obj(target+name,'XCBuildConfiguration',buildSettings=conf,name=name))
+        extra = dict(baseConfigurationReference=app_config) if target == targets[0] else {}
+        settings.append(obj(target+name,'XCBuildConfiguration',buildSettings=conf,name=name,**extra))
     return obj(target+'-configs','XCConfigurationList',buildConfigurations=settings,defaultConfigurationIsVisible=0,
                defaultConfigurationName='Release')
 proxy=obj('app-proxy','PBXContainerItemProxy',containerPortal=ref('project'),proxyType=1,
           remoteGlobalIDString=ref(targets[0]),remoteInfo=targets[0])
 dep=obj('app-dependency','PBXTargetDependency',target=ref(targets[0]),targetProxy=proxy)
+sources[targets[2]].append(obj('share-inbox-source','PBXBuildFile',fileRef=ref('Core/ShareInbox.swift')))
+share_proxy=obj('share-proxy','PBXContainerItemProxy',containerPortal=ref('project'),proxyType=1,
+                remoteGlobalIDString=ref(targets[2]),remoteInfo=targets[2])
+share_dep=obj('share-dependency','PBXTargetDependency',target=ref(targets[2]),targetProxy=share_proxy)
+embedded=obj('share-embedded','PBXBuildFile',fileRef=products[2],settings={'ATTRIBUTES':['RemoveHeadersOnCopy']})
+embed=obj('share-copy','PBXCopyFilesBuildPhase',buildActionMask=2147483647,files=[embedded],
+          name='Embed App Extensions',dstPath='',dstSubfolderSpec=13,runOnlyForDeploymentPostprocessing=0)
 for i,target in enumerate(targets):
     phases=[obj(target+kind,'PBX'+kind+'BuildPhase',buildActionMask=2147483647,files=files,
                 runOnlyForDeploymentPostprocessing=0)
             for kind,files in [('Sources',sources[target]),('Frameworks',[]),('Resources',resources if not i else [])]]
+    if not i: phases.append(embed)
     obj(target,'PBXNativeTarget',buildConfigurationList=config_list(target),buildPhases=phases,
-        buildRules=[],dependencies=[dep] if i else [], name=target,productName=target,
-        productReference=products[i],productType='com.apple.product-type.'+('bundle.ui-testing' if i else 'application'))
+        buildRules=[],dependencies=[[share_dep],[dep],[]][i], name=target,productName=target,
+        productReference=products[i],productType='com.apple.product-type.'+['application','bundle.ui-testing','app-extension'][i])
 attributes={'BuildIndependentTargetsInParallel':'YES','LastUpgradeCheck':'2600',
             'TargetAttributes':{ref(targets[0]):{'CreatedOnToolsVersion':'26.0'},
                                 ref(targets[1]):{'CreatedOnToolsVersion':'26.0','TestTargetID':ref(targets[0])}}}

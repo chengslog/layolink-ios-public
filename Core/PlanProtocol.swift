@@ -1,0 +1,50 @@
+import Foundation
+
+/// Native public client only. The OSS dynamic client has an incompatible callback.
+enum PlanProtocol {
+    static let scope = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+    static func registered(client: String, redirect: String) -> URL? {
+        guard client.nonempty != nil, client != "dynamic_agent_client", !client.contains("$"),
+              let url = try? HTTPSClient.address(redirect), url.host?.contains(".") == true,
+              url.host != "127.0.0.1", !url.path.isEmpty, url.port == nil else { return nil }
+        return url
+    }
+    static func code(_ received: URL, redirect: String, state: String) throws -> String {
+        guard !state.isEmpty, var parts = URLComponents(url:received,resolvingAgainstBaseURL:false),
+              let items = parts.queryItems, Set(items.map(\.name)).count == items.count,
+              !items.contains(where:{ $0.name == "error" }),
+              items.first(where:{ $0.name == "state" })?.value == state,
+              let code = items.first(where:{ $0.name == "code" })?.value?.nonempty else {
+            throw ChaoXiError.invalid("授权未完成或请求已失效。")
+        }
+        parts.query = nil
+        guard parts.string == redirect else { throw ChaoXiError.invalid("登录回调不匹配。") }
+        return code
+    }
+    static func allowsInference(_ scope: String?, refreshing: Bool) -> Bool {
+        guard let scope else { return refreshing }
+        let fields = Set(scope.split(separator:" "))
+        return fields.contains("resource.invoke") && fields.contains("chatgpt.tokens.use.direct")
+    }
+    struct Stream {
+        private var output = ""
+        private var size = 0
+        mutating func consume(_ line: String) throws -> String? {
+            size += line.utf8.count
+            guard size <= 4_000_000 else { throw ChaoXiError.invalid("模型回复过长。") }
+            guard line.hasPrefix("data:") else { return nil }
+            guard let event = try JSONSerialization.jsonObject(with:Data(line.dropFirst(5).utf8)) as? [String:Any] else {
+                throw ChaoXiError.invalid("回复事件格式不正确。")
+            }
+            switch event["type"] as? String {
+            case "response.output_text.delta": output += event["delta"] as? String ?? ""
+            case "response.completed":
+                guard !output.isEmpty else { throw ChaoXiError.invalid("未收到文字回复。") }
+                return output
+            case "response.failed","response.incomplete","error": throw ChaoXiError.invalid("本轮回复中断，请重试。")
+            default: break
+            }
+            return nil
+        }
+    }
+}

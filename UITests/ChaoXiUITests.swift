@@ -810,6 +810,60 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(find(app, "period.value").label, "••••")
     }
 
+    @MainActor func testAssistantExplicitSelectionAndDraftRecovery() {
+        let app = boot()
+        find(app, "add").press(forDuration: 0.6)
+        let field = find(app, "assistant.input")
+        field.tap()
+        field.typeText("StudioSyntheticTask；StudioSecondTask")
+        tap(app, "assistant.send")
+        XCTAssertFalse(find(app, "studio.accept").isEnabled)
+        tap(app, "studio.select.StudioSyntheticTask")
+        XCTAssertTrue(find(app, "studio.accept").isEnabled)
+        tap(app, "assistant.close")
+        find(app, "add").press(forDuration: 0.6)
+        XCTAssertTrue(find(app, "studio.accept").isEnabled)
+        tap(app, "studio.accept")
+        XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 3))
+        XCTAssertTrue(field.exists)
+        app.buttons["确认写入 1 项"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+    }
+
+    @MainActor func testStudioCardOrderKeepsSelectedIdentity() {
+        let app = boot()
+        find(app, "add").press(forDuration: 0.6)
+        let field = find(app, "assistant.input")
+        field.tap()
+        field.typeText("StudioFirst；StudioNext")
+        tap(app, "assistant.send")
+        tap(app, "studio.select.StudioFirst")
+        tap(app, "studio.up.StudioNext")
+        XCTAssertEqual(find(app, "studio.select.StudioFirst").label, "取消选择")
+        XCTAssertEqual(find(app, "studio.select.StudioNext").label, "选择")
+        XCTAssertTrue(find(app, "studio.up.StudioFirst").exists)
+        tap(app, "studio.accept")
+        XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 3))
+        XCTAssertTrue(field.exists)
+    }
+
+    @MainActor func testStudioFinancialReviewIsMandatory() {
+        let app = boot()
+        find(app, "add").press(forDuration: 0.6)
+        let field = find(app, "assistant.input")
+        field.tap()
+        field.typeText("记录现金分红")
+        tap(app, "assistant.send")
+        tap(app, "studio.select.分红")
+        XCTAssertFalse(find(app, "studio.accept").isEnabled)
+        tap(app, "studio.review.资金")
+        tap(app, "studio.accept")
+        XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 3))
+        app.buttons["确认写入 1 项"].tap()
+        XCTAssertTrue(field.exists)
+        XCTAssertTrue(find(app, "studio.accept").exists)
+    }
+
     @MainActor func testSAssistantTradeReviewDoesNotChangeManualDefault() {
         let app = boot()
         tap(app, "tab.journal")

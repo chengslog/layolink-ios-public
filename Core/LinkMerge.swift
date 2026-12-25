@@ -9,7 +9,7 @@ enum LinkMerge {
         "项目": ["headings groupOrder collapsedGroups goal", "areaId order"],
         "标签": ["parentId order"],
         "标的": ["code market currency status hidden endedAt"],
-        "记录": ["type stockId date price quantity fees priceCurrency feesCurrency exchangeRate connectChannel settlementStatus settlementDate actualTurnoverCny actualAmountCny feeSource tradeFx"]
+        "记录": ["layoAccount layoFillID type stockId date price quantity fees priceCurrency feesCurrency exchangeRate connectChannel settlementStatus settlementDate actualTurnoverCny actualAmountCny feeSource tradeFx"]
     ]
 
     static func independentCopy<T: Codable>(_ row: T) -> T? {
@@ -119,20 +119,39 @@ enum LinkMerge {
     struct Fill: Hashable {
         let market: String, code: String, side: String, date: String
         let price: Double, quantity: Double
+        let account: String, fillID: String
         init?(_ row: Record, _ stocks: [String: Company]) {
             guard let id = row.stockId, let side = row.type, ["buy", "sell"].contains(side),
                   let date = row.date, let price = row.price, price > 0,
                   let quantity = row.quantity, quantity > 0 else { return nil }
             market = stocks[id]?.market ?? ""
             code = stocks[id]?.code ?? id
+            account = row.tradingAccount
+            fillID = row.layoFillID?.trimmed ?? ""
             self.side = side
             self.date = String(date.prefix(10))
             self.price = price
             self.quantity = quantity
         }
-        var title: String { "\(code) · \(date) · \(side == "buy" ? "买入" : "卖出") \(quantity) × \(price)" }
+        var title: String { "\(account) · \(code) · \(date) · \(side == "buy" ? "买入" : "卖出") \(quantity) × \(price)" }
     }
 
+    // Identity is only partially known on older writers. Missing fields are
+    // never wildcards in Hashable equality. Compare candidate pairs explicitly.
+    static func incompletePair(_ a: Fill, _ b: Fill) -> Bool {
+        guard a.market == b.market, a.code == b.code, a.date == b.date,
+              a.account == b.account || a.account == LedgerAccount.legacy || b.account == LedgerAccount.legacy,
+              (a.account == LedgerAccount.legacy) != (b.account == LedgerAccount.legacy)
+                || a.fillID.isEmpty != b.fillID.isEmpty else { return false }
+        if !a.fillID.isEmpty && !b.fillID.isEmpty { return a.fillID == b.fillID }
+        return a.side == b.side && a.price == b.price && a.quantity == b.quantity
+    }
+    static func tradeLabel(_ r: Record) -> String {
+        let values = [r.tradingAccount, r.layoFillID ?? "无成交编号", r.displayDate,
+                      r.direction, TransactionForm.text(r.quantity) + " × " + TransactionForm.text(r.price),
+                      "费用 " + TransactionForm.text(r.fees),r.id]
+        return values.joined(separator:" · ")
+    }
     static func reviewTrades(_ base: Snapshot, _ local: Snapshot, _ remote: Snapshot, merged: inout Snapshot,
                              merge: inout Reconcile, frozen: inout Set<String>) {
         let known = Set(base.journal.entries.map(\.id))
@@ -142,6 +161,66 @@ enum LinkMerge {
         let others = Dictionary(uniqueKeysWithValues: remote.journal.stocks.map { ($0.id, $0) })
         var groups: [Fill: [Record]] = [:]
         var hide = Set<String>()
+        let originals = Dictionary(uniqueKeysWithValues:base.journal.entries.map { ($0.id,$0) })
+        let left = Dictionary(uniqueKeysWithValues:local.journal.entries.map { ($0.id,$0) })
+        let right = Dictionary(uniqueKeysWithValues:remote.journal.entries.map { ($0.id,$0) })
+        var available = Set(merged.journal.entries.map(\.id))
+        for i in merged.journal.entries.indices {
+            let row = merged.journal.entries[i]
+            guard row.isTrade, let a = left[row.id], let b = right[row.id] else { continue }
+            let prior = originals[row.id]
+            let lostAccount = (a.layoAccount == nil) != (b.layoAccount == nil) && (prior == nil || prior?.layoAccount != nil)
+            let lostNumber = (a.layoFillID == nil) != (b.layoFillID == nil) && (prior == nil || prior?.layoFillID != nil)
+            guard lostAccount || lostNumber else { continue }
+            let key = "记录|" + row.id
+            merge.conflicts.removeAll { $0.id == key }
+            // Never infer an account from free text or combine versions. A deficient
+            // side can only recover the complete prior version, explicitly labelled.
+            func candidate(_ r: Record) -> Record {
+                if (lostAccount && r.layoAccount == nil) || (lostNumber && r.layoFillID == nil) {
+                    return prior ?? (r == a ? b : a)
+                }
+                return r
+            }
+            let mine = candidate(a), theirs = candidate(b)
+            func label(_ value: Record, _ selected: Record) -> String {
+                value == selected ? tradeLabel(value) : "缺少账户或编号，改用完整版本 " + tradeLabel(selected)
+            }
+            if let answer = merge.answers[key] {
+                merged.journal.entries[i] = answer == .local ? mine : theirs
+                frozen.remove(key)
+            } else {
+                merge.conflicts.append(.init(id:key,title:"成交身份缺失 · " + row.headline,group:"成交身份",
+                    local:label(a,mine),remote:label(b,theirs),containsTrade:true))
+                frozen.insert(key)
+                merged.journal.entries[i] = a
+            }
+        }
+        let incoming = remote.journal.entries.compactMap { row -> (Record,Fill)? in
+            guard let key = Fill(row,others) else { return nil }
+            return (row,key)
+        }
+        let byDay = Dictionary(grouping:incoming,by:{ [$0.1.market,$0.1.code,$0.1.date] })
+        for row in local.journal.entries where available.contains(row.id) {
+            guard let mark = Fill(row,stocks) else { continue }
+            for (other,match) in byDay[[mark.market,mark.code,mark.date]] ?? [] {
+                guard available.contains(row.id), row.id != other.id, available.contains(other.id),
+                      (!here.contains(other.id) || !there.contains(row.id)),
+                      (!known.contains(row.id) || !known.contains(other.id)),
+                      incompletePair(mark,match) else { continue }
+                let key = "缺号|" + row.id + "|" + other.id
+                switch merge.answers[key] {
+                case .local: hide.insert(other.id); available.remove(other.id)
+                case .remote: hide.insert(row.id); available.remove(row.id)
+                case nil:
+                    merge.conflicts.append(.init(id:key,title:"账户或编号缺失 · " + mark.code + " · 同笔仅保留一版，若确为两笔请先补全标识",
+                        group:"成交身份",local:tradeLabel(row),remote:tradeLabel(other),containsTrade:true))
+                    frozen.insert("记录|" + row.id)
+                    frozen.insert("记录|" + other.id)
+                    if !here.contains(other.id) { hide.insert(other.id) }
+                }
+            }
+        }
         for row in remote.journal.entries {
             if let key = Fill(row, others) { groups[key, default: []].append(row) }
         }
