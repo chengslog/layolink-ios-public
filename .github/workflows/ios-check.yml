@@ -41,8 +41,8 @@ jobs:
   verify:
     if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
-    runs-on: macos-26
-    timeout-minutes: ${{ inputs.device_only && 12 || inputs.update_regression && 18 || 90 }}
+    runs-on: macos-26-intel
+    timeout-minutes: ${{ inputs.device_only && 12 || inputs.update_regression && 18 || 120 }}
     steps:
       - name: Check out the iPhone project
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -69,7 +69,7 @@ jobs:
           plutil -lint "$RUNNER_TEMP/Daily.unsigned.shortcut"
           shortcuts sign --help
       - name: Build and verify the selected iPhone target
-        timeout-minutes: ${{ inputs.device_only && 10 || inputs.update_regression && 16 || 85 }}
+        timeout-minutes: ${{ inputs.device_only && 10 || inputs.update_regression && 16 || 115 }}
         env:
           CHAOXI_DEVICE_ONLY: ${{ inputs.device_only && 'true' || 'false' }}
           CHAOXI_UPDATE_REGRESSION: ${{ inputs.update_regression && 'true' || 'false' }}
