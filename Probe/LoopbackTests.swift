@@ -2,6 +2,14 @@ import XCTest
 
 final class LoopbackTests:XCTestCase {
     @MainActor func observe(_ mode:String, seconds:Double) -> (String,String) {
+        if !mode.hasPrefix("session") {
+            // Separate cold Safari launch and first-run UI from the timed callback attempt.
+            let safari=XCUIApplication(bundleIdentifier:"com.apple.mobilesafari")
+            safari.activate()
+            let start=safari.buttons["Continue"].firstMatch
+            if start.waitForExistence(timeout:4) && start.isHittable { start.tap() }
+            XCUIDevice.shared.press(.home)
+        }
         let app=XCUIApplication()
         app.launchEnvironment["LAB_MODE"]=mode
         app.launchArguments=["-AppleLanguages","(en)","-AppleLocale","en_US"]
@@ -45,6 +53,16 @@ final class LoopbackTests:XCTestCase {
         app.terminate()
         return (outcome,events)
     }
+    @MainActor func testSessionCancellation() {
+        let (status,events)=observe("session-cancel",seconds:5)
+        XCTAssertEqual(status,"cancelled")
+        XCTAssertTrue(events.contains("browser-get") && events.contains("closed") && !events.contains("callback"))
+    }
+    @MainActor func testSessionExpiry() {
+        let (status,events)=observe("session-timeout",seconds:17)
+        XCTAssertEqual(status,"expired")
+        XCTAssertTrue(events.contains("browser-get") && events.contains("closed") && !events.contains("callback"))
+    }
     @MainActor func testExternalSafari() {
         let (status,events)=observe("fast",seconds:4)
         XCTAssertTrue(events.contains("browser-get"))
@@ -69,8 +87,8 @@ final class LoopbackTests:XCTestCase {
     @MainActor func testDelayedObservation() {
         let (status,events)=observe("delayed",seconds:17)
         XCTAssertTrue(events.contains("browser-get"))
-        if status=="received" { XCTAssertTrue(events.contains("callback closed")) }
-        else { print("LAB delayed return not proven") }
+        XCTAssertEqual(status,"received")
+        XCTAssertTrue(events.contains("callback closed"))
     }
     @MainActor func testLongSystemSession() {
         let (status,events)=observe("session-delay",seconds:18)

@@ -72,7 +72,7 @@ import CryptoKit
     }
     func open() {
         events.append("listening")
-        let limit = mode == "timeout" ? 5.0 : 35.0
+        let limit = mode == "timeout" ? 5.0 : (mode == "session-timeout" ? 15.0 : 75.0)
         deadline = Date().addingTimeInterval(limit)
         DispatchQueue.main.asyncAfter(deadline:.now()+limit) { self.end("expired") }
         let url = URL(string:"http://127.0.0.1:" + port + "/fixture/" + nonce + "/" + challenge)!
@@ -118,8 +118,11 @@ import CryptoKit
         let callback = redirect + "?state=" + state + "&code=" + code
         if path == "/fixture/" + nonce + "/" + challenge {
             events.append("browser-get")
-            if mode == "timeout" || mode == "cancel" {
+            if mode.hasSuffix("timeout") || mode.hasSuffix("cancel") {
                 reply(c,"200 OK","Synthetic wait")
+                if mode == "session-cancel" {
+                    DispatchQueue.main.asyncAfter(deadline:.now()+1) { self.end("cancelled") }
+                }
             } else if mode == "delayed" || mode == "session-delay" {
                 reply(c,"200 OK","<meta http-equiv='refresh' content='12;url=" + callback.replacingOccurrences(of:"&",with:"&amp;") + "'>Synthetic delay")
             } else {
