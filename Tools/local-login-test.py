@@ -58,6 +58,15 @@ def prepare(out):
 
 def package(app,out):
     info=plistlib.loads((app/'Info.plist').read_bytes())
+    # Generated Info.plist uses PRODUCT_NAME (ChaoXi) as the short name.
+    # Normalize only this field in the unsigned isolated product before archiving it.
+    require(not (app/'_CodeSignature').exists() and not (app/'embedded.mobileprovision').exists()
+            and info.get('CFBundleIdentifier')==bundle and info.get('CFBundleDisplayName')==name
+            and info.get('SIWCLocalTest') is True,'Check the unsigned test target and local-client flag')
+    if info['CFBundleName']=='ChaoXi':
+        info['CFBundleName']=name
+        (app/'Info.plist').write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_BINARY))
+        info=plistlib.loads((app/'Info.plist').read_bytes())
     require(info['CFBundleIdentifier']==bundle and info['CFBundleDisplayName']==name and
             info['CFBundleName']==name and info['SIWCLocalTest'] is True and info['CFBundleSupportedPlatforms']==['iPhoneOS']
             and info['DTSDKName'].startswith('iphoneos26.') and info['CFBundleExecutable']=='ChaoXi',
