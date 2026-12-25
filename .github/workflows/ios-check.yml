@@ -2,26 +2,27 @@ name: LayoLink iPhone 构建与测试
 on:
   workflow_dispatch:
     inputs:
-      quick_check:
-        description: Linux only - check icons, helpers and Swift syntax (no IPA or UI tests, overrides all other options)
-        required: false
+      mode:
+        description: quick = Linux checks, package = IPA, regression = all tests without IPA, full = both, targeted = focused UI
+        required: true
+        type: choice
+        default: quick
+        options: [quick, package, regression, full, targeted]
+      intel:
+        description: Use the standard Intel runner only if the default Mac pool is unavailable
         type: boolean
         default: false
-      device_only:
-        description: Build and validate only the unsigned iPhone package
-        required: false
-        type: boolean
-        default: false
-      update_regression:
-        description: Targeted UI tests
-        type: boolean
-        default: false
+run-name: iOS ${{ inputs.mode }} · ${{ github.ref_name }}
+concurrency:
+  group: ios-${{ github.ref }}-${{ github.sha }}-${{ inputs.mode }}
+  queue: max
+  cancel-in-progress: false
 permissions:
   contents: read
 
 jobs:
   quick:
-    if: inputs.quick_check && github.event.repository.visibility == 'public'
+    if: inputs.mode == 'quick' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -37,19 +38,22 @@ jobs:
           swiftc -frontend -parse -target arm64-apple-ios17.0 Core/*.swift App/*.swift
           swiftc -frontend -parse -target arm64-apple-ios17.0 UITests/*.swift
           swiftc -frontend -parse Validation/main.swift
+          swiftc -frontend -parse Validation/LocalAuthFlow.swift
+          bash -n Tools/check-mac.sh
+          python3 -B Tools/check-modes.py
 
   verify:
-    if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' }}
+    if: ${{ contains(fromJSON('["package","regression","full","targeted"]'), inputs.mode) && github.event.repository.visibility == 'public' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
-    runs-on: macos-26
-    timeout-minutes: ${{ inputs.device_only && 12 || inputs.update_regression && 25 || 150 }}
+    runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: ${{ inputs.mode == 'package' && 12 || inputs.mode == 'targeted' && 25 || 150 }}
     steps:
       - name: Check out the iPhone project
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Read the previous public iPhone release for the synthetic in-place upgrade
-        if: ${{ !inputs.device_only && !inputs.update_regression }}
+        if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -68,34 +72,37 @@ jobs:
           python3 -B Tools/refresh-shortcut.py "$RUNNER_TEMP/Daily.unsigned.shortcut"
           plutil -lint "$RUNNER_TEMP/Daily.unsigned.shortcut"
           shortcuts sign --help
-      - name: Compile the standard iPhone target and verify domain, protocol and signing checks
-        timeout-minutes: ${{ inputs.device_only && 10 || inputs.update_regression && 23 || 30 }}
+      - name: Verify the selected iPhone build or regression prerequisites
+        timeout-minutes: ${{ inputs.mode == 'package' && 10 || inputs.mode == 'targeted' && 23 || 30 }}
         env:
-          CHAOXI_DEVICE_ONLY: ${{ inputs.device_only && 'true' || 'false' }}
-          CHAOXI_UPDATE_REGRESSION: ${{ inputs.update_regression && 'true' || 'false' }}
+          CHAOXI_SKIP_PACKAGE: ${{ (inputs.mode == 'regression' || inputs.mode == 'targeted') && 'true' || 'false' }}
+          CHAOXI_DEVICE_ONLY: ${{ inputs.mode == 'package' && 'true' || 'false' }}
+          CHAOXI_UPDATE_REGRESSION: ${{ inputs.mode == 'targeted' && 'true' || 'false' }}
         run: |
           phase=core
           if [[ "$CHAOXI_UPDATE_REGRESSION" == true ]]; then phase=all; fi
           bash Tools/check-mac.sh "$RUNNER_TEMP/check" "$phase"
       - name: Verify the unsigned package and enforce a 20 MiB limit
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
         run: |
           package="$RUNNER_TEMP/check/evidence/LayoLink-unsigned.ipa"
           unzip -tq "$package"
           shasum -a 256 "$package"
           stat -f '%z bytes' "$package"
           test "$(stat -f '%z' "$package")" -le 20971520
-      - name: Install build 41, upgrade to 42 in place and verify the reopened archive and keychain
-        if: ${{ !inputs.device_only && !inputs.update_regression }}
-        timeout-minutes: 25
-        run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
-      - name: Run every UI test on a second clean simulator including sign-in and all assistant flows
-        if: ${{ !inputs.device_only && !inputs.update_regression }}
-        timeout-minutes: 95
-        run: bash Tools/check-mac.sh "$RUNNER_TEMP/ui" ui
       - name: Save only the validated unsigned device package
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: LayoLink-unsigned
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
+      - name: Install build 41, upgrade to 42 in place and verify the reopened archive and keychain
+        if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
+        timeout-minutes: 25
+        run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
+      - name: Run every UI test on a second clean simulator including sign-in and all assistant flows
+        if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
+        timeout-minutes: 95
+        run: bash Tools/check-mac.sh "$RUNNER_TEMP/ui" ui

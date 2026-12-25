@@ -91,7 +91,7 @@ node Tools/interop.cjs send "$out/interop"
 CHAOXI_INTEROP="$out/interop" "$out/validate" "$PWD" | tee "$out/evidence/domain.txt"
 node Tools/interop.cjs receive "$out/interop" | tee "$out/evidence/interop.txt"
 
-build_device || exit 1
+if [[ "${CHAOXI_SKIP_PACKAGE:-false}" != true ]]; then build_device || exit 1; fi
 if [[ "$phase" == core ]]; then exit 0; fi
 fi
 # Use a distinct disposable device for each simulator pass.
