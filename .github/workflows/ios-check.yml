@@ -84,13 +84,13 @@ jobs:
 
   observe:
     if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/siwc-loopback-lab-208dd71d'
-    runs-on: macos-26-intel
-    timeout-minutes: 20
+    runs-on: macos-26
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Test local Safari redirects with synthetic data only
+      - name: Build the synthetic simulator fixture
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -100,12 +100,25 @@ jobs:
           read -r kind runtime <<< "$pair"
           echo "$kind $runtime"
           device="$(xcrun simctl create "LoopbackTest-$$" "$kind" "$runtime")"
-          trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
-          xcrun simctl bootstatus "$device" -b
+          echo "device=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
           cd "$RUNNER_TEMP/probe"
           xcodebuild -quiet -project LoopbackLab.xcodeproj -scheme LoopbackLab -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/derived" build-for-testing
+      - name: Start the disposable simulator
+        timeout-minutes: 6
+        run: xcrun simctl bootstatus "$device" -b
+      - name: Observe Safari and session callbacks
+        timeout-minutes: 12
+        run: |
+          cd "$RUNNER_TEMP/probe"
           xcodebuild -project LoopbackLab.xcodeproj -scheme LoopbackLab -configuration Debug \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/derived" test-without-building
+      - name: Shut down only the test simulator
+        if: always() && env.device != ''
+        timeout-minutes: 1
+        run: |
+          xcrun simctl shutdown "$device" || true
+          xcrun simctl delete "$device" || true
