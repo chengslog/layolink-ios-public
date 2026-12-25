@@ -30,6 +30,9 @@ check_project() (
   plutil -convert json -o "$out/project.json" ChaoXi.xcodeproj/project.pbxproj || exit 1
   python3 -B Tools/verify-project.py "$out/project.json" | tee "$out/evidence/project.txt"
 )
+phase="${2:-all}"
+common=(-project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug)
+if [[ "$phase" == all || "$phase" == core ]]; then
 check_project || exit 1
 for target in ChaoXi StudioShare; do
   expected=Share/Inbox.entitlements
@@ -42,7 +45,6 @@ done
 python3 -B Tools/check-public.py
 python3 -B Tools/check-appearance.py
 python3 -B Tools/test-helpers.py
-common=(-project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug)
 build_device() {
   local app="$out/device/Build/Products/Debug-iphoneos/ChaoXi.app"
   xcodebuild "${common[@]}" -destination 'generic/platform=iOS' \
@@ -89,7 +91,10 @@ node Tools/interop.cjs send "$out/interop"
 CHAOXI_INTEROP="$out/interop" "$out/validate" "$PWD" | tee "$out/evidence/domain.txt"
 node Tools/interop.cjs receive "$out/interop" | tee "$out/evidence/interop.txt"
 
-# Compile the iPhone build without an Apple account or developer certificate.
+build_device || exit 1
+if [[ "$phase" == core ]]; then exit 0; fi
+fi
+# Use a distinct disposable device for each simulator pass.
 pair="$(xcrun simctl list -j | python3 -B Tools/simulator.py)"
 read -r kind runtime <<< "$pair"
 echo "$kind $runtime" | tee "$out/evidence/runtime.txt"
@@ -105,10 +110,10 @@ cleanup() {
 trap cleanup EXIT
 xcrun simctl boot "$device"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryLevel 100 --batteryState charged --wifiBars 3 --cellularBars 4 || true
-build_device || exit 1
 xcrun simctl bootstatus "$device" -b
-if [[ "${GITHUB_ACTIONS:-false}" == true && "${CHAOXI_UPDATE_REGRESSION:-false}" != true ]]; then
+if [[ "$phase" == upgrade ]]; then
   python3 -B Tools/upgrade-simulator.py "$device" "$out"
+  exit 0
 fi
 # Reuse only this run's test build, with the same scheme, SDK and destination.
 simulator=("${common[@]}" -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$out/simulator")
