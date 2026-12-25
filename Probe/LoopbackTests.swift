@@ -8,7 +8,7 @@ final class LoopbackTests:XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout:8))
         app.buttons["Start"].tap()
-        if mode == "session" {
+        if mode.hasPrefix("session") {
             let spring=XCUIApplication(bundleIdentifier:"com.apple.springboard")
             let allow=spring.alerts.buttons["Continue"].firstMatch
             if allow.waitForExistence(timeout:3) { allow.tap() }
@@ -22,10 +22,16 @@ final class LoopbackTests:XCTestCase {
             }
         }
         Thread.sleep(forTimeInterval:seconds)
-        app.activate()
+        if !mode.hasPrefix("session") {
+            XCUIDevice.shared.press(.home)
+            app.activate()
+        }
         if mode=="cancel" { app.buttons["Cancel"].tap() }
         Thread.sleep(forTimeInterval:1.5)
-        let outcome=app.staticTexts["result"].label
+        let result=app.staticTexts["result"]
+        let completed = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label != %@", "pending"),object:result)
+        _ = XCTWaiter.wait(for:[completed],timeout:12)
+        let outcome=result.label
         let events=app.staticTexts["events"].label
         print("LAB \(mode) outcome=\(outcome) events=\(events)")
         if outcome=="pending" && app.buttons["Cancel"].isHittable { app.buttons["Cancel"].tap() }
@@ -59,9 +65,14 @@ final class LoopbackTests:XCTestCase {
         if status=="received" { XCTAssertTrue(events.contains("callback closed")) }
         else { print("LAB delayed return not proven") }
     }
+    @MainActor func testLongSystemSession() {
+        let (status,events)=observe("session-delay",seconds:18)
+        XCTAssertEqual(status,"received")
+        XCTAssertTrue(events.contains("browser-get") && events.contains("callback closed"))
+    }
     @MainActor func testSystemSessionObservation() {
         let (status,events)=observe("session",seconds:5)
-        if status=="received" { XCTAssertTrue(events.contains("browser-get") && events.contains("callback closed")) }
-        else { print("LAB auth session return not proven") }
+        XCTAssertEqual(status,"received")
+        XCTAssertTrue(events.contains("browser-get") && events.contains("callback closed"))
     }
 }

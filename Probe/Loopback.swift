@@ -76,7 +76,7 @@ import CryptoKit
         deadline = Date().addingTimeInterval(limit)
         DispatchQueue.main.asyncAfter(deadline:.now()+limit) { self.end("expired") }
         let url = URL(string:"http://127.0.0.1:" + port + "/fixture/" + nonce + "/" + challenge)!
-        if mode == "session" {
+        if mode.hasPrefix("session") {
             let browser = ASWebAuthenticationSession(url:url,callbackURLScheme:nil) { [weak self] _,_ in
                 Task { @MainActor in self?.end("browser-closed") }
             }
@@ -120,7 +120,7 @@ import CryptoKit
             events.append("browser-get")
             if mode == "timeout" || mode == "cancel" {
                 reply(c,"200 OK","Synthetic wait")
-            } else if mode == "delayed" {
+            } else if mode == "delayed" || mode == "session-delay" {
                 reply(c,"200 OK","<meta http-equiv='refresh' content='12;url=" + callback.replacingOccurrences(of:"&",with:"&amp;") + "'>Synthetic delay")
             } else {
                 let target = mode == "bad-state" ? callback + "&state=wrong" : callback
