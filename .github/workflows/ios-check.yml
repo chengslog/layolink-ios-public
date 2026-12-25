@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   quick:
-    if: inputs.quick_check && github.event.repository.visibility == 'public'
+    if: inputs.quick_check && github.event.repository.visibility == 'public' && github.ref != 'refs/heads/siwc-loopback-lab-208dd71d'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -39,7 +39,7 @@ jobs:
           swiftc -frontend -parse Validation/main.swift
 
   verify:
-    if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' }}
+    if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' && github.ref != 'refs/heads/siwc-loopback-lab-208dd71d' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
     runs-on: macos-26
     timeout-minutes: ${{ inputs.device_only && 12 || inputs.update_regression && 18 || 90 }}
@@ -81,3 +81,31 @@ jobs:
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
+
+  observe:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/siwc-loopback-lab-208dd71d'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test local Safari redirects with synthetic data only
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          [[ "$(xcrun --sdk iphonesimulator --show-sdk-version)" == 26.* ]]
+          python3 -B Probe/project.py "$RUNNER_TEMP/probe"
+          pair="$(xcrun simctl list -j | python3 -B Tools/simulator.py)"
+          read -r kind runtime <<< "$pair"
+          echo "$kind $runtime"
+          device="$(xcrun simctl create "LoopbackTest-$$" "$kind" "$runtime")"
+          trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          cd "$RUNNER_TEMP/probe"
+          xcodebuild -quiet -project LoopbackLab.xcodeproj -scheme LoopbackLab -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/derived" build-for-testing
+          xcodebuild -project LoopbackLab.xcodeproj -scheme LoopbackLab -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/derived" test-without-building

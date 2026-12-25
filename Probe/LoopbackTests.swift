@@ -1,0 +1,67 @@
+import XCTest
+
+final class LoopbackTests:XCTestCase {
+    @MainActor func observe(_ mode:String, seconds:Double) -> (String,String) {
+        let app=XCUIApplication()
+        app.launchEnvironment["LAB_MODE"]=mode
+        app.launchArguments=["-AppleLanguages","(en)","-AppleLocale","en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout:8))
+        app.buttons["Start"].tap()
+        if mode == "session" {
+            let spring=XCUIApplication(bundleIdentifier:"com.apple.springboard")
+            let allow=spring.alerts.buttons["Continue"].firstMatch
+            if allow.waitForExistence(timeout:3) { allow.tap() }
+            else if app.alerts.buttons["Continue"].firstMatch.exists { app.alerts.buttons["Continue"].firstMatch.tap() }
+        } else {
+            let safari=XCUIApplication(bundleIdentifier:"com.apple.mobilesafari")
+            if safari.wait(for:.runningForeground,timeout:4) {
+                print("LAB \(mode) system Safari foreground")
+                let start=safari.buttons["Continue"].firstMatch
+                if start.exists && start.isHittable { start.tap() }
+            }
+        }
+        Thread.sleep(forTimeInterval:seconds)
+        app.activate()
+        if mode=="cancel" { app.buttons["Cancel"].tap() }
+        Thread.sleep(forTimeInterval:1.5)
+        let outcome=app.staticTexts["result"].label
+        let events=app.staticTexts["events"].label
+        print("LAB \(mode) outcome=\(outcome) events=\(events)")
+        if outcome=="pending" && app.buttons["Cancel"].isHittable { app.buttons["Cancel"].tap() }
+        app.terminate()
+        return (outcome,events)
+    }
+    @MainActor func testExternalSafari() {
+        let (status,events)=observe("fast",seconds:4)
+        XCTAssertTrue(events.contains("browser-get"))
+        XCTAssertTrue(events.contains("callback closed"))
+        XCTAssertEqual(status,"received")
+    }
+    @MainActor func testCancel() {
+        let (status,events)=observe("cancel",seconds:3)
+        XCTAssertEqual(status,"cancelled")
+        XCTAssertTrue(events.contains("browser-get") && events.contains("closed") && !events.contains("callback"))
+    }
+    @MainActor func testTimeout() {
+        let (status,events)=observe("timeout",seconds:8)
+        XCTAssertEqual(status,"expired")
+        XCTAssertTrue(events.contains("browser-get") && events.contains("closed") && !events.contains("callback"))
+    }
+    @MainActor func testRejectDuplicateState() {
+        let (status,events)=observe("bad-state",seconds:4)
+        XCTAssertEqual(status,"rejected")
+        XCTAssertTrue(events.contains("browser-get") && !events.contains("callback"))
+    }
+    @MainActor func testDelayedObservation() {
+        let (status,events)=observe("delayed",seconds:17)
+        XCTAssertTrue(events.contains("browser-get"))
+        if status=="received" { XCTAssertTrue(events.contains("callback closed")) }
+        else { print("LAB delayed return not proven") }
+    }
+    @MainActor func testSystemSessionObservation() {
+        let (status,events)=observe("session",seconds:5)
+        if status=="received" { XCTAssertTrue(events.contains("browser-get") && events.contains("callback closed")) }
+        else { print("LAB auth session return not proven") }
+    }
+}
