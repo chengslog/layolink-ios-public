@@ -23,8 +23,15 @@ final class LoopbackTests:XCTestCase {
         }
         Thread.sleep(forTimeInterval:seconds)
         if !mode.hasPrefix("session") {
+            let spring = XCUIApplication(bundleIdentifier:"com.apple.springboard")
             XCUIDevice.shared.press(.home)
-            app.activate()
+            let icon = spring.icons["LoopbackLab"].firstMatch
+            if icon.waitForExistence(timeout:5) && icon.isHittable {
+                icon.tap()
+                XCTAssertTrue(app.wait(for:.runningForeground,timeout:15))
+            } else {
+                app.activate()
+            }
         }
         if mode=="cancel" { app.buttons["Cancel"].tap() }
         Thread.sleep(forTimeInterval:1.5)
