@@ -8,10 +8,7 @@ private extension Data {
         base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
-    init?(url64: String) {
-        let s = url64.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        self.init(base64Encoded: s + String(repeating: "=", count: (4 - s.count % 4) % 4))
-    }
+
 }
 
 @MainActor final class PlanSession: NSObject, ASWebAuthenticationPresentationContextProviding {
@@ -24,6 +21,8 @@ private extension Data {
     private struct Ticket: Codable {
         var client, subject, access, refresh, label: String
         var expires: Date
+        var scopes, identityToken, hostID: String?
+        var signedOut: Bool?
     }
     private var clientID: String? {
         guard #available(iOS 17.4, *),
@@ -32,8 +31,25 @@ private extension Data {
               PlanProtocol.registered(client:client,redirect:redirect) != nil else { return nil }
         return client
     }
-    var configured: Bool { clientID != nil }
+    var localBuild: Bool {
+        Bundle.main.infoDictionary?["SIWCLocalTest"] as? Bool == true &&
+        Bundle.main.bundleIdentifier?.contains("org.layolinklab.personal") == true
+    }
+    var configured: Bool { localBuild || clientID != nil }
+    private func localTicket() throws -> Ticket? {
+        let text = try Secret.planSession.read()
+        guard !text.isEmpty else { return nil }
+        let ticket = try JSONDecoder().decode(Ticket.self, from:Data(text.utf8))
+        let host = try Secret.localHost.read()
+        guard !host.isEmpty, ticket.hostID == host, LocalAuthorization.validID(ticket.client),
+              !ticket.subject.isEmpty, ticket.access.isEmpty || PlanProtocol.allowsInference(ticket.scopes,refreshing:false) else { throw invalid }
+        return ticket
+    }
     private func load() throws -> Ticket {
+        if localBuild {
+            guard let current = try localTicket() else { throw invalid }
+            return current
+        }
         guard let client = clientID else {
             throw ChaoXiError.invalid("此构建或系统无法登录 ChatGPT。请在助手服务中选择本机整理。")
         }
@@ -41,12 +57,18 @@ private extension Data {
         guard let ticket = try? JSONDecoder().decode(Ticket.self, from: bytes), ticket.client == client else { throw invalid }
         return ticket
     }
+    var needsConsent: Bool {
+        guard localBuild, let ticket = try? load(), ticket.signedOut != true else { return false }
+        return !PlanProtocol.allowsInference(ticket.scopes,refreshing:false)
+    }
     var hasSession: Bool {
         guard let ticket = try? load() else { return false }
         return !ticket.subject.isEmpty && !ticket.access.isEmpty
     }
     var status: String {
         guard let t = try? load() else { return "未登录" }
+        if t.signedOut == true { return "已退出，可重新登录" }
+        if needsConsent { return t.label + " · 未授权套餐" }
         if t.access.isEmpty { return t.label + " · 请重新登录" }
         return t.label + (t.expires <= Date() ? " · 需刷新" : " · 已授权")
     }
@@ -79,40 +101,59 @@ private extension Data {
         return object
     }
     private func verify(_ jwt: String, nonce: String, client: String, keys: String) async throws -> (String,String) {
-        let parts = jwt.components(separatedBy: ".")
-        guard parts.count == 3, let header = Data(url64: parts[0]), let payload = Data(url64: parts[1]),
-              let signature = Data(url64: parts[2]),
-              let fields = try JSONSerialization.jsonObject(with: header) as? [String:Any],
-              fields["alg"] as? String == "RS256", let kid = fields["kid"] as? String,
-              let jwks = try await request(keys)["keys"] as? [[String:Any]],
-              let jwk = jwks.first(where: { $0["kid"] as? String == kid && $0["kty"] as? String == "RSA" }),
-              let n = jwk["n"] as? String, let e = jwk["e"] as? String,
-              let modulus = Data(url64: n), (256...1024).contains(modulus.count),
-              let exponent = Data(url64: e), (1...8).contains(exponent.count) else { throw invalid }
-        func der(_ tag: UInt8, _ bytes: Data) -> Data {
-            let body = tag == 2 && (bytes.first ?? 0) >= 128 ? Data([0]) + bytes : bytes
-            let count = body.count
-            let length = count < 128 ? Data([UInt8(count)]) : count < 256
-                ? Data([129, UInt8(count)]) : Data([130, UInt8(count / 256), UInt8(count % 256)])
-            return Data([tag]) + length + body
-        }
-        let attrs = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeyClass as String: kSecAttrKeyClassPublic]
-        guard let key = SecKeyCreateWithData(der(48, der(2, modulus) + der(2, exponent)) as CFData, attrs as CFDictionary, nil),
-              SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256,
-                  Data((parts[0] + "." + parts[1]).utf8) as CFData, signature as CFData, nil),
-              let claims = try JSONSerialization.jsonObject(with: payload) as? [String:Any],
-              claims["iss"] as? String == issuer, claims["aud"] as? String == client,
-              claims["nonce"] as? String == nonce,
-              let exp = claims["exp"] as? Double, exp > Date().timeIntervalSince1970,
-              let sub = claims["sub"] as? String, !sub.isEmpty else { throw invalid }
-        return (sub, claims["email"] as? String ?? "ChatGPT")
+        guard let jwks = try await request(keys)["keys"] as? [[String:Any]] else { throw invalid }
+        return try PlanIdentity.verify(jwt,nonce:nonce,client:client,issuer:issuer,jwks:jwks)
     }
     private func discovery() async throws -> [String:Any] {
         let doc = try await request(issuer + "/.well-known/openid-configuration")
         guard doc["issuer"] as? String == issuer else { throw invalid }
         return doc
     }
+    private func registerLocal() async throws {
+        #if targetEnvironment(simulator)
+        let synthetic = LocalAuthorization(previous:nil, hostID:"urn:uuid:"+UUID().uuidString)
+        let returned = try await LocalBrowser(synthetic).run(self)
+        guard returned.form["code"] == "fixture", returned.client == "synthetic_client" else { throw invalid }
+        throw ChaoXiError.invalid("模拟回跳已完成，未登录真实账号。")
+        #else
+        guard !changing else { throw invalid }
+        changing = true
+        defer { changing = false }
+        let old = try localTicket()
+        var host = try Secret.localHost.read()
+        if host.isEmpty {
+            host = "urn:uuid:" + UUID().uuidString.lowercased()
+            try Secret.localHost.save(host)
+        }
+        let pendingID = try Secret.localRegistration.read().nonempty
+        let attempt = LocalAuthorization(previous:old?.client ?? pendingID,hostID:host,consent:needsConsent)
+        let returned = try await LocalBrowser(attempt).run(self)
+        try Task.checkCancellation()
+        guard attempt.live else { throw URLError(.timedOut) }
+        if old == nil { try Secret.localRegistration.save(returned.client) }
+        let result = try await request(LocalAuthorization.tokenURL, form:returned.form)
+        guard let jwt = result["id_token"] as? String,
+              (result["token_type"] as? String)?.lowercased() == "bearer" else { throw invalid }
+        let (subject,label) = try await verify(jwt,nonce:attempt.nonce,client:returned.client,keys:LocalAuthorization.keys)
+        guard old == nil || (old?.subject == subject && old?.client == returned.client) else {
+            throw ChaoXiError.invalid("与已登记账号不符。未替换本机授权。")
+        }
+        try Task.checkCancellation()
+        var ticket = Ticket(client:returned.client,subject:subject,access:"",refresh:"",label:label,
+                            expires:Date(),identityToken:jwt,hostID:host)
+        if !PlanProtocol.allowsInference(result["scope"] as? String,refreshing:false) {
+            ticket.scopes = result["scope"] as? String
+            ticket.refresh = result["refresh_token"] as? String ?? ""
+            try Secret.planSession.save(String(decoding:try JSONEncoder().encode(ticket),as:UTF8.self))
+            try Secret.localRegistration.save("")
+            throw ChaoXiError.invalid("已验证身份，但尚未授权套餐。可在助手服务中点「授权 ChatGPT 套餐」。")
+        }
+        _ = try store(result,ticket:ticket)
+        try Secret.localRegistration.save("")
+        #endif
+    }
     func login() async throws {
+        if localBuild { try await registerLocal(); return }
         guard #available(iOS 17.4, *), !changing,
               let client = clientID,
               let redirect = Bundle.main.infoDictionary?["SIWCCallback"] as? String,
@@ -154,6 +195,12 @@ private extension Data {
         guard PlanProtocol.allowsInference(response["scope"] as? String,refreshing:!ticket.refresh.isEmpty),
               let access = response["access_token"] as? String, !access.isEmpty,
               let ttl = response["expires_in"] as? Double, ttl > 0 else { throw invalid }
+        if localBuild {
+            guard let rotated = (response["refresh_token"] as? String)?.nonempty,
+                  rotated != ticket.refresh else { throw invalid }
+            next.scopes = response["scope"] as? String ?? ticket.scopes
+            guard PlanProtocol.allowsInference(next.scopes, refreshing:false) else { throw invalid }
+        }
         next.access = access
         next.refresh = response["refresh_token"] as? String ?? ticket.refresh
         guard !next.refresh.isEmpty else { throw invalid }
@@ -187,8 +234,21 @@ private extension Data {
         defer { changing = false }
         if !localOnly {
             let t = try load()
-            guard let endpoint = try await discovery()["revocation_endpoint"] as? String else { throw invalid }
+            guard !t.refresh.isEmpty, let endpoint = try await discovery()["revocation_endpoint"] as? String else { throw invalid }
             _ = try await request(endpoint, form:["token":t.refresh, "token_type_hint":"refresh_token", "client_id":t.client])
+        }
+        if localBuild {
+            try Secret.localRegistration.save("")
+            if !localOnly {
+                var saved = try load()
+                saved.access = ""
+                saved.refresh = ""
+                saved.identityToken = nil
+                saved.label = ""
+                saved.signedOut = true
+                try Secret.planSession.save(String(decoding:try JSONEncoder().encode(saved),as:UTF8.self))
+                return
+            }
         }
         try Secret.planSession.save("")
     }

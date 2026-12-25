@@ -41,6 +41,10 @@ final class HTTPSClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
     func perform(_ request: URLRequest, limit: Int = 2_000_000) async throws -> HTTPResult {
         guard request.url?.scheme?.lowercased() == "https" else { throw ChaoXiError.invalid("需要安全连接。") }
+        if Bundle.main.infoDictionary?["SIWCLocalTest"] as? Bool == true {
+            guard let host=request.url?.host, ["auth.openai.com","api.openai.com"].contains(host),
+                  request.url?.port == nil else { throw ChaoXiError.invalid("隔离测试版已禁用同步和第三方服务。") }
+        }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil

@@ -38,6 +38,7 @@ struct ShareInbox {
     var directory: URL
     #if os(iOS)
     static func shared() throws -> ShareInbox {
+        guard Bundle.main.infoDictionary?["SIWCLocalTest"] as? Bool != true else { throw SharedCapture.Invalid.group }
         if Bundle.main.bundleURL.pathExtension != "appex" {
             guard let plugins = Bundle.main.builtInPlugInsURL,
                   FileManager.default.fileExists(atPath:plugins.appendingPathComponent("StudioShare.appex").path)

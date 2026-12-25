@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   quick:
-    if: inputs.quick_check && github.event.repository.visibility == 'public'
+    if: inputs.quick_check && github.event.repository.visibility == 'public' && github.ref != 'refs/heads/siwc-local-test-208dd71d'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -39,7 +39,7 @@ jobs:
           swiftc -frontend -parse Validation/main.swift
 
   verify:
-    if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' }}
+    if: ${{ !inputs.quick_check && github.event.repository.visibility == 'public' && github.ref != 'refs/heads/siwc-local-test-208dd71d' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
     runs-on: macos-26
     timeout-minutes: ${{ inputs.device_only && 12 || inputs.update_regression && 18 || 90 }}
@@ -79,5 +79,72 @@ jobs:
         with:
           name: LayoLink-unsigned
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 1
+
+  personal:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/siwc-local-test-208dd71d'
+    runs-on: macos-26
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate the local client against synthetic identity and model fixtures
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 26.* ]]
+          python3 -B Tools/check-public.py
+          python3 -B Tools/local-login-test.py "$RUNNER_TEMP/local-test"
+          xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -parse-as-library -num-threads 3 \
+            -target "$(uname -m)-apple-macosx14.0" Core/*.swift Validation/LocalAuthFlow.swift -o "$RUNNER_TEMP/LocalAuthFlow"
+          "$RUNNER_TEMP/LocalAuthFlow"
+      - name: Build unsigned isolated test client
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/local-test"
+          xcodebuild -quiet -project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" \
+            ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          python3 "$GITHUB_WORKSPACE/Tools/local-login-test.py" \
+            "$RUNNER_TEMP/device/Build/Products/Debug-iphoneos/ChaoXi.app" "$RUNNER_TEMP/PersonalTest.ipa"
+      - name: Build for a disposable iOS simulator
+        run: |
+          set -euo pipefail
+          pair="$(xcrun simctl list -j | python3 -B Tools/simulator.py)"
+          read -r kind runtime <<< "$pair"
+          echo "$kind $runtime"
+          device="$(xcrun simctl create "PersonalTest-$$" "$kind" "$runtime")"
+          echo "device=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          cd "$RUNNER_TEMP/local-test"
+          xcodebuild -quiet -project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/derived" build-for-testing
+          xcrun simctl bootstatus "$device" -b
+      - name: Exercise real settings entry and local callback without external authentication
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/local-test"
+          tests=()
+          for method in testLocalAuthorizationEntry testStudioSingleTaskEditAndUndo testStudioFullScreenMixedReview; do
+            tests+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$method")
+          done
+          xcodebuild -project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/derived" "${tests[@]}" test-without-building | tee "$RUNNER_TEMP/simulator.log"
+          python3 "$GITHUB_WORKSPACE/Tools/check-results.py" "$RUNNER_TEMP" "${tests[@]}"
+      - name: Shut down the isolated simulator
+        if: always() && env.device != ''
+        timeout-minutes: 1
+        run: |
+          xcrun simctl shutdown "$device" || true
+          xcrun simctl delete "$device" || true
+      - name: Hold the verified unsigned test IPA for one day
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: PersonalTest-unsigned
+          path: ${{ runner.temp }}/PersonalTest.ipa
           if-no-files-found: error
           retention-days: 1

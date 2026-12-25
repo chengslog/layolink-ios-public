@@ -8,7 +8,7 @@ import SwiftUI
 import UserNotifications
 
 enum Secret: String {
-    case planSession, linkToken, pairing, modelKey, priceKey
+    case localHost, localRegistration, planSession, linkToken, pairing, modelKey, priceKey
     private var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

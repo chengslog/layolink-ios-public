@@ -48,14 +48,18 @@ struct StudioSettings: View {
             } else {
                 VStack(alignment:.leading,spacing:12) {
                     Text("ChatGPT · " + status).cx(14,.semibold)
-                    Button("使用 ChatGPT 登录") {
+                    if PlanSession.shared.localBuild {
+                        Text("个人项目实验 · 仅本机回环，5 分钟内完成。取消不会自动切换服务。仅解绑会移除本机账号映射，不撤销远端授权。")
+                            .cx(13).cxID("studio.local.registration")
+                    }
+                    Button(PlanSession.shared.needsConsent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录") {
                         run {
                             app.isolateStudio()
                             try await PlanSession.shared.login()
                             app.configureStudio { $0.provider = .plan; $0.model = ""; $0.audience = UUID() }
                             models = try await PlanSession.shared.models()
                         }
-                    }
+                    }.cxID("studio.login")
                     HStack {
                         Button("刷新授权") { run { _ = try await PlanSession.shared.token(force:true) } }
                         Spacer()
