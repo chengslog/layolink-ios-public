@@ -53,13 +53,13 @@ import CryptoKit
             self.listener = server
             server.stateUpdateHandler = { [weak self] status in
                 Task { @MainActor in
-                    guard let self, result == "pending" else { return }
+                    guard let self, self.result == "pending" else { return }
                     switch status {
                     case .ready:
-                        guard let bound = listener?.port else { end("no-port"); return }
-                        port = String(bound.rawValue)
-                        open()
-                    case .failed: end("bind-failed")
+                        guard let bound = self.listener?.port else { self.end("no-port"); return }
+                        self.port = String(bound.rawValue)
+                        self.open()
+                    case .failed: self.end("bind-failed")
                     default: break
                     }
                 }
