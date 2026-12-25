@@ -8,6 +8,7 @@ struct StudioSettings: View {
     @State private var key = "账户别名"
     @State private var value = ""
     @State private var clear = false
+    @State private var confirmUnlink = false
     private var options: StudioOptions { app.studioOptions }
     private func binding<T>(_ path: WritableKeyPath<StudioOptions,T>) -> Binding<T> {
         Binding(get:{ options[keyPath:path] },set:{ value in app.configureStudio { $0[keyPath:path] = value } })
@@ -15,7 +16,7 @@ struct StudioSettings: View {
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         busy = true
         Task { @MainActor in
-            defer { busy = false; status = PlanSession.shared.status }
+            defer { busy = false; status = PlanSession.shared.configured ? PlanSession.shared.status : "" }
             do { try await operation() } catch { app.message = error.localizedDescription }
         }
     }
@@ -23,40 +24,63 @@ struct StudioSettings: View {
         OptionGroup("叠应助手") {
             SettingRow("Sparkles",.optionViolet,"使用方式","只使用所选服务，不自动切换") {
                 Picker("服务",selection:binding(\.provider)) {
-                    ForEach(StudioOptions.Provider.allCases,id:\.self) { item in Text(item.rawValue).tag(item) }
-                }.labelsHidden()
-            }
-            VStack(alignment:.leading,spacing:12) {
-                Text("ChatGPT · " + status).cx(14,.semibold)
-                Button("使用 ChatGPT 登录") {
-                    run {
-                        app.isolateStudio()
-                        try await PlanSession.shared.login()
-                        app.configureStudio { $0.provider = .plan; $0.model = ""; $0.audience = UUID() }
-                        models = try await PlanSession.shared.models()
-                    }
-                }
-                HStack {
-                    Button("刷新授权") { run { _ = try await PlanSession.shared.token(force:true) } }
-                    Spacer()
-                    Button("连接测试") {
-                        run {
-                            models = try await PlanSession.shared.models()
-                            app.notice("已读取 \(models.count) 个可用模型")
+                    ForEach(StudioOptions.Provider.allCases,id:\.self) { item in
+                        if item != .plan || PlanSession.shared.configured {
+                            Text(item.rawValue).tag(item)
+                        } else if options.provider == .plan {
+                            Text("ChatGPT（不可用）").tag(item).disabled(true)
                         }
                     }
-                }
-                Picker("套餐模型",selection:binding(\.model)) {
-                    Text("自动 · 首个可用").tag("")
-                    ForEach(models.indices,id:\.self) { i in Text(models[i].1).tag(models[i].0) }
-                }
-                HStack {
-                    Button("退出并撤销授权") { logout(false) }
-                    Spacer()
-                    Button("仅解绑本机") { logout(true) }
-                }
-                if busy { ProgressView() }
-            }.padding(.vertical,12).disabled(busy).onAppear { status = PlanSession.shared.status }
+                }.labelsHidden()
+            }
+            if !PlanSession.shared.configured {
+                VStack(alignment:.leading,spacing:8) {
+                    Text("ChatGPT 暂不可用").cx(14,.semibold).cxID("studio.plan.unavailable")
+                    Text("需要 iOS 17.4 及已配置客户端与关联域名的版本。可使用本机整理；不会自动切换到其他服务。").cx(13)
+                    if options.provider == .plan {
+                        Button("改用本机整理") { app.configureStudio { $0.provider = .local } }
+                    }
+                    Button("仅清除此机的 ChatGPT 登录凭据") { confirmUnlink = true }.disabled(busy)
+                        .confirmationDialog("仅解绑本机，不撤销远端授权？",isPresented:$confirmUnlink,titleVisibility:.visible) {
+                            Button("仅解绑本机",role:.destructive) { logout(true) }
+                        }
+                }.padding(.vertical,12)
+            } else {
+                VStack(alignment:.leading,spacing:12) {
+                    Text("ChatGPT · " + status).cx(14,.semibold)
+                    Button("使用 ChatGPT 登录") {
+                        run {
+                            app.isolateStudio()
+                            try await PlanSession.shared.login()
+                            app.configureStudio { $0.provider = .plan; $0.model = ""; $0.audience = UUID() }
+                            models = try await PlanSession.shared.models()
+                        }
+                    }
+                    HStack {
+                        Button("刷新授权") { run { _ = try await PlanSession.shared.token(force:true) } }
+                        Spacer()
+                        Button("连接测试") {
+                            run {
+                                models = try await PlanSession.shared.models()
+                                app.notice("已读取 \(models.count) 个可用模型")
+                            }
+                        }
+                    }
+                    Picker("套餐模型",selection:binding(\.model)) {
+                        Text("自动 · 首个可用").tag("")
+                        ForEach(models.indices,id:\.self) { i in Text(models[i].1).tag(models[i].0) }
+                    }
+                    HStack {
+                        Button("退出并撤销授权") { logout(false) }
+                        Spacer()
+                        Button("仅解绑本机") { logout(true) }
+                    }
+                    if busy { ProgressView() }
+                }.padding(.vertical,12).disabled(busy).onAppear { status = PlanSession.shared.status }
+            }
+            if (try? ShareInbox.shared()) == nil {
+                Text("系统分享不可用。可在助手内粘贴文字、选择照片或导入文件。").cx(13)
+            }
         }
         Footnote("套餐授权和额度由 ChatGPT 决定。连接测试仅读取模型列表。仅解绑本机不会撤销远端授权。Apple 智能需受支持的设备、系统与语言。")
         OptionGroup("权限与操作") {

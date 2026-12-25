@@ -25,9 +25,20 @@ private extension Data {
         var client, subject, access, refresh, label: String
         var expires: Date
     }
+    private var clientID: String? {
+        guard #available(iOS 17.4, *),
+              let client = Bundle.main.infoDictionary?["SIWCClientID"] as? String,
+              let redirect = Bundle.main.infoDictionary?["SIWCCallback"] as? String,
+              PlanProtocol.registered(client:client,redirect:redirect) != nil else { return nil }
+        return client
+    }
+    var configured: Bool { clientID != nil }
     private func load() throws -> Ticket {
+        guard let client = clientID else {
+            throw ChaoXiError.invalid("此构建或系统无法登录 ChatGPT。请在助手服务中选择本机整理。")
+        }
         let bytes = Data(try Secret.planSession.read().utf8)
-        guard let ticket = try? JSONDecoder().decode(Ticket.self, from: bytes) else { throw invalid }
+        guard let ticket = try? JSONDecoder().decode(Ticket.self, from: bytes), ticket.client == client else { throw invalid }
         return ticket
     }
     var hasSession: Bool {
@@ -103,8 +114,7 @@ private extension Data {
     }
     func login() async throws {
         guard #available(iOS 17.4, *), !changing,
-              let client = Bundle.main.infoDictionary?["SIWCClientID"] as? String, !client.isEmpty,
-              client != "dynamic_agent_client",
+              let client = clientID,
               let redirect = Bundle.main.infoDictionary?["SIWCCallback"] as? String,
               let url = PlanProtocol.registered(client:client,redirect:redirect), let host = url.host
         else { throw ChaoXiError.invalid("需要 iOS 17.4 及已注册的公开客户端、HTTPS 回调与关联域名。") }

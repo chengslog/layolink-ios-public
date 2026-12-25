@@ -356,9 +356,10 @@ struct AssistantDeck: View {
             Spacer()
             if !app.priorCards.isEmpty {
                 Button("撤销修改") {
+                    edit = nil
                     app.studio.cards = app.priorCards
                     app.priorCards = []
-                }
+                }.cxID("studio.undo")
             }
         }
         if app.mayReauthorize {
@@ -429,12 +430,17 @@ private struct StudioRow: View {
                     else { app.priorCards = app.studio.cards; edit = card.id }
                 } label: {
                     Image(systemName:edit == card.id ? "checkmark" : "pencil")
-                }.accessibilityLabel("编辑").disabled(card.kind == .removeTrade)
+                }.accessibilityLabel("编辑").cxID("studio.edit." + card.title).disabled(card.kind == .removeTrade)
             }
             if edit == card.id {
                 Picker("类型",selection:$card.kind) {
                     ForEach(AssistantCard.Kind.allCases.filter { $0 != .removeTrade },id:\.self) { Text($0.rawValue).tag($0) }
-                }.onChange(of:card.kind) { _,_ in card.reviewed = false; card.resolve(in:app.workspace) }
+                }.cxID("studio.kind").onChange(of:card.kind) { _,_ in
+                    card.selected = false
+                    card.reviewed = false
+                    card.clearFields = nil
+                    card.resolve(in:app.workspace)
+                }
             }
             ForEach(card.kind.fields,id:\.self) { key in
                 if edit == card.id {
@@ -443,7 +449,7 @@ private struct StudioRow: View {
                         TextField(key,text:Binding(get:{ card[key] },set:{
                             card[key] = $0
                             if key == "原题" { card.resolve(in:app.workspace) }
-                        }),axis:.vertical).multilineTextAlignment(.trailing)
+                        }),axis:.vertical).multilineTextAlignment(.trailing).cxID("studio.field." + key)
                     }.thinLine()
                 } else if !card[key].isEmpty && key != "标题" {
                     HStack {

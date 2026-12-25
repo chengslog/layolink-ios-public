@@ -38,6 +38,11 @@ struct ShareInbox {
     var directory: URL
     #if os(iOS)
     static func shared() throws -> ShareInbox {
+        if Bundle.main.bundleURL.pathExtension != "appex" {
+            guard let plugins = Bundle.main.builtInPlugInsURL,
+                  FileManager.default.fileExists(atPath:plugins.appendingPathComponent("StudioShare.appex").path)
+            else { throw SharedCapture.Invalid.group }
+        }
         guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.com.chengslog.chaoxi.studio") else {
             throw SharedCapture.Invalid.group
         }

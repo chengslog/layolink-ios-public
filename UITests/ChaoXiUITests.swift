@@ -810,6 +810,74 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(find(app, "period.value").label, "••••")
     }
 
+    @MainActor func testStudioUnsignedBuildExplainsMissingLogin() {
+        let app = boot()
+        tap(app, "settings")
+        tap(app, "settings.助手服务")
+        XCTAssertTrue(find(app,"studio.plan.unavailable").label.contains("暂不可用"))
+        XCTAssertFalse(app.buttons["使用 ChatGPT 登录"].exists)
+        XCTAssertFalse(app.buttons["刷新授权"].exists)
+    }
+
+    @MainActor private func localCards(_ app: XCUIApplication, _ text: String) {
+        find(app,"add").press(forDuration:0.6)
+        let input = find(app,"assistant.input")
+        input.tap()
+        input.typeText(text)
+        tap(app,"assistant.send")
+        _ = find(app,"studio.accept")
+    }
+
+    @MainActor func testStudioSingleTaskEditAndUndo() {
+        let app = boot()
+        localCards(app,"FirstDraft")
+        XCTAssertEqual(find(app,"studio.accept").label,"添加待办")
+        tap(app,"studio.expand")
+        tap(app,"studio.edit.FirstDraft")
+        let memo = find(app,"studio.field.备注")
+        memo.tap()
+        memo.typeText("Revised")
+        tap(app,"studio.edit.FirstDraft")
+        XCTAssertTrue(app.staticTexts["Revised"].waitForExistence(timeout:3))
+        tap(app,"studio.undo")
+        XCTAssertTrue(find(app,"studio.edit.FirstDraft").exists)
+        XCTAssertTrue(app.staticTexts["Revised"].waitForNonExistence(timeout:3))
+        tap(app,"studio.accept")
+        XCTAssertTrue(app.descendants(matching:.any)["assistant.input"].waitForNonExistence(timeout:5))
+    }
+
+    @MainActor func testStudioJournalNote() {
+        let app = boot()
+        tap(app,"tab.journal")
+        localCards(app,"SyntheticObservation")
+        XCTAssertEqual(find(app,"studio.accept").label,"保存手记")
+        tap(app,"studio.accept")
+        XCTAssertTrue(app.descendants(matching:.any)["assistant.input"].waitForNonExistence(timeout:5))
+    }
+
+    @MainActor func testStudioFullScreenMixedReview() {
+        let app = boot()
+        localCards(app,"SyntheticNote；SyntheticTask")
+        tap(app,"studio.expand")
+        XCTAssertEqual(find(app,"studio.expand").value as? String,"全屏")
+        tap(app,"studio.select.SyntheticNote")
+        tap(app,"studio.edit.SyntheticNote")
+        tap(app,"studio.kind")
+        let note = app.buttons["手记"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout:5))
+        note.tap()
+        XCTAssertFalse(find(app,"studio.accept").isEnabled)
+        tap(app,"studio.edit.SyntheticNote")
+        tap(app,"studio.select.SyntheticNote")
+        tap(app,"studio.select.SyntheticTask")
+        XCTAssertEqual(find(app,"studio.accept").label,"确认保存 2 项")
+        tap(app,"studio.accept")
+        let confirm = app.buttons["确认写入 2 项"]
+        XCTAssertTrue(confirm.waitForExistence(timeout:5))
+        confirm.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["assistant.input"].waitForNonExistence(timeout:5))
+    }
+
     @MainActor func testAssistantExplicitSelectionAndDraftRecovery() {
         let app = boot()
         find(app, "add").press(forDuration: 0.6)

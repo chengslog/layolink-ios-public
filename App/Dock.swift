@@ -628,7 +628,7 @@ struct ActionDock: View {
                     } label: {
                         Image(systemName:app.studioExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .frame(width:30,height:32)
-                    }.accessibilityLabel("切换全屏")
+                    }.accessibilityLabel("切换全屏").cxID("studio.expand").accessibilityValue(app.studioExpanded ? "全屏" : "半屏")
                 }
                 IconTap("ChevronDown", "关闭助手", size: 17, color: .fog, width: 36) { app.hideAssistant() }.cxID("assistant.close")
             }.frame(height: 34).contentShape(Rectangle())
