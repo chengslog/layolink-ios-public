@@ -1,0 +1,62 @@
+"""Only for the fresh simulator created by check-mac.sh on a public runner."""
+from pathlib import Path
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+
+root = Path(__file__).resolve().parents[1]
+device, out = sys.argv[1], Path(sys.argv[2]).resolve()
+bundle = 'com.chengslog.chaoxi'
+storage = str(uuid.uuid4()).upper()
+if os.environ.get('GITHUB_ACTIONS') != 'true' or not out.is_relative_to(Path(os.environ['RUNNER_TEMP']).resolve()):
+    raise SystemExit('Requires runner scratch space and a disposable simulator')
+if not any('ChaoXi-Test-' in line and device in line and '(Booted)' in line
+           for line in subprocess.check_output(['xcrun','simctl','list','devices'],text=True).splitlines()):
+    raise SystemExit('Expected the temporary simulator')
+def sim(*args,env=None):
+    return subprocess.check_output(['xcrun','simctl',args[0],device,*args[1:]],env=env,text=True).strip()
+
+def launch(stage):
+    sim('launch',bundle,'-ChaoXiScreens','-TestStorage',storage,
+        env=dict(os.environ,SIMCTL_CHILD_UPGRADE_STAGE=stage))
+    container = Path(sim('get_app_container',bundle,'data'))
+    marker = container/'Library/Application Support/ChaoXi'/('fixture.'+stage)
+    for _ in range(120):
+        if marker.exists() and marker.read_bytes()==b'ok':
+            break
+        time.sleep(0.5)
+    else:
+        raise SystemExit('Missing upgrade evidence at '+stage)
+    sim('terminate',bundle)
+    print('PASS   Upgrade simulator '+stage,flush=True)
+
+for build,source,stage in [('41',root/'Build/Previous','seed'),('42',root,'upgrade')]:
+    copy=out/('migration-'+build)
+    copy.mkdir()
+    for d in ['Core','App','Resources','ChaoXi.xcodeproj','Share']:
+        if (source/d).is_dir(): shutil.copytree(source/d,copy/d)
+    for f in ['Info.plist','Main.xcconfig','SIWC.entitlements']:
+        if (source/f).is_file(): shutil.copyfile(source/f,copy/f)
+    store=copy/'Core/AppStore.swift'
+    swift=store.read_text('utf8')
+    line='            let archive = try LocalArchive.appData()'
+    assert swift.count(line)==1
+    swift=swift.replace(line,line+'''
+            if test && ProcessInfo.processInfo.environment["UPGRADE_STAGE"] != nil {
+                try checkUpgrade(archive, sample:sample, now:now)
+            }''')
+    store.write_text(swift+'\n'+(root/'Validation/Upgrade.swift.fragment').read_text('utf8'),encoding='utf8')
+    subprocess.run(['xcodebuild','-quiet','-project','ChaoXi.xcodeproj','-scheme','ChaoXi','-configuration','Debug',
+                    '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(copy/'derived'),'build'],
+                    cwd=copy,check=True)
+    app=copy/'derived/Build/Products/Debug-iphonesimulator/ChaoXi.app'
+    info=plistlib.loads((app/'Info.plist').read_bytes())
+    assert (info['CFBundleIdentifier'],info['CFBundleVersion'])==(bundle,build)
+    sim('install',str(app))
+    launch(stage)
+launch('reopen')
+print('PASS   Upgrade 41 to 42 without uninstall: tasks, positions, records, cached image, drafts, outbox, paired keychain and recovery archives')

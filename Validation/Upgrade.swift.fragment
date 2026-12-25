@@ -1,0 +1,65 @@
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+
+// This code is inserted only into disposable simulator sources after the device build.
+@MainActor private func checkUpgrade(_ archive: LocalArchive, sample: Snapshot, now: Date) throws {
+    let fm = FileManager.default
+    let parent = archive.file.deletingLastPathComponent()
+    let stage = ProcessInfo.processInfo.environment["UPGRADE_STAGE"]!
+    let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+    precondition(build == (stage == "seed" ? "41" : "42"))
+    precondition(archive.file.lastPathComponent.hasPrefix("ui-") && sample.source == "preview-only")
+    let day = DayBoundary(now)
+    let bytes = Data([31,41,59,26])
+    let prior = parent.appendingPathComponent("fixture.original")
+    let held = parent.appendingPathComponent("fixture.position")
+    let cache = try fm.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        .appendingPathComponent("InvestmentImages",isDirectory:true)
+    let key = try JSONEncoder().encode(["https://example.invalid","fixture","era","fixture-note","assets/image.png"])
+    let image = cache.appendingPathComponent(SHA256.hash(data:key).map { String(format:"%02x",$0) }.joined())
+    let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+    if stage == "seed" {
+        precondition(!fm.fileExists(atPath:archive.file.path))
+        var local = LocalEdits(anchor:day.start)
+        var edition = sample
+        local.tasks = [edition.things.tasks.removeFirst()]
+        local.edition = edition
+        local.records = [Record(id:"fixture-note",stockId:"stock-0",title:"Fixture",
+                                body:"![Test](assets/image.png)",createdAt:"2026-11-01T00:00:00Z")]
+        local.pairedID = "synthetic-pair"
+        local.link = LinkState(address:"https://example.invalid",enabled:false,device:"fixture",
+            epoch:"era",cursor:"cursor",rev:4,next:5,view:Data(),pending:bytes)
+        local.workInProgress = ["task":bytes,"assistant-text":bytes]
+        try archive.save(local)
+        try archive.fallback.save(local)
+        try archive.linkRecovery.save(local)
+        try bytes.write(to:archive.stagedTransfer)
+        try fm.copyItem(at:archive.file,to:prior)
+        try fm.createDirectory(at:cache,withIntermediateDirectories:true)
+        try png.write(to:image)
+        try Secret.pairing.save("synthetic-pair")
+        try Secret.linkToken.save("synthetic-local")
+    }
+    let expected = try JSONDecoder().decode(LocalEdits.self,from:Data(contentsOf:prior))
+    let w = try archive.open(sample:sample,day:day)
+    let pos = try w.position("stock-0")
+    let result = try JSONEncoder().encode([pos.quantity,pos.cost,pos.realized,Double(pos.trades)])
+    if stage == "seed" { try result.write(to:held) }
+    guard w.local == expected, pos.trades > 0, try Data(contentsOf:held) == result,
+          try Data(contentsOf:image) == png, try Data(contentsOf:archive.stagedTransfer) == bytes,
+          try Secret.pairing.read() == "synthetic-pair", try Secret.linkToken.read() == "synthetic-local"
+    else { throw CocoaError(.fileReadCorruptFile) }
+    for disk in [archive,archive.fallback,archive.linkRecovery] {
+        try disk.verify(expected)
+        if stage != "seed" {
+            let json = try JSONSerialization.jsonObject(with:Data(contentsOf:disk.file)) as! [String:Any]
+            precondition(json["privateGeneration"] != nil)
+        }
+    }
+    if stage == "reopen" {
+        try Secret.pairing.save("")
+        try Secret.linkToken.save("")
+    }
+    try Data("ok".utf8).write(to:parent.appendingPathComponent("fixture."+stage),options:.atomic)
+}
+#endif

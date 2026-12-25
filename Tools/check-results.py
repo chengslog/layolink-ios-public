@@ -12,7 +12,8 @@ if len(sys.argv) > 2:
         name = selector.rsplit("/", 1)[-1]
         if not re.search(r"Test Case .* " + re.escape(name) + r"\]' passed", log):
             raise SystemExit("Missing successful test: " + name)
-    if "** TEST SUCCEEDED **" not in log:
+    # test-without-building reports TEST EXECUTE, while test reports TEST.
+    if not re.search(r"^\*\* TEST (?:EXECUTE )?SUCCEEDED \*\*$", log, re.MULTILINE):
         raise SystemExit("Targeted simulator tests did not succeed")
     print("Targeted UI tests passed:", len(sys.argv) - 2)
     sys.exit(0)

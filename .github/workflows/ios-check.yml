@@ -48,6 +48,13 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Read the previous public iPhone release for the synthetic in-place upgrade
+        if: ${{ !inputs.device_only && !inputs.update_regression }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: 92d79c4179da19de3cef566beff4415641adc2f2
+          path: Build/Previous
       - name: Require iOS 26 SDK
         run: |
           if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" != 26.* ]]; then

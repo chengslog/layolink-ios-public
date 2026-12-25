@@ -810,8 +810,29 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(find(app, "period.value").label, "••••")
     }
 
+    @MainActor func testLocalAuthorizationEntry() {
+        let app = boot(extraArguments:["-LocalAuthorizationFixture"])
+        tap(app,"settings")
+        tap(app,"settings.助手服务")
+        XCTAssertTrue(find(app,"studio.local.registration").label.contains("本机回环"))
+        XCTAssertEqual(find(app,"studio.login").label,"使用 ChatGPT 登录")
+        tap(app,"studio.login")
+        let spring = XCUIApplication(bundleIdentifier:"com.apple.springboard")
+        let allow = NSPredicate(format:"label == %@ OR label == %@", "Continue", "继续")
+        let button = spring.alerts.buttons.matching(allow).firstMatch
+        if button.waitForExistence(timeout:4) { button.tap() }
+        else {
+            let local = app.alerts.buttons.matching(allow).firstMatch
+            if local.waitForExistence(timeout:2) { local.tap() }
+        }
+        XCTAssertTrue(app.staticTexts["模拟回跳已完成，未登录真实账号。"].waitForExistence(timeout:30))
+        tap(app,"知道了")
+        XCTAssertTrue(find(app,"studio.login").isEnabled)
+        XCTAssertTrue(app.staticTexts["ChatGPT · 未登录"].exists)
+    }
+
     @MainActor func testStudioUnsignedBuildExplainsMissingLogin() {
-        let app = boot()
+        let app = boot(extraArguments:["-NoLoginConfiguration"])
         tap(app, "settings")
         tap(app, "settings.助手服务")
         XCTAssertTrue(find(app,"studio.plan.unavailable").label.contains("暂不可用"))

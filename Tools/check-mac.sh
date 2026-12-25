@@ -46,7 +46,7 @@ common=(-project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug)
 build_device() {
   local app="$out/device/Build/Products/Debug-iphoneos/ChaoXi.app"
   xcodebuild "${common[@]}" -destination 'generic/platform=iOS' \
-    -derivedDataPath "$out/device" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
+    -derivedDataPath "$out/device" ONLY_ACTIVE_ARCH=NO CODE_SIGN_ENTITLEMENTS= CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
     2>&1 | tee "$out/evidence/device-build.log" || return 1
   [[ -d "$app" ]] || return 1
   if ! python3 -B Tools/package-device.py "$app" "$out/evidence/LayoLink-unsigned.ipa" \
@@ -81,6 +81,9 @@ xcrun --sdk macosx swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
 xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -parse-as-library \
   -D STUDIO_SIMULATION -num-threads 3 Core/*.swift App/AssistantService.swift Validation/StudioFlow.swift -o "$out/StudioFlow"
 "$out/StudioFlow"
+xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -parse-as-library \
+  -num-threads 3 Core/*.swift Validation/LocalAuthFlow.swift -o "$out/LocalAuthFlow"
+"$out/LocalAuthFlow"
 mkdir -m 700 "$out/interop"
 node Tools/interop.cjs send "$out/interop"
 CHAOXI_INTEROP="$out/interop" "$out/validate" "$PWD" | tee "$out/evidence/domain.txt"
@@ -104,6 +107,9 @@ xcrun simctl boot "$device"
 xcrun simctl status_bar "$device" override --time "9:41" --batteryLevel 100 --batteryState charged --wifiBars 3 --cellularBars 4 || true
 build_device || exit 1
 xcrun simctl bootstatus "$device" -b
+if [[ "${GITHUB_ACTIONS:-false}" == true && "${CHAOXI_UPDATE_REGRESSION:-false}" != true ]]; then
+  python3 -B Tools/upgrade-simulator.py "$device" "$out"
+fi
 # Reuse only this run's test build, with the same scheme, SDK and destination.
 simulator=("${common[@]}" -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$out/simulator")
 xcodebuild "${simulator[@]}" build-for-testing 2>&1 | tee "$out/evidence/simulator-build.log"

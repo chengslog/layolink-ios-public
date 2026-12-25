@@ -100,6 +100,9 @@ def package(app, output):
     with zipfile.ZipFile(output,'x',zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for source in sorted(app.rglob('*')):
             require(not source.is_symlink(), 'Unexpected symbolic link')
+            # The free-signing IPA does not require a second App ID or a shared container.
+            if share in source.parents:
+                continue
             if source.is_file():
                 require(source.name not in ('_CodeSignature','embedded.mobileprovision') and
                         '_CodeSignature' not in source.relative_to(app).parts and
@@ -111,11 +114,13 @@ def package(app, output):
         for name in ('ChaoXi','Info.plist','Assets.car','Preview.json','Notices.txt'):
             require(z.getinfo('Payload/ChaoXi.app/'+name).file_size > 0, 'Missing '+name)
         check_identity(plistlib.loads(z.read('Payload/ChaoXi.app/Info.plist')))
-        path = "Payload/ChaoXi.app/PlugIns/StudioShare.appex/"
-        check_extension(plistlib.loads(z.read(path + "Info.plist")))
-        share_binary = z.getinfo(path+"StudioShare")
-        require(share_binary.file_size > 0 and bool((share_binary.external_attr >> 16) & stat.S_IXUSR),
-                "Missing share executable or executable permission")
+        require(not any('/PlugIns/' in n or n.endswith('.entitlements') for n in z.namelist()),
+                "Unexpected capability or extension in free-signing archive")
+        binary = z.read("Payload/ChaoXi.app/ChaoXi")
+        require(b"dynamic_agent_client" in binary and b"synthetic_client" not in binary
+                and b"SIWCLocalTest" not in binary, "Expected device registration without simulator fixtures")
+        require(not any(info.get(k) for k in ("SIWCLocalTest","SIWCClientID","SIWCCallback")),
+                "Unexpected configuration for the public loopback client")
         mode = z.getinfo('Payload/ChaoXi.app/ChaoXi').external_attr >> 16
         require(bool(mode & stat.S_IXUSR),'Executable permission lost')
     print('PASS   Unsigned device package verified. Local device signing still required.')

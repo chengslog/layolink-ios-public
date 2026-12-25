@@ -52,6 +52,23 @@ struct LocalArchive {
         try bytes.write(to:target,options:.atomic)
         #endif
     }
+    // A protected short-lived copy spans only the first legacy pointer replacement.
+    // Never overwrite a readable, newer generation with an earlier archive.
+    var rollbackFile: URL { vault.appendingPathComponent("upgrade.rollback") }
+    private func recoverLegacy() throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath:rollbackFile.path) else { return }
+        if let current = try? readJoined(), !current.missing {
+            try fm.removeItem(at:rollbackFile)
+            return
+        }
+        let source = try Data(contentsOf:rollbackFile)
+        let prior = try JSONDecoder().decode(LocalEdits.self,from:source)
+        guard prior.privateGeneration == nil else { throw CocoaError(.fileReadCorruptFile) }
+        try Self.write(source,to:file)
+        try verify(prior)
+        try fm.removeItem(at:rollbackFile)
+    }
     private func readJoined() throws -> (state:LocalEdits, missing:Bool) {
         var state = try JSONDecoder().decode(LocalEdits.self,from:Data(contentsOf:file))
         guard let key = state.privateGeneration else { return (state,false) }
@@ -82,6 +99,7 @@ struct LocalArchive {
         let manager = FileManager.default
         try manager.createDirectory(at:vault,withIntermediateDirectories:true)
         try Self.mark(vault,excluded:true)
+        try recoverLegacy()
         var business = state
         let id = UUID()
         business.privateGeneration = id
@@ -100,8 +118,25 @@ struct LocalArchive {
         guard try JSONDecoder().decode(PrivatePart.self,from:Data(contentsOf:part(id))) == payload else {
             throw ChaoXiError.invalid("本机凭证复核失败，旧归档已保留。")
         }
+        let legacy: Data?
+        if manager.fileExists(atPath:file.path) {
+            let current = try Data(contentsOf:file)
+            legacy = (try JSONDecoder().decode(LocalEdits.self,from:current)).privateGeneration == nil ? current : nil
+        } else { legacy = nil }
+        if let legacy {
+            try Self.write(legacy,to:rollbackFile)
+            guard try Data(contentsOf:rollbackFile) == legacy else { throw CocoaError(.fileWriteUnknown) }
+        }
         try beforeCommit()
         try Self.write(encoded,to:file)
+        if let legacy {
+            do { try verify(state) }
+            catch {
+                try Self.write(legacy,to:file)
+                throw error
+            }
+            try? manager.removeItem(at:rollbackFile)
+        }
         collect(except:id)
     }
     private func collect(except keep: UUID) {
@@ -149,7 +184,9 @@ struct LocalArchive {
         let family = try familyMembers()
         let manager = FileManager.default
         let offline = parent.appendingPathComponent("OfflineRecovery",isDirectory:true)
-        for archive in family where manager.fileExists(atPath:archive.file.path) {
+        for archive in family {
+            try archive.recoverLegacy()
+            guard manager.fileExists(atPath:archive.file.path) else { continue }
             let raw = try JSONDecoder().decode(LocalEdits.self,from:Data(contentsOf:archive.file))
             let pair = try archive.readJoined()
             var state = pair.state
@@ -171,6 +208,7 @@ struct LocalArchive {
         }
     }
     func open(sample: Snapshot, day: DayBoundary, warning: (String) -> Void = { _ in }) throws -> Workspace {
+        try recoverLegacy()
         if !FileManager.default.fileExists(atPath:file.path) {
             let initial = try Workspace(sample:sample,day:day)
             try save(initial.local)
