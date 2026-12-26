@@ -135,6 +135,21 @@ final class VoiceInput {
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored private var tappedInput: AVAudioInputNode?
 
+    static var permissionStatus: String {
+        let recognition: String
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: recognition = "已允许"
+        case .restricted: recognition = "受限"
+        case .denied: recognition = "已拒绝"
+        default: recognition = "未请求"
+        }
+        let mic = AVAudioApplication.shared.recordPermission
+        return "麦克风" + (mic == .granted ? "已允许" : mic == .denied ? "已拒绝" : "未请求") + " · 语音识别" + recognition
+    }
+    static var denied: Bool {
+        let speech = SFSpeechRecognizer.authorizationStatus()
+        return speech == .denied || speech == .restricted || AVAudioApplication.shared.recordPermission == .denied
+    }
     static func authorize() async -> Bool {
         let speech: Bool = await withCheckedContinuation { c in
             SFSpeechRecognizer.requestAuthorization { status in c.resume(returning: status == .authorized) }
@@ -152,7 +167,7 @@ final class VoiceInput {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized,
             AVAudioApplication.shared.recordPermission == .granted
         else {
-            status = "请在设置中授权语音"
+            status = Self.permissionStatus
             return
         }
         guard let device = SFSpeechRecognizer(locale: Locale(identifier: "zh_CN")), device.isAvailable,
@@ -240,7 +255,11 @@ final class VoiceInput {
     }
     func finish(_ token: UUID) async -> (text: String, final: Bool)? {
         guard generation == token else { return nil }
-        if job != nil && !ended { try? await Task.sleep(for: .milliseconds(400)) }
+        for _ in 0..<20 {
+            guard generation == token, !Task.isCancelled else { return nil }
+            if job == nil || ended { break }
+            try? await Task.sleep(for:.milliseconds(100))
+        }
         guard generation == token else { return nil }
         let result = (transcript, finalReceived)
         cancel()

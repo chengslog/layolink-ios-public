@@ -137,6 +137,18 @@ struct FundsView: View {
                         Mark("ChevronRight", CXIcon.chevron, .fog)
                     }.frame(minHeight: 46).contentShape(Rectangle())
                 }.cxID("funds.edit")
+                if app.fundsUnlocked, app.workspace.currentCash() != nil {
+                    Button {
+                        app.editor = .movement
+                    } label: {
+                        HStack(spacing: 10) {
+                            Mark("cash", 16, .action)
+                            Text("记录资金流水").cx(14, .medium).foregroundStyle(Color.ink)
+                            Spacer()
+                            Mark("ChevronRight", CXIcon.chevron, .fog)
+                        }.frame(minHeight: 46).contentShape(Rectangle())
+                    }.cxID("funds.movement")
+                }
                 if !flows.isEmpty {
                     Button {
                         expanded.toggle()

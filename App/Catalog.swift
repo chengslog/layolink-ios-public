@@ -89,7 +89,7 @@ struct CatalogView: View {
     }
     @ViewBuilder private func row(_ item: GroupItem) -> some View {
         let scope = TaskScope.directory(kind, item.id)
-        let progress = app.workspace.progress(scope, day: app.day)
+        let progress = app.taskProgress(scope)
         let archived = kind == .projects && (item.status == "completed" || item.status == "canceled")
         HStack(spacing: 9) {
             Button {

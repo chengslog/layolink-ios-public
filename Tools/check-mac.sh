@@ -134,7 +134,11 @@ if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
   for test in testMobileSyncReceipts testUpdateCheckWithoutPairing testAreaCardStartsBelowGroupAndSavesOnDismissal testChecklistLiftAndOutsideSave testInlineSwitchAndInbox \
     testDismissCardToOriginalRow testDPickerDragDoesNotReorder testDProjectCardPreservesHeaderAndNote testFigureSettingJumpDoesNotToggle \
     testInvestmentMarketAndVisibility testInvestmentSearchAndTradeRevision testSourceAndPlans \
-    testSPrivateTradeAndFundsAreSeparate testTradeReviewAfterBackgroundRelock testVoiceReleaseAndCancelWithoutMicrophone; do
+    testSPrivateTradeAndFundsAreSeparate testTradeReviewAfterBackgroundRelock testVoiceReleaseAndCancelWithoutMicrophone \
+    testTaskPageRoundTrips testEveningAndLogbook testCenteredEmptyListAndReturnFromLeft testFloatingNavigationAndDetailAdd \
+    testAssistantCalendarDraft testChatAnchorAndDismissal testStudioUnsignedBuildExplainsMissingLogin \
+    testStudioSingleTaskEditAndUndo testStudioJournalNote testStudioFullScreenMixedReview testAssistantExplicitSelectionAndDraftRecovery \
+    testStudioCardOrderKeepsSelectedIdentity testStudioFinancialReviewIsMandatory testSAssistantTradeReviewDoesNotChangeManualDefault; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

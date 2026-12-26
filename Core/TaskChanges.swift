@@ -17,6 +17,7 @@ private extension TodoItem {
 
 // A batch has no representative row. A project requires an explicit section, including "none".
 enum BatchDestination: Equatable {
+    case inbox
     case unassigned
     case area(String)
     case project(String, section: String)
@@ -28,12 +29,18 @@ enum BatchDestination: Equatable {
         var heading: String?
         var stage: String?
         var projectStatus: String?
+        var clearSchedule = false
 
         func apply(to row: inout TodoItem) {
             row.projectId = project
             row.areaId = area
             row.headingId = heading
             row.goalStageId = stage
+            if clearSchedule {
+                row.startDate = nil
+                row.someday = false
+                row.reminder = nil
+            }
         }
     }
 
@@ -74,6 +81,7 @@ enum BatchDestination: Equatable {
 
     func resolve(in book: Workspace) -> Target? {
         switch self {
+        case .inbox: return Target(name: "收件箱", clearSchedule: true)
         case .unassigned: return Target(name: "无归属")
         case .area(let id):
             guard !id.trimmed.isEmpty, let area = book.group(.areas, id: id) else { return nil }
@@ -122,6 +130,9 @@ struct BatchMove {
         let project = target.project.flatMap { book.group(.projects, id: $0) }
         let changed = Set(rows.filter { row in
             if row.projectId != target.project || row.areaId != target.area { return true }
+            if target.clearSchedule && (row.startDate != nil || row.someday == true || row.reminder != nil) {
+                return true
+            }
             // Older tasks may represent the same group by its stage alone. Leave them intact.
             if case .project(_, let key) = destination, let project {
                 return project.section(for: row) != key
@@ -394,6 +405,7 @@ struct TaskBucket: Identifiable {
     let id: String
     let title: String
     var rows: [TodoItem]
+    var doneRows: [TodoItem] = []
     var collapsed = false
     var doneCount = 0
     // A slot in the visible group, never a persisted row or part of its count.
@@ -521,11 +533,13 @@ extension Workspace {
                 let done = completed(scope, day: day).filter(match)
                 for key in project.groupIDs {
                     let rows = entries.filter { project.section(for: $0) == key }
+                    let sectionDone = done.filter { project.section(for: $0) == key }
                     // Empty sections (including the ungrouped destination) remain drop targets.
                     groups.append(TaskBucket(
                         id: key, title: key == "none" ? "未分组" : project.groupTitle(key), rows: rows,
+                        doneRows: sectionDone,
                         collapsed: local.optionsValue.foldedProjects?.contains(id) == true,
-                        doneCount: done.filter { project.section(for: $0) == key }.count))
+                        doneCount: sectionDone.count))
                 }
             }
         case .directory(let dir, let id): bucket("none", "进行中", entries, group(dir, id: id))

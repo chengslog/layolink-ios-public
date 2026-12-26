@@ -265,10 +265,10 @@ private struct TaskActionRow: View {
                     .cxID("task.deadline")
             }.fixedSize()
         }
-        .padding(.leading, 16).padding(.trailing, 6)
+        .padding(.leading, 16).padding(.trailing, 8)
         .frame(height: TaskCardLayout.actions)
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.hair).frame(height: 0.5).padding(.horizontal, 14).allowsHitTesting(false)
+            Rectangle().fill(Color.hair).frame(height: 0.5).padding(.horizontal, 16).allowsHitTesting(false)
         }
     }
 }
@@ -287,20 +287,30 @@ struct TaskCard: View {
     private var row: TodoItem { draft.item }
     private var book: Workspace { app.workspace }
     var body: some View {
+        let noteContent = TaskNoteContent.parse(row.notes)
+        let noteTextBinding = Binding<String>(
+            get: { TaskNoteContent.parse(draft.item.notes).text },
+            set: { nextText in
+                let parsed = TaskNoteContent.parse(draft.item.notes)
+                guard nextText != parsed.text else { return }
+                let combined = TaskNoteContent.compose(text: nextText, images: parsed.images)
+                draft.item.notes = combined.isEmpty ? nil : combined
+            }
+        )
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
+            HStack(alignment: .top, spacing: 2) {
                 Button {
                     draft.item.status = row.done ? "todo" : "done"
                     if draft.existing && draft.item.title.nonempty != nil { save() }
                 } label: {
-                    TaskTick(done: row.done).padding(.top, draft.existing ? 4 : 0)
-                        .frame(width: 36, height: 40, alignment: draft.existing ? .top : .center)
+                    TaskTick(done: row.done).padding(.top, 2)
+                        .frame(width: 35, height: 34, alignment: .top)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(row.done ? "恢复待办" : "标记完成").cxID("task.check")
                 TextField("新建待办事项", text: $draft.item.title, axis: .vertical)
-                    .cx(17, .semibold).lineLimit(1...5).padding(.top, draft.existing ? 3 : 0)
-                    .frame(minHeight: 40, alignment: draft.existing ? .top : .center).focused(focus, equals: .title)
+                    .cx(17, .semibold).lineSpacing(3).lineLimit(1...5).padding(.top, 1)
+                    .frame(minHeight: 28, alignment: .top).focused(focus, equals: .title)
                     .submitLabel(.done).onSubmit { if row.title.nonempty != nil { save() } }
                     .onChange(of: draft.item.title) { _, t in
                         if t.hasSuffix("\n") {
@@ -308,11 +318,22 @@ struct TaskCard: View {
                             if t.nonempty != nil { save() }
                         }
                     }.cxID("task.title").id(TaskField.title)
-            }.padding(.leading, 8).padding(.trailing, 14)
-            TextField("备注", text: $draft.item.notes.plain, axis: .vertical)
+            }.padding(.leading, 7).padding(.trailing, 16)
+            TextField("备注", text: noteTextBinding, axis: .vertical)
                 .cx(14).foregroundStyle(Color.muted).lineSpacing(4).focused(focus, equals: .notes)
-                .frame(minHeight: 30).padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 14).padding(.bottom, 8).cxID(
-                    "task.notes").id(TaskField.notes)
+                .frame(minHeight: 28, alignment: .top)
+                .padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16)
+                .padding(.top, 12).padding(.bottom, noteContent.images.isEmpty ? 10 : 8)
+                .cxID("task.notes").id(TaskField.notes)
+            if !noteContent.images.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(noteContent.images.enumerated()), id: \.offset) { _, image in
+                        TaskNotePicture(taskID: row.id, image: image)
+                    }
+                }
+                .padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16)
+                .padding(.bottom, 10)
+            }
             if draft.existing, (try? draft.mergedChecks(with: book.subitems(of: row.id))) == nil {
                 Button("检查项有冲突，查看处理方式") { confirmReload = true }
                     .cx(14, .medium).foregroundStyle(Color.action).hitArea()
@@ -327,13 +348,13 @@ struct TaskCard: View {
                     }
             }
             if !draft.checks.isEmpty {
-                checkList.padding(.leading, TaskCardLayout.checkInset).padding(.trailing, 4).padding(.top, 2)
+                checkList.padding(.leading, TaskCardLayout.checkInset).padding(.trailing, 8).padding(.top, 2)
             }
             if extra {
                 details.padding(.horizontal, 16).padding(.top, 7)
             }
             facts
-        }.padding(.top, 3).padding(.bottom, 8)
+        }.padding(.top, draft.existing ? 14 : 6).padding(.bottom, 12)
     }
     @ViewBuilder private var facts: some View {
         let owner = book.taskGroup(row).nonempty
@@ -389,7 +410,7 @@ struct TaskCard: View {
                             .frame(minHeight: 35)
                         }
                     }
-                }.padding(.leading, 44).padding(.trailing, 10).frame(minHeight: 35)
+                }.padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16).frame(minHeight: 35)
             }
         }
     }

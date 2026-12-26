@@ -2,7 +2,9 @@ import SwiftUI
 
 extension TaskPage {
     private var selectedRows: [TodoItem] {
-        buckets.flatMap(\.rows).filter { app.selection.contains($0.id) }
+        buckets.flatMap { group in
+            group.rows + (showsCompleted(for: group) ? group.doneRows : [])
+        }.filter { app.selection.contains($0.id) }
     }
     @ViewBuilder func board(_ kind: TaskPanel) -> some View {
         switch kind {
@@ -98,11 +100,17 @@ extension TaskPage {
         }
     }
     private func ownerBoard(_ draft: TaskDraft) -> some View {
-        Floating("归属", icon: "move18", dismiss: closeBoard) {
-            Choice("无归属", checked: draft.item.projectId == nil && draft.item.areaId == nil) {
+        let isInbox = draft.item.projectId == nil && draft.item.areaId == nil
+            && draft.item.startDate == nil && draft.item.someday != true
+        return Floating("归属", icon: "move18", dismiss: closeBoard) {
+            Choice("收件箱", icon: "box", checked: isInbox) {
+                moveDraftToInbox()
+                closeBoard()
+            }.cxID("owner.inbox")
+            Choice("无归属", checked: draft.item.projectId == nil && draft.item.areaId == nil && !isInbox) {
                 chooseOwner(nil, nil)
                 closeBoard()
-            }
+            }.cxID("owner.unassigned")
             if let id = draft.item.projectId, let project = book.group(.projects, id: id) {
                 FieldCaption(project.name + " · 分组")
                 ForEach(project.groupIDs, id: \.self) { section in
@@ -128,6 +136,18 @@ extension TaskPage {
                 }.folderSwipe(.areas, area, active: active, panel: true)
             }
         }
+    }
+    private func moveDraftToInbox() {
+        guard var draft = app.taskDraft else { return }
+        draft.item.projectId = nil
+        draft.item.areaId = nil
+        draft.item.headingId = nil
+        draft.item.goalStageId = nil
+        draft.item.startDate = nil
+        draft.item.someday = false
+        draft.item.reminder = nil
+        if kind == .projects || kind == .areas { draft.beforeID = nil }
+        app.taskDraft = draft
     }
     private func chooseOwner(_ project: String?, _ area: String?, section: String = "none") {
         guard var draft = app.taskDraft else { return }
@@ -351,6 +371,7 @@ private struct BatchMoveBoard: View {
                 } else {
                     if invalid { Text("待办或目标已变化，请重新选择。").cx(14).foregroundStyle(Color.danger) }
                     FieldCaption("请选择目标归属")
+                    Choice("收件箱", icon: "box") { choose(.inbox) }.cxID("batch.inbox")
                     Choice("无归属") { choose(.unassigned) }.cxID("batch.unassigned")
                     FieldCaption("项目")
                     ForEach(book.groups(.projects).filter { $0.status != "canceled" }) { project in

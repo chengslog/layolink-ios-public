@@ -87,8 +87,9 @@ private extension Data {
         if let form {
             r.httpMethod = "POST"
             r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
             r.httpBody = Data(form.map { key, value in
-                key + "=" + (value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+                key + "=" + (value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")
             }.joined(separator: "&").utf8)
         }
         if let bearer { r.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
@@ -139,7 +140,9 @@ private extension Data {
         if old == nil { try Secret.localRegistration.save(returned.client) }
         let result = try await request(LocalAuthorization.tokenURL, form:returned.form)
         guard let jwt = result["id_token"] as? String,
-              (result["token_type"] as? String)?.lowercased() == "bearer" else { throw invalid }
+              (result["token_type"] as? String)?.lowercased() == "bearer" else {
+            throw ChaoXiError.invalid("未收到有效的身份令牌，请重新登录。")
+        }
         let (subject,label) = try await verify(jwt,nonce:attempt.nonce,client:returned.client,keys:LocalAuthorization.keys)
         guard old == nil || (old?.subject == subject && old?.client == returned.client) else {
             throw ChaoXiError.invalid("与已登记账号不符。未替换本机授权。")
@@ -198,18 +201,27 @@ private extension Data {
     }
     private func store(_ response: [String:Any], ticket: Ticket) throws -> String {
         var next = ticket
-        guard PlanProtocol.allowsInference(response["scope"] as? String,refreshing:!ticket.refresh.isEmpty),
+        let refreshing = !ticket.refresh.isEmpty
+        guard PlanProtocol.allowsInference(response["scope"] as? String, refreshing: refreshing),
               let access = response["access_token"] as? String, !access.isEmpty,
-              let ttl = response["expires_in"] as? Double, ttl > 0 else { throw invalid }
+              let ttl = PlanIdentity.numericClaim(response["expires_in"]), ttl.isFinite, ttl > 0 else {
+            throw ChaoXiError.invalid("授权响应缺少有效令牌或权限，请重新登录。")
+        }
+        let returnedRefresh = (response["refresh_token"] as? String)?.nonempty
         if usesLoopback {
-            guard let rotated = (response["refresh_token"] as? String)?.nonempty,
-                  rotated != ticket.refresh else { throw invalid }
-            next.scopes = response["scope"] as? String ?? ticket.scopes
-            guard PlanProtocol.allowsInference(next.scopes, refreshing:false) else { throw invalid }
+            guard let rotated = returnedRefresh, rotated != ticket.refresh else {
+                throw ChaoXiError.invalid("未收到轮换的刷新令牌，请重新登录。")
+            }
+            next.scopes = (response["scope"] as? String)?.nonempty ?? ticket.scopes
+            guard PlanProtocol.allowsInference(next.scopes, refreshing: false) else {
+                throw ChaoXiError.invalid("缺少 ChatGPT 套餐调用权限，请重新授权。")
+            }
         }
         next.access = access
-        next.refresh = response["refresh_token"] as? String ?? ticket.refresh
-        guard !next.refresh.isEmpty else { throw invalid }
+        next.refresh = returnedRefresh ?? ticket.refresh
+        guard !next.refresh.isEmpty else {
+            throw ChaoXiError.invalid("未收到刷新令牌，请重新登录。")
+        }
         next.expires = Date().addingTimeInterval(ttl)
         try Secret.planSession.save(String(decoding: try JSONEncoder().encode(next), as:UTF8.self))
         return access
@@ -258,13 +270,28 @@ private extension Data {
         }
         try Secret.planSession.save("")
     }
+    private var catalogCache: (subject:String, expires:Date, rows:[(String,String)])?
     func models() async throws -> [(String,String)] {
         let access = try await token()
-        return try StudioProvider.catalog(try await request(api + "/models", bearer:access))
+        return try await catalog(access)
+    }
+    private func catalog(_ access: String) async throws -> [(String,String)] {
+        let rows = try StudioProvider.catalog(try await request(api + "/models", bearer:access))
+        let ticket = try load()
+        guard ticket.access == access else { throw invalid }
+        catalogCache = (ticket.subject,Date().addingTimeInterval(300),rows)
+        return rows
     }
     func respond(_ prompt: String, model: String, instructions: String) async throws -> String {
         let access = try await token()
-        let list = try StudioProvider.catalog(try await request(api + "/models",bearer:access))
+        let list: [(String,String)]
+        let subject = try load().subject
+        if let cache = catalogCache, cache.subject == subject, cache.expires > Date(),
+           cache.rows.contains(where:{ model.isEmpty || model == $0.0 }) {
+            list = cache.rows
+        } else {
+            list = try await catalog(access)
+        }
         try Task.checkCancellation()
         guard !changing, try load().access == access else { throw invalid }
         let r = try StudioProvider.responses(prompt,instructions:instructions,model:model,list:list,access:access)
@@ -272,12 +299,16 @@ private extension Data {
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForResource = 120
+        config.timeoutIntervalForResource = 45
         let session = URLSession(configuration:config, delegate:HTTPSClient.shared, delegateQueue:nil)
         defer { session.invalidateAndCancel() }
         let (stream,response) = try await session.bytes(for:r)
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw invalid }
         if status == 401 { try requireLogin(access:access) }
+        if status == 400 || status == 404 {
+            catalogCache = nil
+            throw ChaoXiError.invalid("生成请求被拒绝（HTTP \(status)），请刷新目录并核对模型。")
+        }
         _ = try HTTPResult(data:Data(), status:status).checked()
         var decoder = PlanProtocol.Stream()
         for try await line in stream.lines {

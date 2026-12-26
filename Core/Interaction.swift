@@ -632,6 +632,9 @@ extension AppStore {
             w.local = state
             return true
         }) == true {
+            if assistantSession.last?.role == "receipt" && moved.local.assistantLog != state.assistantLog {
+                assistantSession = state.assistant ?? []
+            }
             taskDraft?.followLocationUndo(from: moved, to: workspace)
             toast = nil
             undoLocal = nil
@@ -946,8 +949,7 @@ extension AppStore {
             voicePhase = .inactive
             return
         }
-        assistantJob?.cancel()
-        assistantBusy = false
+        stopStudio()
         assistantReply = nil
         if prefs.keepChat {
             if studio == StudioDraft() { discard("studio") } else { stash(studio,key:"studio") }

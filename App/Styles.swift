@@ -566,9 +566,17 @@ struct MainHeading: View {
                 metadata
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image("LayoLinkMark").renderingMode(.original).resizable().scaledToFit()
-                .frame(width: layout.markWidth, height: layout.markHeight)
-                .allowsHitTesting(false).accessibilityHidden(true)
+            Button {
+                app.go(.settings)
+            } label: {
+                Image("LayoLinkMark").renderingMode(.original).resizable().scaledToFit()
+                    .frame(width: layout.markWidth, height: layout.markHeight)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("设置")
+            .accessibilityHint("打开应用设置")
+            .cxID("settings")
         }
         .frame(minHeight: layout.minimumHeight)
         .padding(.top, layout.topInset)

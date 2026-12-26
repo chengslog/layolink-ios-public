@@ -28,7 +28,6 @@ struct StartView: View {
                         if let item = updates.release { UpdateSheet(item: item) }
                     }
                     .environment(\.cxSmallerText, app.prefs.smallerText == true)
-                    .onOpenURL { url in open(url, with: app) }
                     .task { await refresh(app) }
                     .onChange(of: app.tab) { _, _ in app.scheduleLink(immediate: true) }
                     .onChange(of: app.path) { _, _ in app.scheduleLink(immediate: true) }
@@ -99,7 +98,7 @@ struct StartView: View {
     private func shareNotice(_ app: AppStore) {
         guard app.testClock == nil, !app.assistantOpen, !app.chatRequiresUnlock,
               let ids = try? ShareInbox.shared().identifiers(), !ids.isEmpty else { return }
-        app.notice("有待核对的分享，长按加号打开助手")
+        app.notice("有待核对的分享，轻点星光按钮打开助手")
     }
     private func start() {
         do {
@@ -119,21 +118,7 @@ struct StartView: View {
         Task { await updates.check(app) }
         await app.refreshServices()
     }
-    private func open(_ url: URL, with app: AppStore) {
-        guard url.scheme == "chaoxi", let u = URLComponents(url: url, resolvingAgainstBaseURL: false),
-            let title = u.queryItems?.first(where: { $0.name == "title" })?.value?.nonempty
-        else { return }
-        let source = u.queryItems?.first(where: { $0.name == "block" })?.value?.blockReference
-        let proposal = Proposal(
-            title: String(title.prefix(120)), rows: [.init(title: String(title.prefix(1800)), blockId: source)],
-            source: "外部草稿")
-        if app.update({ w in
-            w.pending.insert(proposal, at: 0)
-            return true
-        }) == true {
-            app.notice("已存入「从思源创建」的待办草稿")
-        }
-    }
+
 }
 
 struct RootView: View {
@@ -180,7 +165,8 @@ struct RootView: View {
                     LockedPage().frame(maxHeight: .infinity)
                 } else {
                     layers(width: g.size.width, height: height, dock: dock)
-                        .accessibilityHidden(phase != .active)
+                        .allowsHitTesting(!app.assistantOpen)
+                        .accessibilityHidden(app.assistantOpen || phase != .active)
                     if app.showMenu {
                         Color.surfaceMask.ignoresSafeArea()
                             .contentShape(Rectangle()).onTapGesture { app.showMenu = false }
@@ -233,7 +219,7 @@ struct RootView: View {
             .coordinateSpace(name: "app")
             .targetFrame("window")
             .background {
-                if !lockedPage && phase == .active { ReorderSensor(dock: dock) }
+                if !lockedPage && !app.assistantOpen && phase == .active { ReorderSensor(dock: dock) }
             }
             .onPreferenceChange(RowPositions.self) { positions in
                 if app.hotspots != positions { app.hotspots = positions }
@@ -297,16 +283,12 @@ struct RootView: View {
             }
             ForEach(Array(app.path.enumerated()), id: \.offset) { index, page in
                 let active = index == app.path.count - 1
-                let reading: Bool = switch page {
-                case .record, .company: true
-                default: false
-                }
-                let margin = active ? detail.reserved + (reading ? detail.tail : 0) : 0
+                let margin = active ? detail.reserved : 0
                 let covered = active && (app.editor != nil || app.showMenu)
                 let visible = active || (index == app.path.count - 2 && edgeShift > 0)
                 screen(page)
                     .environment(\.cxActivePage, active)
-                    .environment(\.cxScrollTail, active ? (reading ? 0 : detail.tail) : DockLayout.contentInset(bottom: dock.bottom))
+                    .environment(\.cxScrollTail, active ? detail.tail : DockLayout.contentInset(bottom: dock.bottom))
                     .frame(width: width, height: max(0, height - margin), alignment: .top)
                     .frame(width: width, height: height, alignment: .top)
                     .background { Horizon(tab: app.tab, detail: true) }
@@ -369,11 +351,9 @@ struct RootView: View {
         case .company(let id): CompanyView(stockID: id)
         case .record(let key): ReaderView(recordKey: key)
         case .proposals: ProposalList()
-        case .source: SourceCapture()
         case .allRecords: AllRecordsView()
         case .funds: FundsView()
-        case .settings: PreferenceView()
-        case .advanced: AdvancedView()
+        case .settings, .advanced: PreferenceView()
         case .transfer: TransferView()
         case .service: ServiceView()
         case .rates: RatesView()

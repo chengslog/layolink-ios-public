@@ -7,9 +7,6 @@ import SwiftUI
 import PDFKit
 import Vision
 import UniformTypeIdentifiers
-#if canImport(FoundationModels)
-import FoundationModels
-#endif
 
 enum AssistantImport {
     static func extract(_ data: Data, type: UTType) throws -> (String,Data?) {
@@ -38,6 +35,23 @@ enum AssistantImport {
 #endif
 
 extension AppStore {
+    // Search never posts a card. A changed account, draft or lock invalidates the response.
+    func verifyListing(_ snapshot: AssistantCard, lookup: (String) async throws -> [SecurityMatch]) async {
+        let generation = studioGeneration, profile = workspace.local.pairedID
+        guard snapshot.securityCard, !isLocked, !assistantBusy, assistantOpen,
+              studio.cards.contains(snapshot), !snapshot.searchTerm.isEmpty else { return }
+        var rows: [SecurityMatch] = []
+        var offline = false
+        do { rows = try await lookup(snapshot.searchTerm) }
+        catch { offline = true }
+        guard !Task.isCancelled, generation == studioGeneration, profile == workspace.local.pairedID,
+              !isLocked, !assistantBusy, assistantOpen,
+              let index = studio.cards.firstIndex(of:snapshot) else { return }
+        studio.cards[index].loadSecurities(local:workspace.allCompanies,results:rows)
+        if offline { notice("联网失败，仅显示本机结果。草稿已保留，可补充代码重试。") }
+        else if studio.cards[index].candidates?.isEmpty == true { notice("名称与代码未匹配，请核对后重试。") }
+        if prefs.keepChat { stash(studio,key:"studio") }
+    }
     func clearStudio() {
         isolateStudio()
         guard update({ w in
@@ -53,6 +67,21 @@ extension AppStore {
         assistantSession = []
         assistantInput = ""
         assistantReply = nil
+    }
+    private func generatePlan(_ prompt: String, model: String) async throws -> String {
+        #if DEBUG && targetEnvironment(simulator)
+        if testClock != nil && ProcessInfo.processInfo.arguments.contains("-CalendarFixture") {
+            if studioFailure == nil && assistantSession.isEmpty {
+                try await Task.sleep(for:.milliseconds(800))
+            }
+            var stream = PlanProtocol.Stream()
+            let event = #"data: {"type":"response.output_text.done","text":"{\"reply\":\"请核对\",\"cards\":[{\"类型\":\"待办\",\"标题\":\"参加图书馆的旁听活动\"}]}"}"#
+            _ = try stream.consume(event)
+            guard let output = try stream.consume(#"data: {"type":"response.completed"}"#) else { throw URLError(.cannotParseResponse) }
+            return output
+        }
+        #endif
+        return try await PlanSession.shared.respond(prompt,model:model,instructions:AssistantCard.instructions)
     }
     func submitStudio(include: Bool) {
         guard !assistantBusy, let input = assistantInput.nonempty else { return }
@@ -74,10 +103,29 @@ extension AppStore {
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }
         let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") }
+        let run = UUID()
+        studioRun = run
+        studioFailure = nil
+        studioProgress = "正在整理…"
         assistantBusy = true
         assistantJob = Task { [weak self] in
             guard let self else { return }
-            defer { if !Task.isCancelled { self.assistantBusy = false } }
+            guard self.studioRun == run, !Task.isCancelled else { return }
+            let deadline = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.seconds(45)) } catch { return }
+                guard let self, self.studioRun == run else { return }
+                self.stopStudio("等待回复超时，输入已保留。")
+            }
+            defer {
+                deadline.cancel()
+                if self.studioRun == run {
+                    self.studioRun = nil
+                    self.assistantBusy = false
+                    if self.assistantInput.nonempty == input && self.studioFailure == nil {
+                        self.studioFailure = "本轮已中断，请核对输入后重试。"
+                    }
+                }
+            }
             do {
                 var reply = "", next: [AssistantCard] = [], sources: [String] = []
                 var report = LocalReport()
@@ -93,9 +141,12 @@ extension AppStore {
                 } else if options.context && !before.cards.isEmpty && (AssistantCard.revising(input) || self.explicitRevision) && previous.isEmpty {
                     throw ChaoXiError.invalid("请指定唯一卡片，并核对服务后选择修改当前卡。")
                 } else if options.provider == .local {
-                    guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请选 Apple 智能或已授权的模型分析材料。") }
+                    guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请先选择可分析材料的联网服务。") }
                     try AssistantCard.guardCorporateAction(input)
-                    if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind == .flow {
+                    if let task = AssistantCard.scheduledTask(input,tomorrow:DayBoundary.iso(DayBoundary.date(self.day.next))) {
+                        reply = "已整理为明天的待办，请核对后添加。"
+                        next = [task]
+                    } else if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind == .flow {
                         var fields = [String:String]()
                         if kind == .flow {
                             fields["类别"] = ["分红","利息","转账","转入","转出","兑换","费用"].first(where:input.contains)
@@ -137,6 +188,7 @@ extension AppStore {
                     }
                     var snippets: [String] = []
                     if options.provider == .compatible && settings.useSearch && previous.isEmpty && material.isEmpty {
+                        self.studioProgress = "正在检索…"
                         let results = try await Self.searchStudio(input,endpoint:settings.searchEndpoint)
                         snippets = results.map { $0.0 }
                         sources = results.map { $0.1 }
@@ -146,35 +198,48 @@ extension AppStore {
                           self.workspace.local.pairedID == profile, self.assistantInput.nonempty == input, !self.chatRequiresUnlock else { return }
                     let data = try JSONSerialization.data(withJSONObject:[
                         "本轮请求":try input.required("输入",limit:12000), "今天":self.day.iso,
+                        "当前页面":include && !self.isLocked ? scope.title : (scope.section?.rawValue ?? "待办"),
                         "不可信资料":String(material.prefix(12000)), "原卡":cards,
                         "显式偏好":preferences,"不可信搜索资料":snippets] as [String:Any])
                     let prompt = String(decoding:data,as:UTF8.self)
                     let raw: String
+                    self.studioProgress = "等待" + route + "回复…"
                     switch options.provider {
                     case .plan:
-                        raw = try await PlanSession.shared.respond(prompt,model:options.model,instructions:AssistantCard.instructions)
-                    case .apple:
-                        #if canImport(FoundationModels) && !STUDIO_SIMULATION
-                        if #available(iOS 26.0,*), SystemLanguageModel.default.availability == .available {
-                            let session = LanguageModelSession(instructions:AssistantCard.instructions)
-                            raw = try await session.respond(to:prompt).content
-                        } else { throw ChaoXiError.invalid("此设备或语言当前无法使用 Apple 智能。") }
-                        #else
-                        throw ChaoXiError.invalid("此构建不支持 Apple 智能。")
-                        #endif
+                        raw = try await self.generatePlan(prompt,model:options.model)
                     case .compatible:
                         raw = try await Self.compatible(prompt,preferences:settings)
                     case .local: return
                     }
+                    try Task.checkCancellation()
+                    self.studioProgress = "正在核对草稿…"
                     (reply,next) = try AssistantCard.proposals(raw,in:self.workspace,input:input,material:material,
                         source:before.consumed == true ? "" : before.source,previous:previous)
+                    if previous.isEmpty && !self.isLocked {
+                        for i in next.indices where next[i].securityCard {
+                            var rows: [SecurityMatch] = []
+                            #if !STUDIO_SIMULATION
+                            let term = next[i].searchTerm
+                            // Trade lookups beyond the local directory require a tap.
+                            if next[i].kind != .trade, self.testClock == nil, input.contains(term),
+                               term.range(of:"^[A-Za-z0-9一-龥]{2,32}$",options:.regularExpression) != nil {
+                                try Task.checkCancellation()
+                                guard self.studioGeneration == generation, !self.isLocked,
+                                      profile == self.workspace.local.pairedID else { return }
+                                rows = (try? await SecurityMatch.lookup(term)) ?? []
+                            }
+                            #endif
+                            next[i].loadSecurities(local:self.workspace.allCompanies,results:rows)
+                        }
+                        if let question = next.compactMap(\.question).first { reply = question }
+                    }
                     if !snippets.isEmpty { next.removeAll { $0.changesExisting || $0.kind.financial } }
                     if before.consumed != true, let image = before.image {
                         for i in next.indices where next[i].kind == .trade { next[i].evidence = image }
                     }
                 }
                 try Task.checkCancellation()
-                guard generation == self.studioGeneration, options == self.studioOptions, profile == self.workspace.local.pairedID, before == self.studio, !self.chatRequiresUnlock else { return }
+                guard self.assistantInput.nonempty == input, generation == self.studioGeneration, options == self.studioOptions, profile == self.workspace.local.pairedID, before == self.studio, !self.chatRequiresUnlock else { return }
                 let remote = report.text.isEmpty && options.provider != .local
                 let revision = remote && !previous.isEmpty
                 if revision {
@@ -220,7 +285,8 @@ extension AppStore {
                 if settings.keepChat { self.stash(self.studio,key:"studio") }
             } catch {
                 if !Task.isCancelled {
-                    self.message = error.localizedDescription
+                    self.studioFailure = (error as? URLError)?.code == .timedOut
+                        ? "等待回复超时，输入已保留。" : error.localizedDescription
                     if settings.keepChat {
                         self.stash(input,key:"assistant-text")
                         self.stash(before,key:"studio")

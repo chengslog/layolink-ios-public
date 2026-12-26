@@ -62,7 +62,7 @@ struct LocalAuthorization {
         let first = lines[0].split(separator:" ")
         let hosts = lines.filter { $0.lowercased().hasPrefix("host:") }
         guard first.count==3, first[0]=="GET", first[2]=="HTTP/1.1", first[1].hasPrefix("/auth/callback?"),
-              hosts.count==1, hosts[0].lowercased()=="host: 127.0.0.1:\(port)",
+              hosts.count==1, hosts[0].dropFirst(5).trimmingCharacters(in: .whitespaces).lowercased()=="127.0.0.1:\(port)",
               let url=URL(string:"http://127.0.0.1:\(port)"+String(first[1])),
               let parts=URLComponents(url:url,resolvingAgainstBaseURL:false), url.fragment == nil,
               let fields=parts.queryItems, Set(fields.map(\.name)).count==fields.count,

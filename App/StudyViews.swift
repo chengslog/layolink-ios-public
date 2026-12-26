@@ -19,6 +19,10 @@ struct StudiesView: View {
     var body: some View {
         let data = all
         SettingsShell("投资工具") {
+            Button("自定义观测指标") {
+                app.metricTemplate = nil
+                app.editor = .study(nil)
+            }.buttonStyle(CapsuleActionStyle()).cxID("study.compose")
             if let row = selected {
                 OptionGroup("观测指标") {
                     Menu {
@@ -75,7 +79,7 @@ struct StudiesView: View {
                             in: Circle())
                         .overlay { Circle().stroke(Color.borderHighlight, lineWidth: 1) }
                     Text("添加第一组观测").cx(18, .semibold)
-                    Text("轻点底部加号新建指标，也可在下方选择模板。录入后可查看走势、历史分位和区间对比。")
+                    Text("可自定义观测指标，或在下方选择模板。录入后可查看走势、历史分位和区间对比。")
                         .cx(14).lineSpacing(3).foregroundStyle(Color.muted)
                 }.padding(18).plate()
             }

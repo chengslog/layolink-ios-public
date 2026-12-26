@@ -116,7 +116,11 @@ private struct ArticleBody: View {
                     if !masked, let note = row.note?.nonempty, note != row.body?.nonempty {
                         let notes = JournalBlock.parse(note)
                         ForEach(notes.indices, id: \.self) { i in
-                            JournalReading(block: notes[i], size: 14).padding(.top, 6)
+                            JournalReading(
+                                block: notes[i],
+                                articleID: row.section == .articles ? row.id : nil,
+                                size: 14
+                            ).padding(.top, 6)
                         }
                     }
                     HStack(spacing: 15) {

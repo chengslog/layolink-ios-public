@@ -77,16 +77,35 @@ extension AppStore {
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
         precondition(reopened.studio.cards.first?.kind == .task && reopened.studio.cards.first?.selected == true)
-        reopened.configureStudio { $0.provider = .apple }
-        reopened.assistantInput = "测试设备不可用"
+        let phrase = "明天要参加图书馆的旁听活动"
+        reopened.assistantInput = phrase
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
-        precondition(reopened.assistantInput == "测试设备不可用" && model.prompts.count == 3)
+        precondition(reopened.studio.cards.first?["标题"] == "参加图书馆的旁听活动")
+        precondition(!reopened.assistantBusy && reopened.studio.cards.first?.selected == true)
         reopened.configureStudio { $0.provider = .compatible }
         reopened.assistantInput = "未配置的备用接口"
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
         precondition(reopened.assistantInput == "未配置的备用接口" && model.prompts.count == 3)
+        reopened.configureStudio { $0.provider = .plan }
+        reopened.assistantInput = phrase
+        reopened.submitStudio(include:false)
+        await reopened.assistantJob?.value
+        precondition(!reopened.assistantBusy && reopened.studioFailure != nil && reopened.assistantInput == phrase)
+        model.payload = #"{"reply":"核对","cards":[]}"#
+        reopened.submitStudio(include:false)
+        reopened.stopStudio("停止")
+        await reopened.assistantJob?.value
+        precondition(!reopened.assistantBusy && reopened.assistantInput == phrase)
+        reopened.submitStudio(include:false)
+        await reopened.assistantJob?.value
+        let proposed = reopened.studio.cards
+        precondition(proposed.count == 1 && proposed[0].kind == .task && proposed[0].selected)
+        precondition(proposed[0]["计划"] == DayBoundary.iso(DayBoundary.date(reopened.day.next)))
+        precondition(!reopened.workspace.allTasks.contains { $0.title == proposed[0].title })
+        reopened.acceptCards()
+        precondition(reopened.workspace.allTasks.filter { $0.title == proposed[0].title }.count == 1)
         app.clearStudio()
         app.assistantOpen = true
         app.voicePhase = .typing
@@ -352,9 +371,49 @@ extension AppStore {
         precondition(indirect.isEmpty)
         let stale = try AssistantCard.proposals(rawClear,in:app.workspace,input:"改为下午",material:"",source:"",previous:allowed).1
         precondition(stale.first?.clearing == false)
+        app.clearStudio()
+        app.configureStudio { $0.provider = .plan; $0.context = false }
+        let unchanged = app.workspace.allRecords
+        try await send("今天买了100股茅台",[["类型":"交易","标的":"茅台","成交状态":"已成交","方向":"买入","数量":"100","价格":"100"]])
+        let draft = app.studio.cards[0]
+        precondition(draft.question != nil && draft["价格"].isEmpty && draft["数量"] == "100")
+        try await send("每股1400元",[["类型":"交易","卡号":draft.id.uuidString,"价格":"1400"]])
+        precondition(model.prompts.last!.contains(draft.id.uuidString))
+        precondition(app.studio.cards[0].id == draft.id && app.studio.cards[0]["价格"] == "1400")
+        precondition(unchanged == app.workspace.allRecords)
+        app.clearStudio()
+        try await send("我突然有一个产品想法",[["类型":"想法","标题":"灵感"]])
+        let idea = app.studio.cards[0]
+        try await send("通勤时离线阅读",[["类型":"想法","卡号":idea.id.uuidString,"正文":"通勤时离线阅读"]])
+        precondition(app.studio.cards[0].id == idea.id && app.studio.cards[0]["正文"] == "通勤时离线阅读")
+        precondition(unchanged == app.workspace.allRecords)
+        app.clearStudio()
+        app.revealFigures()
+        try await send("添加沪深300ETF",[["类型":"ETF","标题":"沪深300ETF","代码":"510333","候选":"假产品|510333"]])
+        let firstQuery = app.studio.cards[0]
+        precondition(firstQuery["代码"].isEmpty && firstQuery.chosen == nil)
+        await app.verifyListing(firstQuery) { _ in throw URLError(.notConnectedToInternet) }
+        precondition(app.studio.cards.first?.id == firstQuery.id && app.studio.cards.first?.chosen == nil)
+        app.studio.cards[0].prepareSecurity(name:"沪深300ETF",code:"510302")
+        let retry = app.studio.cards[0]
+        let listing = SecurityMatch(name:"沪深300ETF合成",code:"510302",exchange:"上交所",market:"A股",currency:"CNY",etf:true)
+        await app.verifyListing(retry) { term in
+            precondition(term == "510302")
+            return [listing]
+        }
+        precondition(app.studio.cards[0].candidates?.count == 1 && !app.studio.cards[0].validSelection)
+        let recovered = app.studio.cards[0]
+        await app.verifyListing(recovered) { _ in
+            app.studio.cards[0].prepareSecurity(name:"新查询",code:"")
+            return [listing]
+        }
+        precondition(app.studio.cards[0].candidates == nil && app.studio.cards[0].searchTerm == "新查询")
+        precondition(unchanged == app.workspace.allRecords)
+        print("PASS   Offline listing retry, exact query, stale lookup and consent gate (simulated)")
+        print("PASS   Plus simulated price and idea follow-up without business writes")
         print("PASS   Affirmative intent, scoped revisions, reauthorization, parked batches and bound net dividends")
         print("PASS   Audit reorder, scope, privacy, evidence, sync conflicts, receipt collection, reopen and undo")
-        print("PASS   Local posting cards and unavailable Apple/compatible paths without automatic fallback")
+        print("PASS   Local posting cards and unavailable compatible service without automatic fallback")
         print("PASS   Simulated model → draft → revise → select → atomic save → reopen → undo → local report → offline recovery")
     }
 }

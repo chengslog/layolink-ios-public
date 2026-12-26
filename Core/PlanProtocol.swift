@@ -28,19 +28,34 @@ enum PlanProtocol {
     }
     struct Stream {
         private var output = ""
+        private var finishedText = ""
         private var size = 0
         mutating func consume(_ line: String) throws -> String? {
             size += line.utf8.count
             guard size <= 4_000_000 else { throw ChaoXiError.invalid("模型回复过长。") }
             guard line.hasPrefix("data:") else { return nil }
-            guard let event = try JSONSerialization.jsonObject(with:Data(line.dropFirst(5).utf8)) as? [String:Any] else {
+            let payload = String(line.dropFirst(5)).trimmed
+            if payload == "[DONE]" { throw ChaoXiError.invalid("未收到完整回复，请重试。") }
+            guard let event = try? JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:Any] else {
                 throw ChaoXiError.invalid("回复事件格式不正确。")
             }
             switch event["type"] as? String {
             case "response.output_text.delta": output += event["delta"] as? String ?? ""
+            case "response.output_text.done": finishedText += event["text"] as? String ?? ""
             case "response.completed":
-                guard !output.isEmpty else { throw ChaoXiError.invalid("未收到文字回复。") }
-                return output
+                let response = event["response"] as? [String:Any]
+                if let status = response?["status"] as? String, status != "completed" {
+                    throw ChaoXiError.invalid("本轮回复中断，请重试。")
+                }
+                let items = response?["output"] as? [[String:Any]] ?? []
+                let text = items.filter { $0["type"] as? String == "message" }
+                    .flatMap { $0["content"] as? [[String:Any]] ?? [] }
+                    .filter { $0["type"] as? String == "output_text" }
+                    .compactMap { $0["text"] as? String }.joined()
+                guard let complete = text.nonempty ?? finishedText.nonempty ?? output.nonempty else {
+                    throw ChaoXiError.invalid("未收到文字回复。")
+                }
+                return complete
             case "response.failed","response.incomplete","error": throw ChaoXiError.invalid("本轮回复中断，请重试。")
             default: break
             }

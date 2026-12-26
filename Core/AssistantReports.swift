@@ -2,7 +2,13 @@ import Foundation
 
 struct StudioOptions: Codable, Equatable {
     enum Provider: String, Codable, CaseIterable {
-        case plan = "ChatGPT", local = "本机整理", apple = "Apple 智能", compatible = "兼容接口"
+        case plan = "ChatGPT", local = "本机整理", compatible = "兼容接口"
+
+        init(from decoder: Decoder) throws {
+            let name = try decoder.singleValueContainer().decode(String.self)
+            // Retired and unknown providers must never opt in to a network service.
+            self = Provider(rawValue:name) ?? .local
+        }
     }
     var provider: Provider = .local
     var audience: UUID?
@@ -259,16 +265,23 @@ struct LocalReport {
 
 extension AppStore {
     var studioOptions: StudioOptions { prefs.studio ?? StudioOptions() }
+    func stopStudio(_ reason: String? = nil) {
+        studioRun = nil
+        assistantJob?.cancel()
+        assistantBusy = false
+        studioFailure = reason
+    }
     func isolateStudio() {
         studioGeneration = UUID()
         remoteCardIDs = []
         explicitRevision = false
-        assistantJob?.cancel()
-        assistantBusy = false
+        stopStudio()
     }
     var revisionCards: [AssistantCard] {
-        guard studioOptions.context, !AssistantCard.deniesWrite(assistantInput),
-              AssistantCard.revising(assistantInput) || explicitRevision,
+        let followUp = studio.cards.count == 1 && studio.cards.first?.question != nil
+        let link = followUp && studio.cards.first?.kind == .article && assistantInput.hasPrefix("https://")
+        guard link || !AssistantCard.deniesWrite(assistantInput),
+              (studioOptions.context || mayReauthorize) && (AssistantCard.revising(assistantInput) || explicitRevision || followUp),
               !studio.cards.isEmpty, Set(studio.cards.map(\.id)) == remoteCardIDs else { return [] }
         if let index = AssistantCard.targetIndex(assistantInput,count:studio.cards.count) {
             return studio.cards.indices.contains(index) ? [studio.cards[index]] : []
@@ -304,12 +317,20 @@ extension AppStore {
         let unlocked = !isLocked
         let receipt = studio.consumed == true ? nil : studio.image
         let today = day
-        let remaining = studio.remaining
+        let completed = Set(assistantSession.filter { $0.role == "receipt" }.compactMap(\.context))
+        guard !selected.isEmpty, Set(selected.map(\.id)).count == selected.count,
+              !selected.contains(where:{ completed.contains($0.id.uuidString) }) else { return }
+        var remaining = studio.remaining
+        remaining.cards = studio.cards.filter { !$0.selected }
+        if !remaining.cards.isEmpty { remaining.audience = studio.audience }
+        let receipts = selected.map { AssistantMessage(role:"receipt",text:"已添加 · " + $0.confirmationText,context:$0.id.uuidString) }
+        let history = Array((assistantSession + receipts).suffix(80))
         let keep = prefs.keepChat
         let summary = selected.map { $0.kind.rawValue }.joined(separator:"、")
         guard perform("已保存 \(selected.count) 项", { book in
             try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears)
-            if keep && remaining.parked != nil {
+            if keep { book.local.assistant = history }
+            if keep && (remaining.parked != nil || !remaining.cards.isEmpty) {
                 if book.local.workInProgress == nil { book.local.workInProgress = [:] }
                 book.local.workInProgress?["studio"] = try JSONEncoder().encode(remaining)
             } else { book.local.workInProgress?["studio"] = nil }
@@ -321,6 +342,30 @@ extension AppStore {
         priorCards = []
         assistantReply = nil
         report = LocalReport()
-        hideAssistant()
+        remoteCardIDs.formIntersection(remaining.cards.map(\.id))
+        assistantSession = history
+        explicitRevision = false
+    }
+}
+
+// One identity per microphone take. Late recognition, cancellation and
+// interruption never submit an earlier take or overwrite newly typed text.
+struct ConversationTake {
+    enum Mode { case text, dictation, continuous, muted }
+    var mode: Mode = .text
+    private(set) var id = UUID()
+    mutating func begin(live: Bool) {
+        id = UUID()
+        mode = live ? .continuous : .dictation
+    }
+    mutating func cancel(mute: Bool = false) {
+        id = UUID()
+        mode = mute ? .muted : .text
+    }
+    mutating func finish(_ token: UUID, draft: String, text: String, final: Bool, send: Bool) -> (draft:String, send:Bool)? {
+        guard id == token, mode == .dictation || mode == .continuous else { return nil }
+        let submit = send && text.nonempty != nil && (mode == .dictation || final)
+        cancel()
+        return (draft + text,submit)
     }
 }

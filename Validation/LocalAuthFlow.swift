@@ -21,25 +21,35 @@ import Security
         precondition(bytes.count == 270 && Array(bytes.suffix(5)) == [2,3,1,0,1])
         let jwk=["kid":"unit","kty":"RSA","alg":"RS256","n":b64(bytes.subdata(in:9..<265)),"e":"AQAB"]
         let issuer="https://issuer.example.org"
-        func signed(_ exp:Double) throws -> String {
-            let payload: [String:Any]=["iss":issuer,"aud":grant.client,"sub":"fixture","nonce":attempt.nonce,"exp":exp]
+        func signed(_ exp:Double, aud: Any? = nil, azp: String? = nil) throws -> String {
+            var payload: [String:Any]=["iss":issuer,"aud":aud ?? grant.client,"sub":"fixture","nonce":attempt.nonce,"exp":exp]
+            if let azp { payload["azp"] = azp }
             let h=b64(Data(#"{"alg":"RS256","kid":"unit"}"#.utf8))
             let content=try h+"."+b64(JSONSerialization.data(withJSONObject:payload))
             let signature=SecKeyCreateSignature(fixture,.rsaSignatureMessagePKCS1v15SHA256,Data(content.utf8) as CFData,nil)!
             return content+"."+b64(signature as Data)
         }
         let jwt=try signed(Date().timeIntervalSince1970+300)
+        let arrayAudJWT=try signed(Date().timeIntervalSince1970+300, aud:[grant.client])
+        let multiAudJWT=try signed(Date().timeIntervalSince1970+300, aud:[grant.client, "other_audience"], azp:grant.client)
+        let badAzpJWT=try signed(Date().timeIntervalSince1970+300, aud:[grant.client, "other_audience"], azp:"other_audience")
         func verify(_ text:String,nonce:String?=nil,client:String?=nil,iss:String?=nil) throws -> String {
             try PlanIdentity.verify(text,nonce:nonce ?? attempt.nonce,client:client ?? grant.client,issuer:iss ?? issuer,jwks:[jwk]).0
         }
         let subject=try verify(jwt)
         precondition(subject=="fixture")
+        let single = try verify(arrayAudJWT)
+        let multi = try verify(multiAudJWT)
+        precondition(single == "fixture" && multi == "fixture")
+        reject { _ = try verify(signed(Date().timeIntervalSince1970+300,aud:[grant.client,"other"])) }
+        reject { _ = try verify(signed(Date().timeIntervalSince1970-1)) }
+        reject { _ = try verify(badAzpJWT) }
         reject { _ = try verify(jwt,nonce:"other") }
         reject { _ = try verify(jwt,client:"other") }
         reject { _ = try verify(jwt,iss:"https://other.example.org") }
         reject { _ = try verify(signed(1)) }
         reject { _ = try verify(jwt+"AA") }
-        print("PASS   Ephemeral mock issuer: signature, issuer, audience, nonce, expiry and subject")
+        print("PASS   Ephemeral mock issuer: signature, issuer, string/array audience, azp, nonce, expiry and subject")
     }
     #endif
     static func main() throws {

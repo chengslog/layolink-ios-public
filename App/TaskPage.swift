@@ -51,8 +51,11 @@ extension View {
             .padding(.horizontal, 32).clipped().padding(.horizontal, -32)
     }
 
-    func taskSectionAnchor(_ group: TaskBucket, editingID: String?, clipped: Bool) -> some View {
-        let selected = editingID != nil && group.rows.contains { $0.id == editingID }
+    func taskSectionAnchor(_ group: TaskBucket, editingID: String?, clipped: Bool, includeDone: Bool = false) -> some View {
+        let selected = editingID != nil && (
+            group.rows.contains { $0.id == editingID }
+            || (includeDone && group.doneRows.contains { $0.id == editingID })
+        )
         return taskAnchor(.section, when: selected).opacity(selected && clipped ? 0 : 1)
     }
 }
@@ -69,6 +72,8 @@ struct TaskPage: View {
         nonmutating set { if !embeddedHome && active { app.taskFilter = newValue } }
     }
     @State var exposed = Set<String>()
+    @State var showProjectCompleted = false
+    @State var completedOverrides = Set<String>()
     @State var revealedTask: String?
     @State var moving: TodoItem?
     @State var showDetail = false
@@ -113,7 +118,7 @@ struct TaskPage: View {
         if let folder, let kind { return folder.icon(kind) }
         return nil
     }
-    var buckets: [TaskBucket] { book.buckets(scope, day: app.day, filter: filter, adding: adding) }
+    var buckets: [TaskBucket] { app.pageBuckets(scope,filter:filter,adding:adding) }
     var isProject: Bool { kind == .projects }
     var selectedToday: Bool { scope == .list(.today) }
     private var planning: Bool { scope == .list(.upcoming) }
@@ -201,6 +206,7 @@ struct TaskPage: View {
             if active {
                 filter = nil
                 exposed = []
+                completedOverrides = []
                 revealedTask = nil
                 app.selection = app.selection.filter { book.task($0) != nil }
             }
@@ -241,7 +247,10 @@ struct TaskPage: View {
                 VStack(spacing: 0) {
                     // A notification can open a task outside the current Today filter.
                     if editing, let draft = app.taskDraft, draft.existing,
-                       !groups.contains(where: { group in group.rows.contains { $0.id == draft.id } }) {
+                       !groups.contains(where: { group in
+                           group.rows.contains { $0.id == draft.id }
+                               || (showsCompleted(for: group) && group.doneRows.contains { $0.id == draft.id })
+                       }) {
                         Color.clear.frame(height: 0)
                             .taskSlot(draft.id, selected: draft.id, expansion: visibleExpansion)
                     }
@@ -295,7 +304,7 @@ struct TaskPage: View {
         } else if let folder, let kind {
             HStack(spacing: 10) {
                 Back().padding(.trailing, -5)
-                let value = book.progress(scope, day: app.day)
+                let value = app.taskProgress(scope)
                 if isProject {
                     Ring(ratio: value.ratio, size: 39, label: true)
                 } else {
@@ -323,7 +332,9 @@ struct TaskPage: View {
                 .accessibilityLabel(kind.rawValue + "操作").cxID("folder.menu")
             }.padding(.leading, 4).padding(.trailing, 13).frame(minHeight: 56)
         } else {
-            Heading(title, icon: layoutIcon) { filterButton }
+            Heading(title, icon: layoutIcon) {
+                filterButton
+            }
         }
     }
     private var filterButton: some View {
@@ -398,21 +409,43 @@ struct TaskPage: View {
             }
             if isProject {
                 let folded = app.prefs.foldedProjects?.contains(folder.id) == true
-                HStack(spacing: 8) {
+                let hasCompleted = buckets.contains { $0.doneCount > 0 }
+                HStack(spacing: 10) {
                     Button {
-                            revealedTask = nil
+                        revealedTask = nil
+                        exposed.removeAll()
                         app.change { $0.toggleSections(folder.id) }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Mark(folded ? "ChevronRight" : "ChevronDown", 14)
-                            Text(folded ? "展开全部分组" : "收起全部分组").cx(14, .medium)
+                            Text(folded ? "展开全部分组" : "收起全部分组").cx(14, .medium).lineLimit(1).minimumScaleFactor(0.85)
                         }.hitArea()
                     }.cxID("project.sections")
-                    Spacer()
+                    Spacer(minLength: 4)
+                    if hasCompleted {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                showProjectCompleted.toggle()
+                                completedOverrides.removeAll()
+                                if showProjectCompleted && folded {
+                                    app.change { $0.toggleSections(folder.id) }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: showProjectCompleted ? "eye.slash" : "eye")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(showProjectCompleted ? "隐藏已完成" : "显示已完成")
+                                    .cx(13, .medium).lineLimit(1).minimumScaleFactor(0.82)
+                            }.hitArea()
+                        }
+                        .accessibilityLabel(showProjectCompleted ? "隐藏已完成任务" : "显示已完成任务")
+                        .cxID("project.completed")
+                    }
                     Button("添加分组") {
                         draftHeading = ""
                         panel = .heading(nil)
-                    }.cx(14).hitArea().cxID("heading.new")
+                    }.cx(14).lineLimit(1).minimumScaleFactor(0.85).hitArea().cxID("heading.new")
                 }.foregroundStyle(Color.action).disabled(pick)
             }
         }
@@ -469,29 +502,60 @@ struct TaskPage: View {
             }
         }
     }
+    func showsCompleted(for group: TaskBucket) -> Bool {
+        isProject && !group.doneRows.isEmpty && (showProjectCompleted != completedOverrides.contains(group.id))
+    }
+    func toggleSectionCompleted(_ groupID: String) {
+        let nextShow = !(showProjectCompleted != completedOverrides.contains(groupID))
+        withAnimation(.easeOut(duration: 0.18)) {
+            completedOverrides.toggleValue(groupID)
+            if nextShow {
+                exposed.insert("done-open:" + groupID)
+            } else {
+                exposed.remove("done-open:" + groupID)
+            }
+        }
+    }
     private func section(_ group: TaskBucket, index: Int, first: Bool, currentStage: Int?, entryHeight: CGFloat) -> some View {
         let projectGroup = isProject
-        let collapsed = group.isFolded(
+        let showingDone = showsCompleted(for: group)
+        let baseCollapsed = group.isFolded(
             project: projectGroup, inserting: app.drag?.source == .insert,
             toggled: exposed.contains("fold:" + group.id), revealedTask: revealedTask)
+        let collapsed = baseCollapsed && !(showingDone && exposed.contains("done-open:" + group.id))
         let editingID = app.taskDraft?.id
+        let visibleDone = showingDone ? group.doneRows : []
+        let hasVisibleRows = !group.rows.isEmpty || !visibleDone.isEmpty
         return VStack(spacing: 0) {
             sectionHeader(group, index: index, current: currentStage == index, collapsed: collapsed)
-                .taskSectionAnchor(group, editingID: editingID, clipped: clippedSection)
+                .taskSectionAnchor(group, editingID: editingID, clipped: clippedSection, includeDone: showingDone)
                 // Keep the gap below the section title. When adding first,
                 // the entry slot supplies it; empty dates stay compact.
-                .padding(.bottom, collapsed || group.rows.isEmpty || group.entryIndex == 0 ? 0 : TaskCardLayout.groupGap)
+                .padding(.bottom, collapsed || !hasVisibleRows || group.entryIndex == 0 ? 0 : TaskCardLayout.groupGap)
             if !collapsed {
                 ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
                     if group.entryIndex == index { entrySlot(entryHeight) }
-                    line(row, bucket: group, project: projectGroup).padding(.leading, projectGroup ? 22 : 0)
+                    let nextRowID: String? = index + 1 < group.rows.count
+                        ? group.rows[index + 1].id
+                        : visibleDone.first?.id
+                    let showDivider = nextRowID != nil && nextRowID != visibleExpansion?.id && group.entryIndex != index + 1
+                    line(row, bucket: group, project: projectGroup, showDivider: showDivider)
+                        .padding(.leading, projectGroup ? 22 : 0)
                         .taskSlot(row.id, selected: editingID, expansion: visibleExpansion)
                         .id(group.id + "-row:" + row.id)
                 }
                 if group.entryIndex == group.rows.count { entrySlot(entryHeight) }
+                ForEach(Array(visibleDone.enumerated()), id: \.element.id) { index, row in
+                    let nextRowID = index + 1 < visibleDone.count ? visibleDone[index + 1].id : nil
+                    let showDivider = nextRowID != nil && nextRowID != visibleExpansion?.id
+                    line(row, bucket: group, project: projectGroup, showDivider: showDivider)
+                        .padding(.leading, projectGroup ? 22 : 0)
+                        .taskSlot(row.id, selected: editingID, expansion: visibleExpansion)
+                        .id(group.id + "-done-row:" + row.id)
+                }
             }
         }.background(alignment: .leading) {
-            if projectGroup && !collapsed {
+            if projectGroup && !collapsed && hasVisibleRows {
                 LinearGradient(
                     colors: [Color.sky.opacity(0.22), Color.sky.opacity(0.05)],
                     startPoint: .top, endPoint: .bottom
@@ -500,7 +564,7 @@ struct TaskPage: View {
             }
         }.padding(.top, first || projectGroup ? 0 : 10)
             .overlay(alignment: .top) {
-                if !first && folder == nil && group.period == nil && !group.rows.isEmpty {
+                if !first && folder == nil && group.period == nil && hasVisibleRows {
                     Rectangle().fill(Color.hair).frame(height: 0.5)
                 }
             }
@@ -540,33 +604,62 @@ struct TaskPage: View {
     }
     private func stageHead(_ group: TaskBucket, index: Int, isCurrent: Bool) -> some View {
         let allDone = group.rows.isEmpty && group.doneCount > 0
-        return Button {
-            panel = .stage(group.id)
-        } label: {
-            HStack(spacing: 8) {
-                Group {
-                    if allDone {
-                        Mark("check", 13, .sky)
-                            .frame(width: 25, height: 25)
-                            .background(Color.surfaceTint, in: Circle())
-                    } else {
-                        Text("\(index+1)").cx(13, .bold).monospacedDigit()
-                            .foregroundStyle(isCurrent ? Color.white : Color.action)
-                            .frame(width: 25, height: 25)
-                            .background(isCurrent ? Color.sky : Color.surfaceTint, in: Circle())
-                    }
+        let showingDone = showsCompleted(for: group)
+        return HStack(spacing: 0) {
+            Button {
+                if allDone {
+                    toggleSectionCompleted(group.id)
+                } else {
+                    panel = .stage(group.id)
                 }
-                Text(group.title).cx(15, .semibold).lineLimit(1).minimumScaleFactor(0.68)
-                StatusTag(
-                    text: "\(group.doneCount)/\(group.doneCount+group.rows.count)",
-                    tint: allDone ? .sky : .muted,
-                    background: allDone ? .surfaceTint : .surfaceControl
-                ).monospacedDigit()
-                Spacer(minLength: 0)
-                if !pick { Mark("more", 18, .fog).frame(width: 42) }
-            }.frame(minHeight: 48).contentShape(Rectangle())
-        }.disabled(pick).cxID("stage." + group.id)
-            .lifted(.heading(group.id), group.title, enabled: active)
+            } label: {
+                HStack(spacing: 8) {
+                    Group {
+                        if allDone {
+                            Mark("check", 13, .sky)
+                                .frame(width: 25, height: 25)
+                                .background(Color.surfaceTint, in: Circle())
+                        } else {
+                            Text("\(index+1)").cx(13, .bold).monospacedDigit()
+                                .foregroundStyle(isCurrent ? Color.white : Color.action)
+                                .frame(width: 25, height: 25)
+                                .background(isCurrent ? Color.sky : Color.surfaceTint, in: Circle())
+                        }
+                    }
+                    Text(group.title).cx(15, .semibold).lineLimit(1).minimumScaleFactor(0.68)
+                    StatusTag(
+                        text: "\(group.doneCount)/\(group.doneCount+group.rows.count)",
+                        tint: allDone ? .sky : .muted,
+                        background: allDone ? .surfaceTint : .surfaceControl
+                    ).monospacedDigit()
+                    Spacer(minLength: 4)
+                }.frame(minHeight: 48).contentShape(Rectangle())
+            }.disabled(pick).cxID("stage." + group.id)
+            if !pick && group.doneCount > 0 {
+                Button {
+                    toggleSectionCompleted(group.id)
+                } label: {
+                    Image(systemName: showingDone ? "eye.slash" : "eye")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(showingDone ? Color.action : Color.fog)
+                        .frame(width: 38, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(showingDone ? "隐藏已完成" : "显示已完成")
+                .accessibilityValue(group.title)
+                .cxID("stage.completed." + group.id)
+            }
+            if !pick {
+                Button {
+                    panel = .stage(group.id)
+                } label: {
+                    Mark("more", 18, .fog).frame(width: 38, height: 48).contentShape(Rectangle())
+                }
+                .accessibilityLabel(group.title + "分组操作")
+                .cxID("stage.menu." + group.id)
+            }
+        }
+        .lifted(.heading(group.id), group.title, enabled: active)
     }
     private func fold(_ group: TaskBucket) {
         if group.collapsed, let revealedTask, group.rows.contains(where: { $0.id == revealedTask }) {
@@ -580,7 +673,7 @@ struct TaskPage: View {
         folder.fold(group.id)
         app.update { w in try w.saveGroup(kind, folder) }
     }
-    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool) -> some View {
+    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool) -> some View {
         TaskLine(
             row: row, scope: scope, simple: false, selecting: pick, showStar: project,
             context: book.rowContext(row, scope: scope, day: app.day),
@@ -591,12 +684,12 @@ struct TaskPage: View {
             },
             planLabel: bucket.period?.rowLabel(for: row)
         ).overlay(alignment: .bottom) {
-            if folder != nil && bucket.rows.last?.id != row.id {
+            if showDivider {
                 Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
             }
         }.lifted(.task(row.id, bucket.id), row.title, enabled: active && bucket.canMove && !row.done)
             .background {
-                // Logbook rows cannot be dragged, but the editor still needs their return position.
+                // Completed rows cannot be dragged, but the editor still needs their return position.
                 if active && row.done { Color.clear.targetFrame("todo:" + row.id) }
             }
     }

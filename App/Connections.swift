@@ -81,6 +81,7 @@ struct PasswordEntry: View {
     }
 }
 struct ServiceView: View {
+    var onBack: (() -> Void)? = nil
     @Environment(AppStore.self) var app
     @State private var endpoint = ""
     @State private var model = ""
@@ -92,15 +93,15 @@ struct ServiceView: View {
     @State private var testingModels = false
     var unchanged: Bool { app.prefs.endpoint == endpoint.trimmed && !app.prefs.endpoint.isEmpty }
     var body: some View {
-        SettingsShell("助手服务") {
+        SettingsShell("助手服务",onBack:onBack) {
             StudioSettings()
             OptionGroup("备用接口状态") {
                 SettingRow(
-                    "Sparkles", .optionViolet, app.prefs.endpoint.isEmpty ? "本机整理" : "已配置联网助手",
-                    app.prefs.endpoint.isEmpty ? "按输入整理草稿，可离线使用" : app.prefs.chatModel
+                    "Sparkles", .optionViolet, "兼容接口",
+                    app.prefs.endpoint.isEmpty ? "可选，需自行配置" : app.prefs.chatModel
                 ) {
                     StatusTag(
-                        text: app.prefs.endpoint.isEmpty ? "离线就绪" : "已配置",
+                        text: app.prefs.endpoint.isEmpty ? "未配置" : "已配置",
                         tint: app.prefs.endpoint.isEmpty ? .muted : .action,
                         background: app.prefs.endpoint.isEmpty ? .surfaceControl : .surfaceTint)
                 }
@@ -140,9 +141,9 @@ struct ServiceView: View {
                     }
                 }.disabled(testingModels)
             }
-            PanelButton("保存服务") { save() }.cxID("service.save")
+            PanelButton("保存并使用兼容接口") { save() }.cxID("service.save")
             if !app.prefs.endpoint.isEmpty {
-                PanelButton("改用本机整理", primary: false) { remove = true }
+                PanelButton("移除兼容接口并改用本机整理", primary: false) { remove = true }
             }
         }
         .onAppear {
@@ -179,7 +180,7 @@ struct ServiceView: View {
                 $0.searchEndpoint = !clear && browsing ? search.trimmed : ""
             }
             token = ""
-            app.back()
+            if let onBack { onBack() } else { app.back() }
             app.notice(clear ? "已切换到本机整理" : "助手服务已保存")
         } catch { app.message = error.localizedDescription }
     }

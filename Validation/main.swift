@@ -76,6 +76,7 @@ final class Checker {
     func verify() throws {
         try verifyInvestmentReading()
         try verifyReleases()
+        try verifyFeedbackFixes()
         try verifyAppearance()
         let firstBytes = try read("Resources/Preview.json")
         let first = try Snapshot.load(firstBytes)
@@ -210,7 +211,7 @@ final class Checker {
         try exerciseOffline(first, day)
         try exerciseTools(first, day)
         try exerciseAccounts(first,day)
-        try MainActor.assumeIsolated { try exerciseStudio(first, day) }
+        try MainActor.assumeIsolated { try exerciseStudio(first, day); try exercisePlus(first, day) }
         try check(try read("Resources/Preview.json") == firstBytes, "fixture changed")
         print("PASS   \(count) checks")
     }
@@ -474,31 +475,36 @@ final class Checker {
         let now = DayBoundary.date(day.start + 3_600_000)
         let app = try AppStore(sample: first, archive: disk, now: now)
         try check(app.tab == .today && app.path.isEmpty && !app.showMenu, "boot route")
+        for scope in [TaskScope.list(.logbook),.list(.today),.directory(.projects,"project-0")] {
+            let rows = app.workspace.tasks(scope,on:app.day)
+            let progress = app.taskProgress(scope)
+            try check(progress.total - progress.done == rows.count,"cached task count")
+            let ids = app.pageBuckets(scope,filter:nil,adding:nil).flatMap { $0.rows.map(\.id) }
+            try check(ids == app.workspace.buckets(scope,day:app.day).flatMap { $0.rows.map(\.id) },"cached page")
+        }
+        for row in app.workspace.allTasks {
+            try check(app.hasSubitems(row.id) == !app.workspace.subitems(of:row.id).isEmpty,"child index")
+        }
         app.newItem(now: now)
         try check(
             app.tab == .tasks && app.path == [.tasks(.list(.today))] && app.composing && !app.showMenu, "today +")
         app.path = []
         try check(!app.composing, "back leaves editor")
         app.newItem(now: now)
-        try check(app.showMenu && !app.composing && app.editor == nil, "task creation menu")
-        app.newItem(now: now)
-        try check(!app.showMenu && app.path.isEmpty && app.editor == nil && !app.composing, "close tasks menu via +")
-        app.newItem(now: now)
-        try check(app.showMenu, "reopen tasks menu")
+        try check(app.path == [.tasks(.list(.inbox))] && app.composing && !app.showMenu,"tasks + directly opens inbox")
+        app.path = []
         app.openList(.directory(.projects, "project-0"))
         app.newItem(now: now)
         try check(!app.showMenu && app.composing && app.path.count == 1, "project +")
         app.path = []
         app.tab = .journal
         app.newItem(now: now)
-        try check(app.showMenu && app.editor == nil, "investment +")
-        app.newItem(now: now)
-        try check(!app.showMenu && app.path.isEmpty && app.editor == nil, "close investment menu via +")
+        try check(app.editor == .newCompany && !app.showMenu,"investment +")
+        app.editor = nil
         app.openCompany("stock-2")
         app.newItem(now: now)
-        try check(app.showMenu && app.journalSection == .overview, "company menu")
-        app.newItem(now: now)
-        try check(!app.showMenu && app.stockID == "stock-2" && app.editor == nil, "close company menu via +")
+        try check(app.editor == .journal(.reviews,"stock-2") && !app.showMenu,"company review")
+        app.editor = nil
         for section in [JournalSection.reviews, .ideas, .trades, .articles] {
             app.openCompany("stock-0", at: section)
             app.newItem(now: now)
@@ -560,7 +566,7 @@ final class Checker {
         try check(again.taskDraft?.item.done == false && again.taskDraft?.item.completedDate == nil,
                   "retained note must not recomplete a restored task")
         again.finishEditing(preserve: false)
-        print("导航   今天加号、菜单收放、项目、公司栏目、单条阅读、撤销与重开通过")
+        print("导航   今天与待办直接新建、项目、公司栏目、单条阅读、撤销与重开通过")
     }
 
     @MainActor
@@ -3473,6 +3479,166 @@ extension Checker {
     }
 
     @MainActor
+    func exercisePlus(_ seed: Snapshot, _ day: DayBoundary) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Plus-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let disk = LocalArchive(file:root.appendingPathComponent("local.json"))
+        let now = DayBoundary.date(day.start)
+        let app = try AppStore(sample:seed,archive:disk,now:now)
+        app.revealFigures()
+        let before = app.workspace.local
+        func proposal(_ input:String, _ kind:AssistantCard.Kind, _ fields:[String:String], old:AssistantCard? = nil, material:String = "") throws -> AssistantCard {
+            var row = fields
+            row["类型"] = kind.rawValue
+            row["卡号"] = old?.id.uuidString
+            let data = try JSONSerialization.data(withJSONObject:["reply":"核对","cards":[row]] as [String:Any])
+            let answer = try AssistantCard.proposals(String(decoding:data,as:UTF8.self),in:app.workspace,input:input,material:material,source:"",previous:old.map { [$0] } ?? [])
+            try check(answer.1.count == 1 && answer.1.first?.kind == kind,"plus proposal " + kind.rawValue)
+            guard let card = answer.1.first else { throw ChaoXiError.invalid("missing proposal") }
+            return card
+        }
+        let task = try proposal("明天记得买打印耗材",.task,["标题":"买打印耗材","提醒":"2030-01-01 09:00"])
+        try check(task["计划"] == DayBoundary.iso(DayBoundary.date(day.next)) && task["提醒"].isEmpty,"plus date only")
+        let project = try proposal("创建一个叠应官网开发项目",.project,["标题":"叠应官网开发"])
+        let area = try proposal("新建一个家庭管理区域",.area,["标题":"家庭管理"])
+        let company = try proposal("添加贵州茅台",.company,["标题":"贵州茅台","代码":"000000"])
+        try check(company["代码"].isEmpty,"plus no inferred symbol")
+        var fund = try proposal("添加沪深300ETF",.etf,["标题":"沪深300ETF","代码":"999991","候选":"合成甲|999991；合成乙|999992"])
+        try check(fund.candidates == nil && fund["代码"].isEmpty,"plus ignore model ETF codes")
+        let etfs = ["510301","510302"].map { SecurityMatch(name:"沪深300ETF合成",code:$0,exchange:"上交所",market:"A股",currency:"CNY",etf:true) }
+        let wrong = [
+            SecurityMatch(name:"沪深300ETF合成",code:"510303",exchange:"深交所",market:"A股",currency:"CNY",etf:true),
+            SecurityMatch(name:"中证500ETF合成",code:"510304",exchange:"上交所",market:"A股",currency:"CNY",etf:true),
+            SecurityMatch(name:"沪深300ETF合成",code:"510305",exchange:"上交所",market:"A股",currency:"CNY",etf:false),
+            SecurityMatch(name:"沪深300ETF合成",code:"510306",exchange:"上交所",market:"港股",currency:"HKD",etf:true)]
+        fund.loadSecurities(local:[],results:wrong + etfs + etfs)
+        try check(fund.candidates?.map(\.match) == etfs && fund.chosen == nil,"plus same name, wrong exchange/type/name and duplicate filter")
+        fund.selected = true
+        fund.reviewed = true
+        var book = app.workspace
+        try reject("plus cannot confirm unchosen ETF") { try AssistantCard.apply([fund],to:&book,on:day,unlocked:true) }
+        fund["标题"] = "沪深300ETF合成"
+        fund["代码"] = "510302"
+        fund["候选"] = "沪深300ETF合成|510302"
+        fund.reviewed = true
+        try reject("plus string fields cannot select") { try AssistantCard.apply([fund],to:&book,on:day,unlocked:true) }
+        fund.choose(fund.candidates![1])
+        var forged = fund
+        forged["代码"] = "510301"
+        forged.reviewed = true
+        try reject("plus invalidate edited identity") { try AssistantCard.apply([forged],to:&book,on:day,unlocked:true) }
+        var retry = fund
+        retry.prepareSecurity(name:"沪深300ETF",code:"510302")
+        retry.loadSecurities(local:[],results:[])
+        try check(retry.chosen == nil && retry.searchTerm == "510302","plus offline retains exact code")
+        retry.loadSecurities(local:[],results:etfs)
+        try check(retry.candidates?.map(\.match) == [etfs[1]] && retry.chosen == nil,"plus exact retry requires choice")
+        let decoded = try JSONDecoder().decode(AssistantCard.self,from:JSONEncoder().encode(fund))
+        try check(decoded.validSelection && decoded.chosen == fund.chosen,"plus persisted source identity")
+        if let folder = ProcessInfo.processInfo.environment["PLUS_PUBLIC_FIXTURES"] {
+            for (index,term) in ["沪深300ETF","贵州茅台","茅台","510300"].enumerated() {
+                let data = try Data(contentsOf:URL(fileURLWithPath:folder).appendingPathComponent("Public\(index).json"))
+                var candidate = index == 0 || index == 3 ? fund : company
+                candidate.prepareSecurity(name:index == 3 ? "沪深300ETF" : term,code:index == 3 ? term : "")
+                candidate.loadSecurities(local:[],results:try SecurityMatch.parse(data,query:term))
+                let codes = candidate.candidates?.map(\.match.code) ?? []
+                try check(index == 0 ? codes.count > 1 && codes.contains("510300") : codes == [index == 3 ? "510300" : "600519"],"plus public replay " + term)
+                print("Public replay",term,codes.count,codes.prefix(4))
+            }
+        }
+        let trade = try proposal("今天买了100股茅台",.trade,["标的":"茅台","方向":"买入","数量":"100","价格":"100","成交状态":"已成交"])
+        try check(trade["日期"] == day.iso && trade["方向"] == "买入" && trade["数量"] == "100" && trade["价格"].isEmpty && trade.question != nil,"plus missing price")
+        let revised = try proposal("每股 1400 元",.trade,["价格":"1400"],old:trade)
+        try check(revised.id == trade.id && revised["价格"] == "1400" && revised["数量"] == "100","plus price same draft")
+        let review = try proposal("我来总结一下今天的操作",.review,["标题":"当日操作"])
+        let idea = try proposal("我突然有一个产品想法",.idea,["标题":"产品想法"])
+        let article = try proposal("帮我收藏这篇文章",.article,["标题":"阅读","来源":"https://example.org/false"])
+        try check([review,idea,article].allSatisfy { $0.question != nil },"plus ask for content")
+        let body = try proposal("今天减了仓",.review,["正文":"今天减了仓"],old:review)
+        let thought = try proposal("把收件箱放在首页",.idea,["正文":"把收件箱放在首页"],old:idea)
+        let linked = try proposal("https://example.org/article",.article,[:],old:article)
+        let shared = try proposal("帮我收藏这篇文章",.article,["标题":"分享"],material:"分享正文")
+        try check(shared["正文"] == "分享正文" && linked["来源"] == "https://example.org/article" && body.id == review.id && thought.id == idea.id,"plus continue and share")
+        try check(before == app.workspace.local,"plus proposals do not persist")
+        var speech = ConversationTake()
+        speech.begin(live:false)
+        let stale = speech.id
+        speech.cancel()
+        try check(speech.finish(stale,draft:"原文",text:"过期",final:true,send:true) == nil,"plus cancel stale")
+        speech.begin(live:false)
+        let stop = speech.finish(speech.id,draft:"原文",text:"补充",final:true,send:false)
+        try check(stop?.draft == "原文补充" && stop?.send == false,"plus stop editable")
+        speech.begin(live:true)
+        speech.cancel(mute:true)
+        try check(speech.mode == .muted,"plus mute")
+        speech.begin(live:true)
+        let partial = speech.finish(speech.id,draft:"",text:"半句",final:false,send:true)
+        try check(partial?.send == false && partial?.draft == "半句","plus interruption")
+        speech.begin(live:true)
+        let sent = speech.finish(speech.id,draft:"",text:"完整",final:true,send:true)
+        try check(sent?.send == true && app.workspace.local == before,"plus send is not save")
+        var batch = [task,project,area,company,fund,body,thought,linked]
+        // A seed can already include this company. Keep the persistence fixture unique.
+        batch[3].prepareSecurity(name:"合成公司Plus",code:"")
+        let synthetic = SecurityMatch(name:"合成公司Plus",code:"600987",exchange:"上交所",market:"A股",currency:"CNY",etf:false)
+        batch[3].loadSecurities(local:[],results:etfs + [synthetic])
+        try check(batch[3].candidates?.count == 1 && !batch[3].validSelection,"plus company must be verified")
+        batch[3].choose(batch[3].candidates![0])
+        for i in batch.indices { batch[i].selected = true; batch[i].reviewed = true }
+        batch[2]["标题"] = ""
+        app.studio.cards = batch
+        app.acceptCards()
+        try check(app.workspace.local == before && app.studio.cards == batch,"plus failed batch rolls back and stays")
+        app.studio.cards[2]["标题"] = area.title
+        app.studio.cards[7].selected = false
+        app.acceptCards()
+        try check(app.studio.cards.map(\.id) == [linked.id],"plus keep unselected")
+        let once = app.workspace.local
+        app.acceptCards()
+        try check(app.workspace.local == once,"plus double tap")
+        app.studio.cards[0].selected = true
+        app.acceptCards()
+        var fill = revised
+        fill.prepareSecurity(name:"合成公司Plus",code:"600987")
+        fill.loadSecurities(local:app.workspace.allCompanies,results:[])
+        fill.choose(fill.candidates![0])
+        fill["账户"] = "合成账户"
+        fill["市场"] = "A股"
+        fill["币种"] = "CNY"
+        fill["费用"] = "1"
+        fill["成交编号"] = "PLUS-100"
+        fill.reviewed = true
+        fill.selected = true
+        var firstFill = fill
+        firstFill.prepareSecurity(name:"合成公司Plus",code:"600987")
+        firstFill.loadSecurities(local:[],results:[synthetic])
+        firstFill.choose(firstFill.candidates![0])
+        firstFill.reviewed = true
+        var emptySeed = seed
+        emptySeed.journal.stocks = []
+        emptySeed.journal.plans = []
+        emptySeed.journal.entries = []
+        var empty = try Workspace(sample:emptySeed,day:day)
+        try reject("plus no implicit stock creation") { try AssistantCard.apply([firstFill],to:&empty,on:day,unlocked:true) }
+        try check(empty.allCompanies.isEmpty,"plus no stock before consent")
+        firstFill.allowNewStock = true
+        try AssistantCard.apply([firstFill],to:&empty,on:day,unlocked:true)
+        try reject("plus first trade duplicate") { try AssistantCard.apply([firstFill],to:&empty,on:day,unlocked:true) }
+        try check(empty.allCompanies.count == 1 && empty.allRecords.filter { $0.layoFillID == "PLUS-100" }.count == 1,"plus empty first fill once")
+        app.studio.cards = [fill]
+        app.acceptCards()
+        let reopened = try AppStore(sample:seed,archive:disk,now:now)
+        let w = reopened.workspace
+        try check(w.allRecords.filter { $0.layoFillID == "PLUS-100" && $0.quantity == 100 && $0.price == 1400 }.count == 1,"plus reopen trade")
+        try check(w.allTasks.filter { $0.title == task.title && $0.startDate == day.next && $0.reminder == nil }.count == 1,"plus reopen task")
+        try check(w.groups(.projects).contains { $0.name == project.title } && w.groups(.areas).contains { $0.name == area.title },"plus reopen directories")
+        try check(w.allCompanies.contains { $0.name == "合成公司Plus" } && w.allCompanies.contains { $0.code == "510302" && $0.isETF },"plus reopen investments")
+        try check([body,thought,linked].allSatisfy { card in w.allRecords.contains { $0.title == card.title } },"plus reopen journals")
+        try check(w.local.assistant?.filter { $0.role == "receipt" }.count == 9,"plus receipts")
+        print("Plus   九类合成模型回复、语音状态、追改、失败重试、防重与本地重开通过")
+    }
+
+    @MainActor
     func exerciseStudio(_ seed: Snapshot, _ day: DayBoundary) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Studio-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
@@ -4511,5 +4677,136 @@ extension Checker {
                       link?.queryItems == [URLQueryItem(name: "url", value: target.absoluteString)], "SideStore route")
         }
         print("PASS   NAS release discovery, version ordering, errors and SideStore routes")
+    }
+
+    func verifyFeedbackFixes() throws {
+        let day = try DayBoundary(iso: "2026-12-25")
+        let snap = Snapshot(
+            schema: 1,
+            complete: true,
+            source: "feedback-test",
+            zone: "Asia/Shanghai",
+            day: "2026-12-25",
+            seq: 1,
+            things: .init(
+                tasks: [
+                    TodoItem(id: "t-proj", title: "项目待办", notes: nil, status: "todo", parentId: nil,
+                             projectId: "p-done", areaId: nil, headingId: "h-1", tags: [],
+                             startDate: day.start, deadline: nil, someday: false, order: 0),
+                    TodoItem(id: "t-someday", title: "某天待办", notes: nil, status: "todo", parentId: nil,
+                             projectId: nil, areaId: "a-1", headingId: nil, tags: [],
+                             startDate: nil, deadline: nil, someday: true, order: 1),
+                    TodoItem(id: "t-inbox", title: "已在收件箱", notes: nil, status: "todo", parentId: nil,
+                             projectId: nil, areaId: nil, headingId: nil, tags: [],
+                             startDate: nil, deadline: nil, someday: false, order: 2),
+                    TodoItem(id: "t-done-none", title: "已完成未分组", notes: nil, status: "done", parentId: nil,
+                             projectId: "p-done", areaId: nil, headingId: nil, tags: [],
+                             startDate: nil, deadline: nil, someday: false, order: 3, completedDate: day.start),
+                    TodoItem(id: "t-done-h1", title: "已完成阶段项", notes: nil, status: "done", parentId: nil,
+                             projectId: "p-done", areaId: nil, headingId: "h-1", tags: [],
+                             startDate: nil, deadline: nil, someday: false, order: 4, completedDate: day.start),
+                ],
+                projects: [
+                    GroupItem(
+                        id: "p-done", name: "叠应待办", order: 0, parentId: nil, areaId: nil,
+                        notes: nil, color: nil, status: "active",
+                        headings: [GroupItem.Heading(id: "h-1", title: "第一阶段", order: 0, collapsed: false)])
+                ],
+                areas: [GroupItem(id: "a-1", name: "日常", order: 0, parentId: nil, areaId: nil, notes: nil, color: nil, status: nil, headings: nil)],
+                tags: []
+            ),
+            journal: .init(stocks: [], plans: [], entries: [], articles: []),
+            feeds: .init(market: [:])
+        )
+        var w = try Workspace(sample: snap, day: day)
+
+        // Item 4: Move to Inbox clears project/area/heading/stage/startDate/someday/reminder and lands in Inbox.
+        let batch = BatchMove(.inbox, in: w, orderedIDs: ["t-proj", "t-someday", "t-inbox"])
+        try check(batch != nil, "batch inbox destination resolves")
+        try check(batch?.changedIDs(in: w, orderedIDs: ["t-proj", "t-someday", "t-inbox"]) == ["t-proj", "t-someday"],
+                  "batch inbox detects project/scheduled/someday tasks and skips already-in-inbox task")
+        try batch?.commit(to: &w, orderedIDs: ["t-proj", "t-someday", "t-inbox"])
+        let inboxIDs = Set(w.tasks(.list(.inbox), on: day).map(\.id))
+        try check(inboxIDs == Set(["t-proj", "t-someday", "t-inbox"]), "moved tasks appear in inbox list")
+        try check(w.task("t-proj")?.projectId == nil && w.task("t-proj")?.headingId == nil && w.task("t-proj")?.startDate == nil,
+                  "inbox move clears project, heading and schedule")
+        try check(w.task("t-someday")?.areaId == nil && w.task("t-someday")?.someday == false,
+                  "inbox move clears area and someday flag")
+
+        // Item 5: 100%-completed project sections expose doneRows alongside doneCount.
+        let projectBuckets = w.buckets(.directory(.projects, "p-done"), day: day)
+        let ungrouped = projectBuckets.first { $0.id == "none" }
+        let stage1 = projectBuckets.first { $0.id == "h-1" }
+        try check(ungrouped?.rows.isEmpty == true && ungrouped?.doneCount == 1 && ungrouped?.doneRows.map(\.id) == ["t-done-none"],
+                  "100% completed ungrouped section exposes doneRows")
+        try check(stage1?.rows.isEmpty == true && stage1?.doneCount == 1 && stage1?.doneRows.map(\.id) == ["t-done-h1"],
+                  "100% completed stage section exposes doneRows")
+
+        // Items 6 & 10: Markdown image destination normalization, lossless task note image extraction, TaskAsset request.
+        try check(JournalBlock.cleanImageDestination(#"assets/sub/a.png "图注""#) == "assets/sub/a.png", "strip image title")
+        try check(JournalBlock.cleanImageDestination("<assets/sub/b.jpg>") == "assets/sub/b.jpg", "strip angle brackets")
+        try check(JournalBlock.cleanImageDestination("/assets/sub/c.webp") == "assets/sub/c.webp", "normalize leading slash")
+        let titledBlocks = JournalBlock.parse(#"![图](assets/sub/a.png "说明")"# + "\n\n正文")
+        try check(titledBlocks.first == .picture("图", "assets/sub/a.png"), "JournalBlock parses titled image path cleanly")
+        let noteRaw = "截图中项目进度 100%。\n\n![截图](assets/siyuan-things/orca-5134.jpg)\n"
+        let parsedNote = TaskNoteContent.parse(noteRaw)
+        try check(parsedNote.text == "截图中项目进度 100%。" && parsedNote.images.count == 1
+                  && parsedNote.images[0].path == "assets/siyuan-things/orca-5134.jpg",
+                  "TaskNoteContent separates prose from markdown image")
+        let recomposed = TaskNoteContent.compose(text: "已补充说明", images: parsedNote.images)
+        try check(recomposed.contains("已补充说明") && recomposed.contains("![截图](assets/siyuan-things/orca-5134.jpg)"),
+                  "TaskNoteContent preserves raw image token on text edit")
+        let link = LinkState(address: "https://nas.invalid/base", enabled: true, device: "test", epoch: "E",
+                             cursor: "A", rev: 1, next: 2, view: Data())
+        let taskAsset = TaskAsset(link: link, taskId: "t-1", path: "/assets/siyuan-things/orca-5134.jpg")
+        try check(taskAsset != nil && taskAsset?.path == "assets/siyuan-things/orca-5134.jpg", "TaskAsset normalizes path")
+        let token = String(repeating: "b", count: 64)
+        let taskReq = try taskAsset!.request(token: token)
+        try check(taskReq.url?.absoluteString == "https://nas.invalid/base/v1/task-asset" && taskReq.httpMethod == "POST",
+                  "TaskAsset targets v1/task-asset")
+        try check(ArticleAsset.failureMessage(status: 404, paired: true, enabled: true).contains("尚未同步"),
+                  "404 failure message distinguishes unsynced image")
+        try check(ArticleAsset.failureMessage(status: 401, paired: true, enabled: true).contains("授权"),
+                  "401 failure message distinguishes expired pairing")
+
+        let legacy = try JSONDecoder().decode(StudioOptions.Provider.self,from:Data(#""Apple 智能""#.utf8))
+        try check(legacy == .local,"retired provider stays offline")
+        var terminal = PlanProtocol.Stream()
+        try check(try terminal.consume(#"data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"final"}]}]}}"#) == "final","completed event without delta")
+        try reject("missing completion") { _ = try terminal.consume("data: [DONE]") }
+
+        // Item 9: ChatGPT OIDC id_token claim validation supports both String and [String] aud, azp, exact iss and clear errors.
+        let now = Date().timeIntervalSince1970
+        let stringClaims: [String: Any] = ["iss": "https://auth.openai.com", "aud": "oaiapp_123", "nonce": "n1", "exp": Int(now + 300), "sub": "user-1", "email": "u@example.com"]
+        let arrayClaims: [String: Any] = ["iss": "https://auth.openai.com", "aud": ["oaiapp_123"], "nonce": "n1", "exp": now + 300, "sub": "user-1", "name": "Tester"]
+        let multiClaims: [String: Any] = ["iss": "https://auth.openai.com", "aud": ["oaiapp_123", "https://api.openai.com/v1"], "azp": "oaiapp_123", "nonce": "n1", "exp": now + 300, "sub": "user-1"]
+        let badAzpClaims: [String: Any] = ["iss": "https://auth.openai.com", "aud": ["oaiapp_123", "other"], "azp": "other", "nonce": "n1", "exp": now + 300, "sub": "user-1"]
+        let (s1, l1) = try PlanIdentity.validateClaims(stringClaims, nonce: "n1", client: "oaiapp_123", issuer: "https://auth.openai.com", now: now)
+        let (s2, l2) = try PlanIdentity.validateClaims(arrayClaims, nonce: "n1", client: "oaiapp_123", issuer: "https://auth.openai.com", now: now)
+        let (s3, l3) = try PlanIdentity.validateClaims(multiClaims, nonce: "n1", client: "oaiapp_123", issuer: "https://auth.openai.com", now: now)
+        try check(s1 == "user-1" && l1 == "u@example.com" && s2 == "user-1" && l2 == "Tester" && s3 == "user-1" && l3 == "ChatGPT",
+                  "OIDC claims accept string/array/multi aud and fallback labels")
+        for field in ["azp","exp","iss","sub","nonce"] {
+            var missing = multiClaims
+            missing[field] = nil
+            try reject("missing " + field) {
+                _ = try PlanIdentity.validateClaims(missing,nonce:"n1",client:"oaiapp_123",issuer:"https://auth.openai.com",now:now)
+            }
+        }
+        for (field,value) in [("azp",false as Any),("azp","other"),("exp",now),("exp",now - 1),("exp",true),
+                              ("iss","https://auth.openai.com/"),("aud",["other"]),("aud",[] as [String])] {
+            var invalid = arrayClaims
+            invalid[field] = value
+            try reject("reject invalid " + field) {
+                _ = try PlanIdentity.validateClaims(invalid,nonce:"n1",client:"oaiapp_123",issuer:"https://auth.openai.com",now:now)
+            }
+        }
+        try reject("reject mismatched azp") {
+            _ = try PlanIdentity.validateClaims(badAzpClaims, nonce: "n1", client: "oaiapp_123", issuer: "https://auth.openai.com", now: now)
+        }
+        try reject("reject wrong nonce") {
+            _ = try PlanIdentity.validateClaims(arrayClaims, nonce: "other", client: "oaiapp_123", issuer: "https://auth.openai.com", now: now)
+        }
+        print("PASS   Feedback fixes: inbox move, project completed rows, task/article images, legacy provider migration and OIDC aud array")
     }
 }

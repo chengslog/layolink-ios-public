@@ -28,7 +28,6 @@ enum Screen: Hashable {
     case record(String)
     case catalog
     case proposals
-    case source
     case allRecords
     case funds
     case settings
@@ -124,8 +123,44 @@ final class AppStore {
     var authorizationStopped = false
     @ObservationIgnored var linkTimer: Task<Void, Never>?
     @ObservationIgnored var linkWake: (() -> Void)?
+    // Navigation and interactive back gestures repeatedly evaluate page bodies.
+    // Invalidate on every workspace replacement, including undo, sync and profile changes.
+    @ObservationIgnored private var taskParents: Set<String>?
+    @ObservationIgnored private var counts: [TaskScope:(done:Int,total:Int,ratio:Double)] = [:]
+    @ObservationIgnored private var pageGroups: [TaskScope:[TaskBucket]] = [:]
+
+    func hasSubitems(_ id: String) -> Bool {
+        _ = workspace
+        if taskParents == nil {
+            taskParents = Set(workspace.allTasks.compactMap { $0.status == "canceled" ? nil : $0.parentId })
+        }
+        return taskParents?.contains(id) == true
+    }
+    func taskProgress(_ scope: TaskScope) -> (done:Int,total:Int,ratio:Double) {
+        let book = workspace, date = day
+        if let result = counts[scope] { return result }
+        let done = book.completed(scope,day:date).count
+        let total = book.tasks(scope,on:date).count + done
+        let result = (done,total,Double(done) / Double(max(1,total)))
+        counts[scope] = result
+        return result
+    }
+    func pageBuckets(_ scope: TaskScope, filter: String?, adding: TaskDraft?) -> [TaskBucket] {
+        let book = workspace, date = day
+        guard filter == nil, adding == nil else {
+            return book.buckets(scope,day:date,filter:filter,adding:adding)
+        }
+        if let result = pageGroups[scope] { return result }
+        let result = book.buckets(scope,day:date)
+        if pageGroups.count >= 6 { pageGroups.removeAll() }
+        pageGroups[scope] = result
+        return result
+    }
     private(set) var workspace: Workspace {
         didSet {
+            taskParents = nil
+            counts.removeAll()
+            pageGroups.removeAll()
             let changedProfile = workspace.sample.source != oldValue.sample.source
                 || workspace.local.pairedID != oldValue.local.pairedID
             if changedProfile {
@@ -140,7 +175,11 @@ final class AppStore {
             }
         }
     }
-    private(set) var day = DayBoundary(Date())
+    private(set) var day = DayBoundary(Date()) {
+        didSet {
+            if day != oldValue { counts.removeAll(); pageGroups.removeAll() }
+        }
+    }
     var tab: AppTab = .today {
         didSet {
             if oldValue != tab {
@@ -231,6 +270,9 @@ final class AppStore {
     var report = LocalReport()
     var studioExpanded = false
     var assistantReply: AssistantAnswer?
+    var studioRun: UUID?
+    var studioFailure: String?
+    var studioProgress = ""
     var assistantBusy = false
     var assistantSession: [AssistantMessage] = []
     var sourceText: String?
@@ -327,6 +369,10 @@ final class AppStore {
             let syncFixture = test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-TestHomeSync")
             try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
             if test { testClock = now }
+            if test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-CalendarFixture") {
+                configureStudio { $0.provider = .plan }
+                assistantInput = "明天要参加图书馆的旁听活动"
+            }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-JournalReadingFixture") {
                 let table = "| 分位 | 对应市净率 | 观察价格 |\n|---|---:|---:|\n| 30 | 1.313 | 2.50 港元 |"
                 workspace.sample.journal.plans = [
@@ -462,7 +508,7 @@ final class AppStore {
             return
         }
         if path.last == .allRecords {
-            showMenu.toggle()
+            editor = .journal(.reviews, nil)
             return
         }
         if path.last == .funds {
@@ -481,7 +527,7 @@ final class AppStore {
             editor = .newCompany
             return
         }
-        if path.last == .proposals || path.last == .source {
+        if path.last == .proposals {
             openList(.list(.inbox), adding: true)
             return
         }
@@ -491,7 +537,13 @@ final class AppStore {
         } else if case .company(let id) = path.last, ![.overview, .index].contains(journalSection) {
             editor = .journal(journalSection, id)
         } else {
-            showMenu.toggle()
+            if case .company(let id) = path.last {
+                editor = .journal(.reviews, id)
+            } else if tab == .journal {
+                editor = .newCompany
+            } else {
+                openList(.list(.inbox), adding: true)
+            }
         }
     }
 

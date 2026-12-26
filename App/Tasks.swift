@@ -45,11 +45,6 @@ extension GroupItem {
     }
 }
 extension Workspace {
-    func progress(_ scope: TaskScope, day: DayBoundary) -> (done: Int, total: Int, ratio: Double) {
-        let done = completed(scope, day: day).count
-        let total = tasks(scope, on: day).count + done
-        return (done, total, Double(done) / Double(max(1, total)))
-    }
     func rowContext(_ item: TodoItem, scope: TaskScope, day: DayBoundary) -> String {
         let isProject: Bool
         if case .directory(.projects, _) = scope { isProject = true } else { isProject = false }
@@ -146,34 +141,8 @@ struct TonightHeading: View {
     }
 }
 
-// Measure both rows in the same pass. Scrolling must not change the gap under the last card.
-private struct TodayStack: Layout {
-    let viewport: CGFloat
-
-    private func measure(_ width: CGFloat?, _ views: Subviews) -> (size: CGSize, toolsY: CGFloat) {
-        let finiteWidth = width.flatMap { $0.isFinite ? $0 : nil }
-        let proposal = ProposedViewSize(width: finiteWidth, height: nil)
-        let content = views[0].sizeThatFits(proposal)
-        let tools = views[1].sizeThatFits(proposal)
-        let y = PageSpacing.shortcutsTop(content: content.height, row: tools.height, viewport: viewport)
-        return (CGSize(width: finiteWidth ?? max(content.width, tools.width), height: y + tools.height), y)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        measure(proposal.width, subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let y = measure(bounds.width, subviews).toolsY
-        let row = ProposedViewSize(width: bounds.width, height: nil)
-        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: row)
-        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + y), anchor: .topLeading, proposal: row)
-    }
-}
-
 struct TodayView: View {
     @Environment(AppStore.self) var app
-    @Environment(\.cxScrollTail) private var tail
     var openRow: (TodoItem) -> Void
     var quickSchedule: (TodoItem) -> Void
     var clippedSection: Bool
@@ -182,44 +151,19 @@ struct TodayView: View {
     private let scope = TaskScope.list(.today)
     var body: some View {
         HomeFeed { size in
-            TodayStack(viewport: size.height) {
-                VStack(alignment: .leading, spacing: PageSpacing.groups) {
-                    HomeLeadGroup {
-                        MainHeading(title: "今天", viewport: size)
-                            .taskAnchor(.header)
-                    } content: {
-                        todayBlock
-                    }
-                    investmentBlock
-                }
-                HStack(spacing: 0) {
-                    shortcut("import18", "从思源创建") { app.go(.source) }.cxID("source")
-                    Rectangle().fill(Color.muted.opacity(0.21)).frame(width: 1, height: 16)
-                        .accessibilityHidden(true)
-                    shortcut("gear18", "设置") { app.go(.settings) }.cxID("settings")
-                }.padding(.horizontal, size.width <= 360 ? 9 : PageSpacing.homeInset)
-                    .visualEffect { [covered = tail] effect, proxy in
-                        let top = proxy.frame(in: .named("today.stack")).minY
-                        let scrolled = top - proxy.frame(in: .scrollView).minY
-                        return effect.offset(y: PageSpacing.shortcutOffset(
-                            top: top, row: proxy.size.height, viewport: size.height, covered: covered, scrolled: scrolled))
-                    }
-            }.coordinateSpace(name: "today.stack")
+            HomeLeadGroup {
+                MainHeading(title: "今天", viewport: size)
+                    .taskAnchor(.header)
+            } content: {
+                todayBlock
+            }
+            investmentBlock
         }.accessibilityElement(children: .contain).cxID("today.home")
-    }
-    private func shortcut(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Mark(icon, 17, .action)
-                Text(title).cx(14, .medium).foregroundStyle(Color.action)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-        }
     }
     @ViewBuilder private var todayBlock: some View {
         let book = app.workspace
         let sections = closingGroups ?? book.todayPreview(on: app.day)
-        let progress = book.progress(scope, day: app.day)
+        let progress = app.taskProgress(scope)
         let count = progress.total - progress.done
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 0) {
@@ -258,8 +202,15 @@ struct TodayView: View {
                             .taskSectionAnchor(group, editingID: app.taskDraft?.id, clipped: clippedSection)
                             .padding(.bottom, TaskCardLayout.groupGap)
                     }
-                    ForEach(group.rows) { item in
+                    ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, item in
+                        let nextID = index + 1 < group.rows.count ? group.rows[index + 1].id : nil
+                        let showDivider = nextID != nil && nextID != expansion?.id
                         homeTask(item, in: group.id)
+                            .overlay(alignment: .bottom) {
+                                if showDivider {
+                                    Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, 34)
+                                }
+                            }
                             .taskSlot(item.id, selected: app.taskDraft?.id, expansion: expansion)
                             .id(group.id + "-row:" + item.id)
                     }
@@ -358,7 +309,6 @@ struct TodayView: View {
 struct TaskDirectoryView: View {
     @Environment(AppStore.self) var app
     @State private var folded = Set<Directory>()
-    private var day: DayBoundary { app.day }
     private var book: Workspace { app.workspace }
     var body: some View {
         HomeFeed { size in
@@ -366,7 +316,7 @@ struct TaskDirectoryView: View {
                 MainHeading(title: "待办", viewport: size)
             } content: {
                 if !app.prefs.hideProgress {
-                    let totals = book.progress(.list(.today), day: day)
+                    let totals = app.taskProgress(.list(.today))
                     HStack {
                         Text("今日已完成").cx(13).foregroundStyle(Color.muted).cxID("tasks.progress.title")
                         Spacer()
@@ -384,7 +334,8 @@ struct TaskDirectoryView: View {
                             Text(list.heading).cx(16, .medium).foregroundStyle(Color.deep)
                             Spacer()
                             if list == .inbox || list == .today {
-                                let count = book.tasks(.list(list), on: day).count
+                                let totals = app.taskProgress(.list(list))
+                                let count = totals.total - totals.done
                                 if count > 0 { Text("\(count)").cx(13).monospacedDigit().foregroundStyle(Color.muted) }
                             }
                         }.frame(minHeight: 45).contentShape(Rectangle())
@@ -430,7 +381,7 @@ struct TaskDirectoryView: View {
                                 FolderIcon(kind: kind, item: group)
                                 Text(book.directoryLabel(kind, group)).cx(15.5, .medium).foregroundStyle(Color.deep).lineLimit(1)
                                 Spacer()
-                                let progress = book.progress(.directory(kind, group.id), day: day)
+                                let progress = app.taskProgress(.directory(kind,group.id))
                                 if kind == .projects {
                                     Ring(ratio: progress.ratio, size: 17)
                                 } else if progress.done < progress.total {
@@ -500,7 +451,7 @@ struct TaskLine: View {
         let overdue = (row.deadline ?? Int64.max) < app.day.next && !row.done
         let hasSubtitle = !simple && (context.nonempty != nil || deadlineText != nil)
         HStack(spacing: 0) {
-            Button(action: toggle) { TaskTick(done: row.done, muted: scope == .list(.logbook)).hitArea() }.padding(.leading, -12)
+            Button(action: toggle) { TaskTick(done: row.done, muted: scope == .list(.logbook) || row.done).hitArea() }.padding(.leading, -12)
                 .accessibilityLabel((row.done ? "重开" : "完成") + row.title).cxID(
                     (simple ? "home." : "") + "check." + row.id)
             Button(action: selecting ? onSelect : onEdit) {
@@ -515,7 +466,7 @@ struct TaskLine: View {
                             Text(row.title).cx(15).foregroundStyle(row.done ? Color.fog : Color.ink).strikethrough(
                                 row.done
                             ).lineLimit(1)
-                            if !app.workspace.subitems(of: row.id).isEmpty { Mark("list13", 14, .fog) }
+                            if app.hasSubitems(row.id) { Mark("list13", 14, .fog) }
                             if row.repeatRule != nil { Mark("repeat19", 14, .fog) }
                             if row.reminder != nil { Mark("bell19", 13, .fog) }
                         }

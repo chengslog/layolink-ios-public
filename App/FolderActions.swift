@@ -97,7 +97,16 @@ extension TaskPage {
         }
     }
     private func stagePanel(_ folder: GroupItem, _ key: String) -> some View {
+        let bucket = buckets.first { $0.id == key }
+        let doneCount = bucket?.doneCount ?? 0
+        let showingDone = bucket.map(showsCompleted(for:)) ?? false
         return Floating(folder.groupTitle(key), icon: "list22", width: 358, dismiss: closeBoard) {
+            if doneCount > 0 {
+                Choice(showingDone ? "隐藏已完成（\(doneCount)）" : "显示已完成（\(doneCount)）", icon: "CircleCheck") {
+                    toggleSectionCompleted(key)
+                    closeBoard()
+                }.thinLine().cxID("stage.toggleCompleted")
+            }
             Choice("添加到今天", icon: "star13", color: .solar) {
                 if app.perform(
                     "已安排到今天",

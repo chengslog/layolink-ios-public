@@ -17,8 +17,10 @@ struct RowPositions: PreferenceKey {
 extension View {
     func targetFrame(_ key: String) -> some View {
         background {
-            GeometryReader { proxy in
-                Color.clear.preference(key: RowPositions.self, value: [key: proxy.frame(in: .global)])
+            if key != "unused" {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: RowPositions.self, value: [key: proxy.frame(in: .global)])
+                }
             }
         }
     }

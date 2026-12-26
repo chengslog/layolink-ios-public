@@ -19,7 +19,7 @@ enum StudioProvider {
         guard let id = list.first(where:{ model.isEmpty || model == $0.0 })?.0, access.nonempty != nil else {
             throw ChaoXiError.invalid("请核对授权并重新选择套餐模型。")
         }
-        var request = URLRequest(url:try HTTPSClient.address("https://api.openai.com/v1/responses"))
+        var request = URLRequest(url:try HTTPSClient.address("https://api.openai.com/v1/responses"),timeoutInterval:30)
         request.httpMethod = "POST"
         request.setValue("Bearer " + access,forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")

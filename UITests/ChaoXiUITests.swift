@@ -39,6 +39,11 @@ final class ChaoXiUITests: XCTestCase {
         _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
     ) {
         let control = find(app, id, file: file, line: line)
+        if id.hasPrefix("settings.") || id.hasPrefix("switch.") || id == "settings" {
+            for _ in 0..<6 where !control.isHittable {
+                if id == "settings" || control.frame.maxY < 40 { app.swipeDown() } else { app.swipeUp() }
+            }
+        }
         if !control.isHittable {
             let frame = control.frame
             if frame.midY > app.frame.maxY * 0.75 {
@@ -107,7 +112,7 @@ final class ChaoXiUITests: XCTestCase {
             tap(app, id)
         }
         reach("settings")
-        reach("settings.advanced")
+        XCTAssertFalse(app.buttons["settings.advanced"].exists)
         reach("settings.同步与数据")
         XCTAssertTrue(find(app, "link.address").exists)
         let addressField = find(app, "link.address")
@@ -171,6 +176,8 @@ final class ChaoXiUITests: XCTestCase {
 
     @MainActor func testTodayOwnerFits() {
         let app = boot()
+        verifyChat(app)
+        tap(app, "today.all")
         tap(app, "add")
         _ = find(app, "task.title")
         tap(app, "task.owner")
@@ -221,23 +228,17 @@ final class ChaoXiUITests: XCTestCase {
             verifyHomeHeading(app, title: "今天", large: !arguments.isEmpty)
             let add = find(app, "add")
             let dock = add.frame
-            let source = find(app, "source")
+            XCTAssertFalse(app.buttons["source"].exists)
             let settings = find(app, "settings")
-            let initial = source.frame
-            for _ in 0..<3 where !source.isHittable || source.frame.maxY > dock.minY - 23 {
-                app.swipeUp()
-            }
-            XCTAssertTrue(source.isHittable && settings.isHittable)
-            XCTAssertEqual(source.frame.width, settings.frame.width, accuracy: 1)
-            XCTAssertEqual(source.frame.midY, settings.frame.midY, accuracy: 1)
-            XCTAssertGreaterThanOrEqual(source.frame.height, 44)
-            XCTAssertLessThanOrEqual(max(source.frame.maxY, settings.frame.maxY), dock.minY - 23)
-            if initial.maxY > dock.minY { XCTAssertLessThan(source.frame.midY, initial.midY) }
+            XCTAssertTrue(settings.isHittable)
+            XCTAssertGreaterThanOrEqual(settings.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
             XCTAssertEqual(add.frame, dock)
             for id in ["tab.tasks", "tab.journal", "tab.today"] {
                 tap(app, id)
                 if id == "tab.tasks" { verifyHomeHeading(app, title: "待办", large: !arguments.isEmpty) }
                 if id == "tab.journal" { verifyHomeHeading(app, title: "投资手记", large: !arguments.isEmpty) }
+                XCTAssertTrue(find(app, "settings").isHittable)
                 XCTAssertTrue(add.isHittable)
                 XCTAssertEqual(add.frame, dock)
             }
@@ -286,6 +287,8 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testTodayAndQuickEntry() {
         let app = boot()
         capture("01-home")
+        verifyChat(app)
+        tap(app, "today.all")
         tap(app, "add")
         let title = find(app, "task.title")
         capture("06-quick")
@@ -369,35 +372,36 @@ final class ChaoXiUITests: XCTestCase {
         verifyDockPlacement(app, selected: "tab.today")
     }
 
-    @MainActor private func verifyAnchoredMenu(_ app: XCUIApplication, last: String) {
+    @MainActor private func openTrade(_ app: XCUIApplication) {
+        find(app,"stock.stock-0").swipeRight()
+        tap(app,"swipe.trade")
+    }
+    @MainActor private func verifyChat(_ app: XCUIApplication) {
         let before = find(app, "add").frame
-        tap(app, "add")
-        let lastRow = find(app, last)
-        let plus = find(app, "add")
-        XCTAssertTrue(plus.isHittable)
-        XCTAssertEqual(plus.frame.midX, before.midX, accuracy: 1)
-        XCTAssertEqual(plus.frame.midY, before.midY, accuracy: 1)
-        XCTAssertLessThanOrEqual(lastRow.frame.maxY, plus.frame.minY - 10)
-        tap(app, "add")
-        let closed = NSPredicate(format: "exists == false")
-        let wait = XCTNSPredicateExpectation(predicate: closed, object: lastRow)
-        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 3), .completed)
-        XCTAssertEqual(find(app, "add").frame.midY, before.midY, accuracy: 1)
+        tap(app, "assistant.open")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        XCTAssertTrue(find(app,"assistant.input").exists)
+        XCTAssertTrue(find(app,"assistant.attach").isHittable)
+        XCTAssertTrue(find(app,"assistant.mic").isHittable)
+        XCTAssertTrue(find(app,"assistant.live").isHittable)
+        XCTAssertFalse(app.otherElements["new.menu"].exists)
+        tap(app,"assistant.close")
+        XCTAssertEqual(find(app, "add").frame.midY, before.midY, accuracy:1)
     }
 
-    @MainActor func testMenuAnchorAndDismissal() {
+    @MainActor func testChatAnchorAndDismissal() {
         let app = boot()
         tap(app, "tab.tasks")
-        verifyAnchoredMenu(app, last: "new.area")
+        verifyChat(app)
         tap(app, "tab.journal")
-        verifyAnchoredMenu(app, last: "new.article")
+        verifyChat(app)
         tap(app, "tab.today")
         tap(app, "settings")
         tap(app, "side.0")
         tap(app, "back")
         tap(app, "tab.tasks")
         verifyDockPlacement(app, selected: "tab.tasks", left: true)
-        verifyAnchoredMenu(app, last: "new.area")
+        verifyChat(app)
     }
 
     @MainActor func testEveningAndLogbook() {
@@ -436,9 +440,11 @@ final class ChaoXiUITests: XCTestCase {
         let check = find(app, "task.check").frame
         XCTAssertFalse(app.descendants(matching: .any)["task.cancel"].exists)
         XCTAssertFalse(app.staticTexts["编辑待办"].exists)
-        XCTAssertLessThan(title.minY - card.minY, 12)
+        // Existing cards have 14 pt of top padding and a 1 pt title inset.
+        XCTAssertEqual(title.minY - card.minY, 15.5, accuracy: 0.5)
+        XCTAssertEqual(title.minX - card.minX, 44, accuracy: 1)
         XCTAssertEqual(check.minY, title.minY, accuracy: 4)
-        XCTAssertEqual(card.maxX - title.maxX, 14, accuracy: 2)
+        XCTAssertEqual(card.maxX - title.maxX, 16, accuracy: 1)
         XCTAssertGreaterThanOrEqual(find(app, "task.notes").frame.minY, title.maxY - 1)
     }
 
@@ -467,6 +473,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue((find(app, "task.title").value as? String)?.contains("InboxEdit") == true)
         dismissCard(app)
         _ = find(app, "task.todo-5")
+        verifyChat(app)
         tap(app, "add")
         XCTAssertTrue(app.staticTexts["新建待办"].waitForExistence(timeout: 3))
         tap(app, "task.cancel")
@@ -524,6 +531,7 @@ final class ChaoXiUITests: XCTestCase {
         let headingY = heading.frame.maxY
         XCTAssertGreaterThan(headingY, notes.maxY)
         XCTAssertFalse(app.buttons["tab.tasks"].exists)
+        verifyChat(app)
         tap(app, "add")
         let card = find(app, "task.card")
         verifyPageEdges(card.frame, in: app)
@@ -571,12 +579,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app, "tab.tasks")
         capture("02-directory")
-        tap(app, "add")
-        _ = find(app, "new.task")
-        _ = find(app, "new.project")
-        _ = find(app, "new.area")
-        capture("03-new")
-        outside(app)
+        verifyChat(app)
         tap(app, "list.today")
         _ = find(app, "task.todo-0")
         XCTAssertFalse(app.buttons["select"].exists)
@@ -644,10 +647,12 @@ final class ChaoXiUITests: XCTestCase {
         capture("investment-table-large")
         tap(app, "section.articles")
         tap(app, "record.article:reading")
-        XCTAssertTrue(app.staticTexts["暂无可用图片"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "assets/")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["未连接同步服务，暂无法加载原图"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["暂无可用图片"].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "assets/")).firstMatch.exists)
         let last = app.staticTexts["正文末行"]
-        for _ in 0..<15 where !last.isHittable { app.swipeUp() }
+        let dockTop = find(app, "add").frame.minY
+        for _ in 0..<15 where !last.isHittable || last.frame.maxY > dockTop { app.swipeUp() }
         XCTAssertTrue(last.isHittable)
         XCTAssertLessThanOrEqual(last.frame.maxY, find(app, "add").frame.minY)
         capture("investment-reader-large")
@@ -658,10 +663,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "tab.journal")
         _ = find(app, "stock.stock-0")
         capture("07-portfolio")
-        tap(app, "add")
-        _ = find(app, "new.stock")
-        capture("08-menu")
-        outside(app)
+        verifyChat(app)
         tap(app, "stock.stock-0")
         _ = find(app, "section.reviews")
         capture("09-company")
@@ -677,10 +679,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "back")
         tap(app, "section.trades")
         capture("36-trades")
-        tap(app, "add")
-        _ = find(app, "trade.price")
-        capture("37-trade-add")
-        tap(app, "editor.cancel")
+        verifyChat(app)
         tap(app, "section.articles")
         capture("38-articles")
         tap(app, "back")
@@ -693,40 +692,20 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testVoiceReleaseAndCancelWithoutMicrophone() {
         let app = boot()
         let plus = find(app, "add")
-        let original = plus.frame
-        XCTAssertEqual(original.height, 58, accuracy: 1)
-        XCTAssertEqual(original.width, 58, accuracy: 1)
-        let start = plus.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.55, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
-                    withVelocity: .slow, thenHoldForDuration: 0.15)
-        XCTAssertTrue(find(app, "tab.today").isHittable)
-        XCTAssertFalse(app.textFields["assistant.input"].exists)
-        XCTAssertFalse(app.otherElements["task.card"].exists)
-        XCTAssertEqual(plus.frame, original)
-
-        plus.press(forDuration: 0.55)
-        let field = find(app, "assistant.input")
-        XCTAssertTrue(app.staticTexts["未启用听写，松开打字"].waitForExistence(timeout: 2))
-        XCTAssertFalse(app.staticTexts["正在听"].exists)
-        XCTAssertTrue(find(app, "add").isHittable)
+        plus.press(forDuration:0.55)
+        let field = find(app,"assistant.input")
+        XCTAssertTrue(app.staticTexts["听写未开启，可继续打字"].waitForExistence(timeout:3))
+        tap(app,"assistant.live")
+        XCTAssertTrue(field.exists)
         field.tap()
         field.typeText("draft")
-        let again = plus.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        again.press(forDuration: 0.6, thenDragTo: again.withOffset(CGVector(dx: 0, dy: -96)))
-        XCTAssertEqual(field.value as? String, "draft")
-        plus.press(forDuration: 0.55)
-        XCTAssertEqual(field.value as? String, "draft")
-        XCTAssertTrue(find(app, "assistant.send").isHittable)
-        tap(app, "assistant.history")
-        XCTAssertTrue(app.staticTexts["暂无会话"].waitForExistence(timeout: 2))
-        tap(app, "assistant.history")
-        XCTAssertEqual(field.value as? String, "draft")
-        capture("voice-editable-draft")
-        outside(app)
-        XCTAssertTrue(find(app, "tab.today").isHittable)
-        XCTAssertFalse(field.exists)
-        tap(app, "add")
-        _ = find(app, "task.title")
+        XCTAssertFalse(app.buttons["assistant.live"].exists)
+        tap(app,"assistant.mic")
+        XCTAssertEqual(field.value as? String,"draft")
+        XCTAssertTrue(find(app,"assistant.send").isHittable)
+        tap(app,"assistant.close")
+        tap(app,"assistant.open")
+        XCTAssertEqual(find(app,"assistant.input").value as? String,"draft")
     }
 
     // S: no microphone, service, or device authentication in these preview scenarios.
@@ -745,7 +724,9 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "settings")
         let control = find(app, "switch.隐藏金额")
         let original = control.value as? String
-        tap(app, "settings.advanced")
+        XCTAssertFalse(app.buttons["settings.advanced"].exists)
+        let privacy = find(app, "settings.验证方式")
+        for _ in 0..<4 where !privacy.isHittable { app.swipeUp() }
         tap(app, "settings.验证方式")
         _ = find(app, "privacy.figures.status")
         XCTAssertTrue(app.switches["switch.隐藏金额"].waitForNonExistence(timeout: 3))
@@ -765,7 +746,9 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "tab.journal")
         tap(app, "stock.stock-0")
         tap(app, "section.trades")
-        tap(app, "add")
+        verifyChat(app)
+        tap(app, "back")
+        openTrade(app)
         tap(app, "trade.reveal")
         let price = find(app, "trade.price")
         if !find(app, "trade.sample").isHittable { price.swipeUp() }
@@ -795,8 +778,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "back")
         tap(app, "tab.journal")
         XCTAssertEqual(find(app, "period.value").label, "••••")
-        tap(app, "add")
-        tap(app, "new.trade")
+        openTrade(app)
         _ = find(app, "trade.reveal")
         XCTAssertFalse(app.textFields["trade.price"].exists)
         XCTAssertFalse(app.buttons["editor.save"].exists)
@@ -841,7 +823,7 @@ final class ChaoXiUITests: XCTestCase {
     }
 
     @MainActor private func localCards(_ app: XCUIApplication, _ text: String) {
-        find(app,"add").press(forDuration:0.6)
+        tap(app,"assistant.open")
         let input = find(app,"assistant.input")
         input.tap()
         input.typeText(text)
@@ -849,22 +831,46 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app,"studio.accept")
     }
 
+    @MainActor func testAssistantCalendarDraft() {
+        let app = boot(extraArguments:["-CalendarFixture"])
+        tap(app,"assistant.open")
+        tap(app,"assistant.service")
+        tap(app,"assistant.service.back")
+        tap(app,"assistant.attach")
+        tap(app,"assistant.attach.done")
+        tap(app,"assistant.history")
+        tap(app,"assistant.history")
+        let field = find(app,"assistant.input")
+        field.tap()
+        XCTAssertEqual(field.value as? String,"明天要参加图书馆的旁听活动")
+        tap(app,"assistant.send")
+        XCTAssertTrue(find(app,"studio.edit.参加图书馆的旁听活动").exists)
+        XCTAssertEqual(find(app,"studio.accept").label,"添加待办")
+        tap(app,"studio.accept")
+        app.buttons["确认写入 1 项"].tap()
+        verifySingleReceipt(app,kind:"待办",title:"参加图书馆的旁听活动")
+        tap(app,"assistant.close")
+        XCTAssertTrue(find(app,"add").isHittable)
+    }
+
     @MainActor func testStudioSingleTaskEditAndUndo() {
         let app = boot()
         localCards(app,"FirstDraft")
         XCTAssertEqual(find(app,"studio.accept").label,"添加待办")
-        tap(app,"studio.expand")
         tap(app,"studio.edit.FirstDraft")
         let memo = find(app,"studio.field.备注")
         memo.tap()
         memo.typeText("Revised")
+        XCTAssertEqual(find(app,"studio.edit.FirstDraft").label,"完成编辑")
         tap(app,"studio.edit.FirstDraft")
         XCTAssertTrue(app.staticTexts["Revised"].waitForExistence(timeout:3))
         tap(app,"studio.undo")
         XCTAssertTrue(find(app,"studio.edit.FirstDraft").exists)
         XCTAssertTrue(app.staticTexts["Revised"].waitForNonExistence(timeout:3))
         tap(app,"studio.accept")
-        XCTAssertTrue(app.descendants(matching:.any)["assistant.input"].waitForNonExistence(timeout:5))
+        app.buttons["确认写入 1 项"].tap()
+        verifySingleReceipt(app, kind: "待办", title: "FirstDraft")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "Revised")).firstMatch.exists)
     }
 
     @MainActor func testStudioJournalNote() {
@@ -873,14 +879,39 @@ final class ChaoXiUITests: XCTestCase {
         localCards(app,"SyntheticObservation")
         XCTAssertEqual(find(app,"studio.accept").label,"保存手记")
         tap(app,"studio.accept")
-        XCTAssertTrue(app.descendants(matching:.any)["assistant.input"].waitForNonExistence(timeout:5))
+        app.buttons["确认写入 1 项"].tap()
+        verifySingleReceipt(app, kind: "手记", title: "SyntheticObservation")
+        // Reuse the same isolated archive and read the saved entry outside the chat.
+        app.terminate()
+        app.launch()
+        tap(app,"today.records")
+        tap(app,"section.ideas")
+        tap(app,"records.find")
+        let query = app.textFields["搜索记录、文章或标的"]
+        XCTAssertTrue(query.waitForExistence(timeout:5))
+        query.tap()
+        query.typeText("SyntheticObservation")
+        let records = app.buttons.matching(NSPredicate(
+            format:"identifier BEGINSWITH %@ AND label CONTAINS %@", "record.entry:", "SyntheticObservation"))
+        XCTAssertTrue(records.firstMatch.waitForExistence(timeout:5))
+        XCTAssertEqual(records.count, 1)
+    }
+
+    @MainActor private func verifySingleReceipt(_ app: XCUIApplication, kind: String, title: String) {
+        XCTAssertEqual(app.state, .runningForeground)
+        let input = find(app,"assistant.input")
+        XCTAssertTrue(input.exists)
+        XCTAssertTrue(input.isHittable)
+        XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout:5))
+        let receipts = app.staticTexts.matching(NSPredicate(
+            format:"label BEGINSWITH %@ AND label CONTAINS %@", "已添加 · " + kind + " · ", title))
+        XCTAssertTrue(receipts.firstMatch.waitForExistence(timeout:5))
+        XCTAssertEqual(receipts.count, 1)
     }
 
     @MainActor func testStudioFullScreenMixedReview() {
         let app = boot()
         localCards(app,"SyntheticNote；SyntheticTask")
-        tap(app,"studio.expand")
-        XCTAssertEqual(find(app,"studio.expand").value as? String,"全屏")
         tap(app,"studio.select.SyntheticNote")
         tap(app,"studio.edit.SyntheticNote")
         tap(app,"studio.kind")
@@ -896,12 +927,12 @@ final class ChaoXiUITests: XCTestCase {
         let confirm = app.buttons["确认写入 2 项"]
         XCTAssertTrue(confirm.waitForExistence(timeout:5))
         confirm.tap()
-        XCTAssertTrue(app.descendants(matching:.any)["assistant.input"].waitForNonExistence(timeout:5))
+        XCTAssertTrue(find(app,"assistant.input").exists)
     }
 
     @MainActor func testAssistantExplicitSelectionAndDraftRecovery() {
         let app = boot()
-        find(app, "add").press(forDuration: 0.6)
+        tap(app,"assistant.open")
         let field = find(app, "assistant.input")
         field.tap()
         field.typeText("StudioSyntheticTask；StudioSecondTask")
@@ -910,18 +941,32 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "studio.select.StudioSyntheticTask")
         XCTAssertTrue(find(app, "studio.accept").isEnabled)
         tap(app, "assistant.close")
-        find(app, "add").press(forDuration: 0.6)
+        tap(app,"assistant.open")
         XCTAssertTrue(find(app, "studio.accept").isEnabled)
         tap(app, "studio.accept")
         XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 3))
         XCTAssertTrue(field.exists)
         app.buttons["确认写入 1 项"].tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(field.exists)
+        // Only the selected card becomes a receipt. The second draft stays unselected.
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "已添加")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["studio.select.StudioSyntheticTask"].exists)
+        XCTAssertEqual(find(app, "studio.select.StudioSecondTask").label, "选择")
+        XCTAssertFalse(find(app, "studio.accept").isEnabled)
+        tap(app, "studio.select.StudioSecondTask")
+        XCTAssertTrue(find(app, "studio.accept").isEnabled)
+        tap(app, "studio.accept")
+        let confirmRemaining = app.buttons["确认写入 1 项"]
+        XCTAssertTrue(confirmRemaining.waitForExistence(timeout: 3))
+        confirmRemaining.tap()
+        XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "已添加")).count, 2)
     }
 
     @MainActor func testStudioCardOrderKeepsSelectedIdentity() {
         let app = boot()
-        find(app, "add").press(forDuration: 0.6)
+        tap(app,"assistant.open")
         let field = find(app, "assistant.input")
         field.tap()
         field.typeText("StudioFirst；StudioNext")
@@ -938,7 +983,7 @@ final class ChaoXiUITests: XCTestCase {
 
     @MainActor func testStudioFinancialReviewIsMandatory() {
         let app = boot()
-        find(app, "add").press(forDuration: 0.6)
+        tap(app,"assistant.open")
         let field = find(app, "assistant.input")
         field.tap()
         field.typeText("记录现金分红")
@@ -956,7 +1001,7 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testSAssistantTradeReviewDoesNotChangeManualDefault() {
         let app = boot()
         tap(app, "tab.journal")
-        find(app, "add").press(forDuration: 0.6)
+        tap(app,"assistant.open")
         let field = find(app, "assistant.input")
         field.tap()
         field.typeText("sell 10")
@@ -964,8 +1009,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "assistant.review")
         XCTAssertTrue(find(app, "trade.sell").isSelected)
         tap(app, "editor.cancel")
-        tap(app, "add")
-        tap(app, "new.trade")
+        openTrade(app)
         XCTAssertTrue(find(app, "trade.buy").isSelected)
         tap(app, "editor.cancel")
     }
@@ -974,7 +1018,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app, "settings")
         _ = find(app, "side.0")
-        for title in ["界面与操作", "助手与输入", "待办与投资"] {
+        for title in ["界面与外观", "待办", "投资手记", "叠应助手", "数据与安全"] {
             XCTAssertTrue(app.staticTexts[title].exists, "Missing settings group: \(title)")
         }
         for id in ["settings.助手服务", "switch.保留未完成的草稿", "switch.待办提醒"] {
@@ -982,8 +1026,8 @@ final class ChaoXiUITests: XCTestCase {
         }
         capture("12-settings")
         tap(app, "side.0")
-        app.swipeUp()
         let brand = find(app, "settings.brand")
+        for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
         XCTAssertTrue(brand.label.contains("版本"))
         XCTAssertLessThan(brand.frame.height, 36)
@@ -1068,6 +1112,23 @@ final class ChaoXiUITests: XCTestCase {
         app.swipeUp()
         _ = find(app, "task.group.month-2026-12")
         _ = find(app, "task.group.month-2027-01")
+    }
+
+    @MainActor func testTaskPageRoundTrips() {
+        let app = boot()
+        tap(app,"tab.tasks")
+        for id in ["list.logbook","list.today","folder.project.project-0"] {
+            for _ in 0..<2 {
+                let before = find(app,id).frame
+                tap(app,id)
+                _ = find(app,"back")
+                let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.04,dy:0.46))
+                start.press(forDuration:0.04,thenDragTo:start.withOffset(CGVector(dx:26,dy:1)),withVelocity:.slow,thenHoldForDuration:0.3)
+                XCTAssertTrue(find(app,"back").isHittable)
+                tap(app,"back")
+                XCTAssertEqual(find(app,id).frame.midY,before.midY,accuracy:3)
+            }
+        }
     }
 
     @MainActor func testCenteredEmptyListAndReturnFromLeft() {
@@ -1280,6 +1341,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "filter")
         verify("filter.project:project-0", "filter.project:project-1")
         tap(app, "panel.close")
+        verifyChat(app)
         tap(app, "add")
         tap(app, "task.owner")
         verify("owner.project.project-0", "owner.project.project-1")
@@ -1317,6 +1379,10 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "batch.section.section-0")
         XCTAssertFalse(find(app, "batch.commit").isEnabled)
         tap(app, "batch.reset")
+        tap(app, "batch.inbox")
+        XCTAssertTrue(find(app, "batch.target").label.contains("收件箱"))
+        XCTAssertTrue(find(app, "batch.commit").isEnabled)
+        tap(app, "batch.reset")
         tap(app, "batch.unassigned")
         XCTAssertEqual(find(app, "batch.target").label, "无归属")
         tap(app, "panel.close")
@@ -1339,6 +1405,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "task.todo-0")
         tap(app, "selection.move")
         _ = find(app, "owner.project.project-0")
+        XCTAssertTrue(find(app, "owner.inbox").isEnabled)
         XCTAssertFalse(app.buttons["batch.commit"].exists)
         tap(app, "panel.close")
         dismissCard(app)
@@ -1347,8 +1414,9 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testProjectCalendarAndCardTools() {
         let app = boot()
         tap(app, "tab.tasks")
+        verifyChat(app)
+        tap(app, "catalog.project")
         tap(app, "add")
-        tap(app, "new.project")
         let field = find(app, "project.deadline")
         XCTAssertTrue(field.label.contains("未设置"))
         field.tap()
@@ -1361,6 +1429,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "project.date.clear")
         XCTAssertTrue(field.label.contains("未设置"))
         tap(app, "group.cancel")
+        tap(app, "back")
         tap(app, "folder.project.project-0")
         tap(app, "project.sections")
         XCTAssertFalse(app.buttons["task.todo-0"].exists)
@@ -1422,7 +1491,9 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "tab.journal")
         tap(app, "stock.stock-0")
         tap(app, "section.trades")
-        tap(app, "add")
+        verifyChat(app)
+        tap(app, "back")
+        openTrade(app)
         let price = find(app, "trade.price")
         if !find(app, "trade.sample").isHittable { price.swipeUp() }
         tap(app, "trade.sample")
@@ -1438,8 +1509,8 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testInvestmentMarketAndVisibility() {
         let app = boot()
         tap(app, "tab.journal")
+        verifyChat(app)
         tap(app, "add")
-        tap(app, "new.stock")
         let editor = find(app, "editor.form")
         let form = find(app, "editor.surface").frame
         capture("company-form-safe-area")
@@ -1466,8 +1537,8 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .completed)
         tap(app, "tab.today")
         tap(app, "settings")
-        app.swipeUp()
-        tap(app, "settings.advanced")
+        let tracking = find(app, "settings.公司管理")
+        for _ in 0..<4 where !tracking.isHittable { app.swipeUp() }
         tap(app, "settings.公司管理")
         tap(app, "track.hidden")
         tap(app, "track.restore.stock-2")
@@ -1479,7 +1550,8 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "settings.投资工具")
         XCTAssertTrue(app.staticTexts["添加第一组观测"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["tools.new"].exists)
-        tap(app, "add")
+        verifyChat(app)
+        tap(app, "study.compose")
         _ = find(app, "tool.name")
         tap(app, "editor.cancel")
     }
@@ -1517,16 +1589,12 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testSourceAndPlans() {
         let app = boot()
         XCTAssertFalse(app.buttons["today.proposals"].exists)
-        tap(app, "source")
-        capture("32-source")
-        tap(app, "source.drafts")
-        _ = find(app, "draft.confirm.sample-one")
-        capture("30-proposals")
-        tap(app, "back")
+        tap(app, "settings")
+        XCTAssertFalse(app.buttons["settings.从思源创建"].exists)
         tap(app, "back")
         tap(app, "tab.journal")
+        verifyChat(app)
         tap(app, "add")
-        tap(app, "new.stock")
         _ = find(app, "company.lookup")
         capture("50-stock-create")
         tap(app, "company.manual")

@@ -11,6 +11,7 @@ root = Path(__file__).resolve().parents[1]
 files = {f.name: f.read_text(encoding="utf8") for f in (root/"App").glob("*.swift")}
 # These literals must not silently become action colors when a theme changes.
 allowed = {
+    "Dock.swift": {"3666ef"},  # fixed microphone / send blue across all themes
     "Styles.swift": {
         "6c83a8",  # invalid custom tag
         "ffbf24", "d33a45", "2263cd", "db334d", "b66518", "ffecf0", "df873a", "727986",  # semantics
@@ -32,7 +33,9 @@ for key, value in {"rise": "d33a45", "fall": "2263cd", "danger": "db334d", "warn
     assert f"static let {key} = Color(cx: 0x{value})" in files["Styles.swift"]
 assert "buy ? Color.rise : Color.fall" in files["JournalForms.swift"]
 assert "Color(tag: tag.color)" in files["TaskCard.swift"]
-assert "cancelled ? Color.danger : Color.sky" in files["Dock.swift"]
+assert "blue ? voiceBlue : Color.clear" in files["Dock.swift"]
+assert 'control("waveform","连续语音",blue:true)' in files["Dock.swift"]
+assert 'control("xmark","取消本次听写")' in files["Dock.swift"]
 assert "Appearance.shared.select(option)" in files["Settings.swift"]
 assert ".preferredColorScheme(.light)" in files["ChaoXiApp.swift"]
 assert not re.search(r"\.id\([^)]*(theme|Appearance)", "\n".join(files.values()), re.I)
@@ -85,21 +88,23 @@ microphone = assets/"cx-MicFilled.imageset"
 mic = json.loads((microphone/"Contents.json").read_bytes())
 assert mic["properties"]["template-rendering-intent"] == "template"
 assert mic["properties"]["preserves-vector-representation"]
-assert 'Mark(cancelled ? "X" : "MicFilled"' in files["Dock.swift"]
-assert "Capsule().fill(Color.sky)" in files["Dock.swift"]
+assert 'control("mic","单次听写")' in files["Dock.swift"]
+assert "meter.height(at:i,reducedMotion:reduceMotion)" in files["Dock.swift"]
 for icon in icons:
     for entry in json.loads((icon/"Contents.json").read_bytes())["images"]:
         if "filename" in entry:
             ET.parse(icon/entry["filename"])
 print(f"PASS   Four 1290x570 skies and {len(icons)} SVG icon sets")
 
-# The original vector is decorative. Check the three landing pages, not the settings signature.
+# The original vector logo acts as the direct Settings entry on all three landing pages.
 header = files["Styles.swift"].split("struct MainHeading: View {", 1)[1].split("struct Back: View", 1)[0]
 assert files["Tasks.swift"].count("MainHeading(") == 2 and files["Portfolio.swift"].count("MainHeading(") == 1
 assert 'Image("LayoLinkMark").renderingMode(.original).resizable().scaledToFit()' in header
-assert ".allowsHitTesting(false).accessibilityHidden(true)" in header and "LayoLinkSignature" not in header
+assert 'app.go(.settings)' in header and '.cxID("settings")' in header and 'LayoLinkSignature' not in header
 assert 'VStack(alignment: .leading' in header and 'Text(subtitle)' in header and '.isHeader' in header
 assert 'homeScene(theme)' in horizon and horizon.count('Image("Scene-" + theme.rawValue)') == 2
+assert 'shortcut("import18"' not in files["Tasks.swift"] and 'shortcut("gear18"' not in files["Tasks.swift"]
+assert 'settings.advanced' not in files["Settings.swift"] and '高级选项' not in files["Settings.swift"]
 brand = assets / "LayoLinkMark.imageset"
 entry, = json.loads((brand/"Contents.json").read_text("utf8"))["images"]
 drawing = brand / entry["filename"]
@@ -130,7 +135,6 @@ print("PASS   Standalone headings, shared margins and measured editor anchors")
 for width in (430, 393, 390, 375, 360, 320):
     margin = 18 if width >= 390 else 16 if width > 360 else 12
     content = width - 2 * (margin + 14)
-    shortcut = (width - 2 * (margin + (9 if width <= 360 else 13)) - 1) / 2
     for scale in (1, 1.21, 1.46 * 1.10):
         # Allow the full date and the longest receipt to occupy separate lines on small screens.
         mark = 36 if width <= 360 else 40 if scale > 1.21 else 47
@@ -142,6 +146,5 @@ for width in (430, 393, 390, 375, 360, 320):
             assert date_width + 12 + receipt_width <= title_space
         assert 20 + 37 + 24 + 4 * 14 * scale + 19 + 4 <= content
         assert 30 + 10 + 2 * 14 * scale + 15 + 14 + 4 * 13 * scale + 13 <= content
-        assert 5 * 14 * scale + 17 + 7 <= shortcut
         assert (width - 32 - 68 - 8) / 3 >= 44
 print("PASS   Width budgets at 430/393/390/375/360/320 pt through 1.606x (estimates only)")

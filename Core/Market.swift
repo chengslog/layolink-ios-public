@@ -171,7 +171,7 @@ enum PublicMarket {
 }
 
 /// Only explicit text entered in the lookup field is sent. Never send the portfolio or a restored draft.
-struct SecurityMatch: Identifiable, Equatable {
+struct SecurityMatch: Identifiable, Equatable, Codable {
     let name: String
     let code: String
     let exchange: String

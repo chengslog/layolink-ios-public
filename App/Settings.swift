@@ -11,14 +11,22 @@ struct SettingsShell<Content: View>: View {
     var title: String
     let content: Content
     let empty: NoRows?
-    init(_ title: String, empty: NoRows? = nil, @ViewBuilder content: () -> Content) {
+    private let onBack: (() -> Void)?
+    init(_ title: String, empty: NoRows? = nil, onBack: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.empty = empty
+        self.onBack = onBack
         self.title = title
         self.content = content()
     }
     var body: some View {
         VStack(spacing: 0) {
-            Heading(title)
+            if let onBack {
+                HStack {
+                    IconTap("left","返回对话",size:23) { onBack() }.cxID("assistant.service.back")
+                    Text(title).cx(17,.semibold)
+                    Spacer()
+                }.frame(minHeight:44)
+            } else { Heading(title) }
             ResultScroll(empty: empty, tail: 42) {
                 VStack(alignment: .leading, spacing: 17) { content }
             }.scrollDismissesKeyboard(.interactively)
@@ -193,33 +201,16 @@ private struct AppearancePicker: View {
 struct PreferenceView: View {
     @Environment(AppStore.self) var app
     @Environment(PhoneUpdates.self) private var updates
-    @State private var advanced = false
     @State private var askHistory = false
     @AccessibilityFocusState private var focusFigures: Bool
     var body: some View {
         ScrollViewReader { scroll in
             SettingsShell("设置") {
-                basics
-                assistant
-                tasksAndInvestment
-                OptionGroup {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.22)) { advanced.toggle() }
-                        if advanced {
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(140))
-                                withAnimation { scroll.scrollTo("more", anchor: .top) }
-                            }
-                        }
-                    } label: {
-                        SettingRow("gear", .optionSlate, "高级选项", "同步、隐私与投资管理") {
-                            Mark("ChevronRight", CXIcon.chevron, .fog)
-                                .rotationEffect(.degrees(advanced ? 90 : 0))
-                                .animation(.easeInOut(duration: 0.22), value: advanced)
-                        }
-                    }.cxID("settings.advanced")
-                }.id("more")
-                if advanced { AdvancedList() }
+                appearanceSection
+                tasksSection
+                investmentSection
+                assistantSection
+                dataAndPrivacySection
                 if app.isPreview { Footnote("正在使用示例数据。你的修改会保存在本机。") }
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: 8) {
@@ -272,25 +263,11 @@ struct PreferenceView: View {
             }
         }
     }
-    var basics: some View {
+    var appearanceSection: some View {
         let left = app.workspace.local.leftHanded
         let size = app.prefs.largerText ? "大号" : app.prefs.smallerText == true ? "小号" : "标准"
-        return OptionGroup("界面与操作") {
+        return OptionGroup("界面与外观") {
             VStack(spacing: 0) { AppearancePicker() }.thinLine()
-            SettingRow("plus", Color.action, "加号位置", left ? "按住向右展开" : "按住向左展开") {
-                SwitchBar(
-                    titles: ["左下", "右下"],
-                    index: Binding(
-                        get: { left ? 0 : 1 }, set: { n in app.update { $0.local.leftHanded = n == 0 } }),
-                    compact: true, key: "side"
-                ).frame(minWidth: 116).fixedSize(horizontal: true, vertical: false)
-            }.thinLine()
-            SettingRow("date", .optionBlue, "日期格式", "今天和待办的日期显示") {
-                InlineSelect(app.prefs.shortDate ? "数字" : "中文") {
-                    Button("中文") { app.change { $0.shortDate = false } }
-                    Button("数字") { app.change { $0.shortDate = true } }
-                }
-            }.thinLine()
             SettingRow("log", .optionViolet, "文字大小", "调整列表与记录正文") {
                 InlineSelect(size) {
                     ForEach(["小号", "标准", "大号"], id: \.self) { label in
@@ -302,14 +279,87 @@ struct PreferenceView: View {
                         }
                     }
                 }
+            }.thinLine()
+            SettingRow("date", .optionBlue, "日期格式", "今天和待办的日期显示") {
+                InlineSelect(app.prefs.shortDate ? "数字" : "中文") {
+                    Button("中文") { app.change { $0.shortDate = false } }
+                    Button("数字") { app.change { $0.shortDate = true } }
+                }
+            }.thinLine()
+            SettingRow("plus", Color.action, "加号位置", "轻点新建，长按听写") {
+                SwitchBar(
+                    titles: ["左下", "右下"],
+                    index: Binding(
+                        get: { left ? 0 : 1 }, set: { n in app.update { $0.local.leftHanded = n == 0 } }),
+                    compact: true, key: "side"
+                ).frame(minWidth: 116).fixedSize(horizontal: true, vertical: false)
             }
         }
     }
-    var assistant: some View {
-        OptionGroup("助手与输入") {
-            SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
+    var tasksSection: some View {
+        OptionGroup("待办") {
+            SettingRow("box", .optionBlue, "新任务默认归属", "项目内添加时沿用当前项目") {
+                InlineSelect(app.workspace.title(for: app.workspace.preferredScope)) {
+                    Button("收件箱") { app.change { $0.defaultScope = "inbox" } }
+                    Button("今天") { app.change { $0.defaultScope = "today" } }
+                    ForEach([Directory.projects, .areas]) { kind in
+                        Section(kind.rawValue) {
+                            ForEach(
+                                app.workspace.groups(kind).filter {
+                                    !["completed", "canceled"].contains($0.status ?? "")
+                                }
+                            ) { row in
+                                Button(row.name) {
+                                    app.change { $0.defaultScope = TaskScope.directory(kind, row.id).key }
+                                }
+                            }
+                        }
+                    }
+                }
+            }.thinLine()
+            PrefToggle(
+                "yes", .optionOrange, "今日进度", "在待办顶部显示完成数",
+                Binding(get: { !app.prefs.hideProgress }, set: { on in app.change { $0.hideProgress = !on } })
+            ).thinLine()
+            PrefToggle(
+                "bell19", .optionOrange, "待办提醒", "允许本机在你指定的时间发送通知",
+                Binding(get: { app.prefs.alerts }, set: setAlerts)
+            ).thinLine()
             PrefToggle(
                 "pen", .optionViolet, "保留未完成的草稿", "中断输入时保留草稿，点待办卡片外会保存", app.option(\.keepInput)
+            )
+        }
+    }
+    var investmentSection: some View {
+        OptionGroup("投资手记") {
+            PrefToggle(
+                "chart", .optionPink, "显示涨跌幅", "在公司列表显示百分比",
+                Binding(get: { !app.prefs.hideChanges }, set: { on in app.change { $0.hideChanges = !on } })
+            ).thinLine()
+            SettingRow("lock", .optionBlue, "隐藏金额", "遮住盈亏、持仓与交易金额") {
+                Toggle("隐藏金额", isOn: Binding(
+                    get: { app.prefs.privateFigures },
+                    set: { on in
+                        app.lockFunds()
+                        app.change { $0.privateFigures = on }
+                    }))
+                    .labelsHidden().tint(.sky).scaleEffect(0.87, anchor: .trailing).hitArea()
+                    .accessibilityLabel("隐藏金额").accessibilityFocused($focusFigures).cxID("switch.隐藏金额")
+            }.thinLine().id("settings.figures")
+            SettingLink("chart", .optionBlue, "行情与显示", !app.prefs.hasPriceService ? "配置行情来源、刷新间隔" : "刷新间隔和上次更新") {
+                app.editor = .quoteSource
+            }.thinLine()
+            SettingLink("fx", .optionBlue, "汇率与费用", "币种换算、费用核对与补录交割") { app.go(.rates) }.thinLine()
+            SettingLink("tool", .optionViolet, "投资工具", "估值、周期与自定义观测") { app.go(.studies) }.thinLine()
+            SettingLink("bag", .optionBlue, "公司管理", "结束或恢复跟踪") { app.go(.tracking) }
+        }
+    }
+    var assistantSection: some View {
+        OptionGroup("叠应助手") {
+            SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
+            PrefToggle(
+                "Mic", Color.action, "本机语音输入", "本机识别普通话，需要麦克风和语音识别权限",
+                Binding(get: { app.prefs.useSpeech }, set: voice)
             ).thinLine()
             PrefToggle(
                 "ai", .optionSlate, "保留助手会话", "关闭后清除对话与助手草稿",
@@ -317,11 +367,7 @@ struct PreferenceView: View {
                     get: { app.prefs.keepChat },
                     set: { on in if on { app.change { $0.keepChat = true } } else { askHistory = true } })
             ).thinLine()
-            PrefToggle(
-                "Mic", Color.action, "本机语音输入", "仅在本机识别普通话，需要语音和麦克风授权。关闭时长按加号可打字。",
-                Binding(get: { app.prefs.useSpeech }, set: voice)
-            ).thinLine()
-            SettingLink("Sparkles", Color.auxiliary, "打开助手", "也可长按加号输入") {
+            SettingLink("Sparkles", Color.auxiliary, "打开助手", "输入文字、听写或连续对话") {
                 let request = app.chatRequiresUnlock ? app.beginAuthentication() : nil
                 Task {
                     if let request {
@@ -332,6 +378,13 @@ struct PreferenceView: View {
                     app.voicePhase = .typing
                 }
             }
+        }
+    }
+    var dataAndPrivacySection: some View {
+        OptionGroup("数据与安全") {
+            SettingLink("gear", .optionSlate, "同步与数据", "连接 NAS 同步服务、离线文件与备份") { app.go(.transfer) }.thinLine()
+            SettingLink("lock", .optionSlate, "验证方式", "面容 ID、设备密码与隐私遮罩") { app.go(.privacy) }.thinLine()
+            SettingLink("History", .optionOrange, "最近删除", "恢复本机移除的待办和投资记录") { app.go(.recycle) }
         }
     }
     func voice(_ on: Bool) {
@@ -361,73 +414,6 @@ struct PreferenceView: View {
                     app.message = "请在系统设置中打开叠应的通知。"
                 }
             } catch { app.message = error.localizedDescription }
-        }
-    }
-    var tasksAndInvestment: some View {
-        OptionGroup("待办与投资") {
-            SettingRow("box", .optionBlue, "新任务默认归属", "项目内添加时沿用当前项目") {
-                InlineSelect(app.workspace.title(for: app.workspace.preferredScope)) {
-                    Button("收件箱") { app.change { $0.defaultScope = "inbox" } }
-                    Button("今天") { app.change { $0.defaultScope = "today" } }
-                    ForEach([Directory.projects, .areas]) { kind in
-                        Section(kind.rawValue) {
-                            ForEach(
-                                app.workspace.groups(kind).filter {
-                                    !["completed", "canceled"].contains($0.status ?? "")
-                                }
-                            ) { row in
-                                Button(row.name) {
-                                    app.change { $0.defaultScope = TaskScope.directory(kind, row.id).key }
-                                }
-                            }
-                        }
-                    }
-                }
-            }.thinLine()
-            PrefToggle(
-                "yes", .optionOrange, "今日进度", "在待办顶部显示完成数",
-                Binding(get: { !app.prefs.hideProgress }, set: { on in app.change { $0.hideProgress = !on } })
-            ).thinLine()
-            PrefToggle(
-                "bell19", .optionOrange, "待办提醒", "允许本机在你指定的时间发送通知",
-                Binding(get: { app.prefs.alerts }, set: setAlerts)
-            ).thinLine()
-            PrefToggle(
-                "chart", .optionPink, "显示涨跌幅", "在公司列表显示百分比",
-                Binding(get: { !app.prefs.hideChanges }, set: { on in app.change { $0.hideChanges = !on } })
-            ).thinLine()
-            SettingRow("lock", .optionBlue, "隐藏金额", "遮住盈亏、持仓与交易金额") {
-                Toggle("隐藏金额", isOn: Binding(
-                    get: { app.prefs.privateFigures },
-                    set: { on in
-                        app.lockFunds()
-                        app.change { $0.privateFigures = on }
-                    }))
-                    .labelsHidden().tint(.sky).scaleEffect(0.87, anchor: .trailing).hitArea()
-                    .accessibilityLabel("隐藏金额").accessibilityFocused($focusFigures).cxID("switch.隐藏金额")
-            }.id("settings.figures")
-        }
-    }
-}
-
-struct AdvancedView: View {
-    var body: some View { SettingsShell("高级选项") { AdvancedList() } }
-}
-struct AdvancedList: View {
-    @Environment(AppStore.self) var app
-    var body: some View {
-        OptionGroup("投资管理") {
-            SettingLink("fx", .optionBlue, "汇率与费用", "币种换算、费用核对与补录交割") { app.go(.rates) }.thinLine()
-            SettingLink("chart", .optionBlue, "行情与显示", !app.prefs.hasPriceService ? "配置行情来源、刷新间隔" : "刷新间隔和上次更新") {
-                app.editor = .quoteSource
-            }.thinLine()
-            SettingLink("tool", .optionViolet, "投资工具", "估值、周期与自定义观测") { app.go(.studies) }.thinLine()
-            SettingLink("bag", .optionBlue, "公司管理", "结束或恢复跟踪") { app.go(.tracking) }
-        }
-        OptionGroup("数据与隐私") {
-            SettingLink("lock", .optionSlate, "验证方式", "面容 ID、设备密码与隐私遮罩") { app.go(.privacy) }.thinLine()
-            SettingLink("gear", .optionSlate, "同步与数据", "连接 NAS 同步服务、离线文件与备份") { app.go(.transfer) }.thinLine()
-            SettingLink("History", .optionOrange, "最近删除", "恢复本机移除的待办和投资记录") { app.go(.recycle) }
         }
     }
 }
