@@ -488,6 +488,7 @@ struct ActionDock: View {
         addItem()
     }
     private func activateKeyboard() {
+        app.folderReveal = nil
         app.refreshDay()
         app.assistantOpen = true
         app.voicePhase = .typing
@@ -524,7 +525,7 @@ struct ActionDock: View {
         }
     }
     private func beginSpeech() {
-        guard typingNow, !app.assistantBusy, !finishing, scene == .active else { return }
+        guard typingNow, !app.assistantBusy, !finishing, !authorizing, scene == .active else { continuous = false; return }
         showHistory = false
         attachments = false
         voiceReport = ""
@@ -559,7 +560,7 @@ struct ActionDock: View {
             recording = false
             finishing = false
             app.assistantInput = completed.draft
-            if result.text.isEmpty || (send && !result.final && continuous) {
+            if result.text.isEmpty || (send && continuous && !completed.send) {
                 voiceReport = result.text.isEmpty ? "没听清，请重试" : "听写未完成，请核对后发送"
                 leaveLive()
             } else if completed.send { submit() }
@@ -637,7 +638,9 @@ struct ActionDock: View {
                 Button("切换文字") { leaveLive() }.padding().frame(maxWidth:.infinity).background(.thinMaterial,in:Capsule())
                 control(muted ? "mic.slash" : "mic",muted ? "恢复" : "静音") {
                     muted.toggle()
-                    if muted { app.assistantInput += voice.transcript; abandonResult() } else { beginSpeech() }
+                    if muted { app.assistantInput += voice.transcript; abandonResult() }
+                    else if app.assistantInput.nonempty != nil { leaveLive() }
+                    else { beginSpeech() }
                 }.disabled(app.assistantBusy)
                 control("xmark","返回聊天") { leaveLive() }
             }.padding()
@@ -681,10 +684,18 @@ struct ActionDock: View {
                 }
                 Menu {
                     ForEach(LocalReport.commands,id:\.self) { command in
-                        Button(command) { app.assistantInput = command; submit() }
+                        Button(command) {
+                            guard app.assistantInput.nonempty == nil else {
+                                app.message = "请先发送或清空输入框中的文字，再进行本机查询。"
+                                return
+                            }
+                            include = false
+                            app.assistantInput = command
+                            sendReviewedInput()
+                        }
                     }
                 } label: { Image(systemName:"chart.bar").frame(width:32,height:38) }
-                    .accessibilityLabel("本机查询").cxID("assistant.reports").disabled(recording || app.assistantBusy || app.assistantInput.nonempty != nil)
+                    .accessibilityLabel("本机查询").cxID("assistant.reports").disabled(recording || app.assistantBusy)
                 historyToggle.disabled(recording || app.assistantBusy)
             }
             if !voiceReport.isEmpty {
@@ -694,7 +705,7 @@ struct ActionDock: View {
                         Button("系统设置") {
                             if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }.foregroundStyle(Color.action)
-                    } else if !app.prefs.useSpeech || voiceReport.contains("未请求") {
+                    } else if !app.prefs.useSpeech || !VoiceInput.granted {
                         Button("启用听写") {
                             authorizing = true
                             Task { @MainActor in

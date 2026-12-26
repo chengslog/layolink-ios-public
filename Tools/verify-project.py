@@ -74,7 +74,7 @@ def check(file):
                 for field in ["NSFaceIDUsageDescription", "NSMicrophoneUsageDescription",
                               "NSSpeechRecognitionUsageDescription"]:
                     require(len(info.get(field, "")) > 5,"Missing usage description for " + field)
-                require(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["chaoxi"],"Draft URL route")
+                require(not info.get("CFBundleURLTypes"),"Removed draft URL route must remain disabled")
                 require("sidestore" in info["LSApplicationQueriesSchemes"], "Missing SideStore lookup")
             elif sharing:
                 require(settings["APPLICATION_EXTENSION_API_ONLY"] == "YES" and

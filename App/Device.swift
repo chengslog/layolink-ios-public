@@ -146,6 +146,9 @@ final class VoiceInput {
         let mic = AVAudioApplication.shared.recordPermission
         return "麦克风" + (mic == .granted ? "已允许" : mic == .denied ? "已拒绝" : "未请求") + " · 语音识别" + recognition
     }
+    static var granted: Bool {
+        SFSpeechRecognizer.authorizationStatus() == .authorized && AVAudioApplication.shared.recordPermission == .granted
+    }
     static var denied: Bool {
         let speech = SFSpeechRecognizer.authorizationStatus()
         return speech == .denied || speech == .restricted || AVAudioApplication.shared.recordPermission == .denied
@@ -164,9 +167,7 @@ final class VoiceInput {
         cancel()
         status = enabled ? "正在准备" : "未启用听写，松开打字"
         guard enabled else { return }
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
-            AVAudioApplication.shared.recordPermission == .granted
-        else {
+        guard Self.granted else {
             status = Self.permissionStatus
             return
         }

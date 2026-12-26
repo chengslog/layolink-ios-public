@@ -542,7 +542,7 @@ final class AppStore {
             } else if tab == .journal {
                 editor = .newCompany
             } else {
-                openList(.list(.inbox), adding: true)
+                openList(workspace.preferredScope, adding: true)
             }
         }
     }

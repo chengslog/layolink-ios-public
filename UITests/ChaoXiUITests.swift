@@ -844,11 +844,20 @@ final class ChaoXiUITests: XCTestCase {
         field.tap()
         XCTAssertEqual(field.value as? String,"明天要参加图书馆的旁听活动")
         tap(app,"assistant.send")
+        tap(app,"assistant.stop")
+        XCTAssertEqual(field.value as? String,"明天要参加图书馆的旁听活动")
+        tap(app,"assistant.retry")
         XCTAssertTrue(find(app,"studio.edit.参加图书馆的旁听活动").exists)
         XCTAssertEqual(find(app,"studio.accept").label,"添加待办")
         tap(app,"studio.accept")
         app.buttons["确认写入 1 项"].tap()
         verifySingleReceipt(app,kind:"待办",title:"参加图书馆的旁听活动")
+        tap(app,"assistant.reports")
+        let brief = app.buttons["每日简报"].firstMatch
+        XCTAssertTrue(brief.waitForExistence(timeout:5))
+        brief.tap()
+        let local = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "每日简报 · 本机")).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout:5))
         tap(app,"assistant.close")
         XCTAssertTrue(find(app,"add").isHittable)
     }

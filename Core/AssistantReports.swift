@@ -364,7 +364,7 @@ struct ConversationTake {
     }
     mutating func finish(_ token: UUID, draft: String, text: String, final: Bool, send: Bool) -> (draft:String, send:Bool)? {
         guard id == token, mode == .dictation || mode == .continuous else { return nil }
-        let submit = send && text.nonempty != nil && (mode == .dictation || final)
+        let submit = send && text.nonempty != nil && (mode == .dictation || (draft.nonempty == nil && final))
         cancel()
         return (draft + text,submit)
     }

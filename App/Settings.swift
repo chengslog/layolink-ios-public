@@ -354,12 +354,13 @@ struct PreferenceView: View {
             SettingLink("bag", .optionBlue, "公司管理", "结束或恢复跟踪") { app.go(.tracking) }
         }
     }
+    private var speechEnabled: Bool { app.prefs.useSpeech && VoiceInput.granted }
     var assistantSection: some View {
         OptionGroup("叠应助手") {
             SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
             PrefToggle(
                 "Mic", Color.action, "本机语音输入", "本机识别普通话，需要麦克风和语音识别权限",
-                Binding(get: { app.prefs.useSpeech }, set: voice)
+                Binding(get: { speechEnabled }, set: voice)
             ).thinLine()
             PrefToggle(
                 "ai", .optionSlate, "保留助手会话", "关闭后清除对话与助手草稿",

@@ -3575,6 +3575,9 @@ extension Checker {
         let partial = speech.finish(speech.id,draft:"",text:"半句",final:false,send:true)
         try check(partial?.send == false && partial?.draft == "半句","plus interruption")
         speech.begin(live:true)
+        let pending = speech.finish(speech.id,draft:"保留",text:"完整",final:true,send:true)
+        try check(pending?.send == false && pending?.draft == "保留完整","voice cannot silently send earlier text")
+        speech.begin(live:true)
         let sent = speech.finish(speech.id,draft:"",text:"完整",final:true,send:true)
         try check(sent?.send == true && app.workspace.local == before,"plus send is not save")
         var batch = [task,project,area,company,fund,body,thought,linked]

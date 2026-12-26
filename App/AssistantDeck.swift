@@ -288,8 +288,8 @@ struct AssistantDeck: View {
     }
     private var tools: some View {
         HStack(spacing:14) {
-            PhotosPicker(selection:$photo,matching:.images) { Image(systemName:"photo") }.accessibilityLabel("图片票据").disabled(!cards.isEmpty)
-            Button { file = true } label: { Image(systemName:"doc") }.accessibilityLabel("导入文档").disabled(!cards.isEmpty)
+            PhotosPicker(selection:$photo,matching:.images) { Image(systemName:"photo").frame(width:44,height:44) }.accessibilityLabel("图片票据").disabled(!cards.isEmpty)
+            Button { file = true } label: { Image(systemName:"doc").frame(width:44,height:44) }.accessibilityLabel("导入文档").disabled(!cards.isEmpty)
             Button {
                 let address = app.assistantInput.trimmed
                 let generation = UUID()
@@ -306,9 +306,11 @@ struct AssistantDeck: View {
                         app.studio.source = address
                         app.studio.consumed = nil; app.studio.material = String(article.content.prefix(12000))
                         app.assistantInput = "总结文章，提取关键数据和风险"
-                    } catch { app.message = error.localizedDescription }
+                    } catch {
+                        if app.studioGeneration == generation && app.assistantOpen { app.message = error.localizedDescription }
+                    }
                 }
-            } label: { Image(systemName:"link") }.accessibilityLabel("读取输入框里的链接").disabled(!cards.isEmpty)
+            } label: { Image(systemName:"link").frame(width:44,height:44) }.accessibilityLabel("读取输入框里的链接").disabled(!cards.isEmpty)
             Spacer()
             Button("完成") { attachments = false }.cxID("assistant.attach.done")
         }.foregroundStyle(Color.action).disabled(working || app.assistantBusy)

@@ -8,21 +8,13 @@
     <string>叠应</string>
     <key>CFBundleLocalizations</key>
     <array><string>zh-Hans</string><string>en</string></array>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeRole</key><string>Editor</string>
-            <key>CFBundleURLName</key><string>com.chengslog.chaoxi.capture</string>
-            <key>CFBundleURLSchemes</key><array><string>chaoxi</string></array>
-        </dict>
-    </array>
     <key>LSApplicationQueriesSchemes</key>
     <array><string>sidestore</string></array>
     <key>NSFaceIDUsageDescription</key>
     <string>验证本人身份后查看资金总览和已锁定的投资手记。</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>开启听写并持续按住加号时，使用麦克风接收你的语音。</string>
+    <string>使用麦克风进行本机听写或连续语音对话。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>在本机将普通话语音转成可编辑文字，由你确认后发送。</string>
+    <string>在本机将普通话转成文字。单次听写可编辑，连续对话在停顿后发送识别结果。</string>
 </dict>
 </plist>

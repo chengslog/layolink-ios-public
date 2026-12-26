@@ -68,12 +68,10 @@ extension AppStore {
         assistantInput = ""
         assistantReply = nil
     }
-    private func generatePlan(_ prompt: String, model: String) async throws -> String {
+    private func generatePlan(_ prompt: String, model: String, retrying: Bool) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
         if testClock != nil && ProcessInfo.processInfo.arguments.contains("-CalendarFixture") {
-            if studioFailure == nil && assistantSession.isEmpty {
-                try await Task.sleep(for:.milliseconds(800))
-            }
+            if !retrying { try await Task.sleep(for:.seconds(15)) }
             var stream = PlanProtocol.Stream()
             let event = #"data: {"type":"response.output_text.done","text":"{\"reply\":\"请核对\",\"cards\":[{\"类型\":\"待办\",\"标题\":\"参加图书馆的旁听活动\"}]}"}"#
             _ = try stream.consume(event)
@@ -105,6 +103,7 @@ extension AppStore {
         let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") }
         let run = UUID()
         studioRun = run
+        let retrying = studioFailure != nil
         studioFailure = nil
         studioProgress = "正在整理…"
         assistantBusy = true
@@ -206,7 +205,7 @@ extension AppStore {
                     self.studioProgress = "等待" + route + "回复…"
                     switch options.provider {
                     case .plan:
-                        raw = try await self.generatePlan(prompt,model:options.model)
+                        raw = try await self.generatePlan(prompt,model:options.model,retrying:retrying)
                     case .compatible:
                         raw = try await Self.compatible(prompt,preferences:settings)
                     case .local: return
