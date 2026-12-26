@@ -131,14 +131,13 @@ if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
 fi
 selection=(-parallel-testing-enabled NO)
 if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testMobileSyncReceipts testUpdateCheckWithoutPairing testAreaCardStartsBelowGroupAndSavesOnDismissal testChecklistLiftAndOutsideSave testInlineSwitchAndInbox \
-    testDismissCardToOriginalRow testDPickerDragDoesNotReorder testDProjectCardPreservesHeaderAndNote testFigureSettingJumpDoesNotToggle \
-    testInvestmentMarketAndVisibility testInvestmentSearchAndTradeRevision testSourceAndPlans \
-    testSPrivateTradeAndFundsAreSeparate testTradeReviewAfterBackgroundRelock testVoiceReleaseAndCancelWithoutMicrophone \
-    testTaskPageRoundTrips testEveningAndLogbook testCenteredEmptyListAndReturnFromLeft testFloatingNavigationAndDetailAdd \
-    testAssistantCalendarDraft testChatAnchorAndDismissal testStudioUnsignedBuildExplainsMissingLogin \
-    testStudioSingleTaskEditAndUndo testStudioJournalNote testStudioFullScreenMixedReview testAssistantExplicitSelectionAndDraftRecovery \
-    testStudioCardOrderKeepsSelectedIdentity testStudioFinancialReviewIsMandatory testSAssistantTradeReviewDoesNotChangeManualDefault; do
+  # Daily 44 targeted pass covers assistant, navigation and the remaining update cases.
+  # Full and regression modes still execute every test.
+  for test in testAssistantCalendarDraft testVoiceReleaseAndCancelWithoutMicrophone testStudioUnsignedBuildExplainsMissingLogin \
+    testStudioFullScreenMixedReview testStudioJournalNote testStudioSingleTaskEditAndUndo testTaskPageRoundTrips \
+    testTradeReviewAfterBackgroundRelock testUpdateCheckWithoutPairing testSourceAndPlans testEveningAndLogbook \
+    testCenteredEmptyListAndReturnFromLeft testAssistantExplicitSelectionAndDraftRecovery testStudioCardOrderKeepsSelectedIdentity \
+    testStudioFinancialReviewIsMandatory testSAssistantTradeReviewDoesNotChangeManualDefault testChatAnchorAndDismissal; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi
