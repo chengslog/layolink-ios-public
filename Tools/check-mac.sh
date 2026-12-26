@@ -131,13 +131,12 @@ if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
 fi
 selection=(-parallel-testing-enabled NO)
 if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  # Daily 44 targeted pass covers assistant, navigation and the remaining update cases.
+  # Complete the remaining daily 44 coverage after the first simulator batch.
   # Full and regression modes still execute every test.
-  for test in testAssistantCalendarDraft testVoiceReleaseAndCancelWithoutMicrophone testStudioUnsignedBuildExplainsMissingLogin \
+  for test in testVoiceReleaseAndCancelWithoutMicrophone testStudioUnsignedBuildExplainsMissingLogin \
     testStudioFullScreenMixedReview testStudioJournalNote testStudioSingleTaskEditAndUndo testTaskPageRoundTrips \
-    testTradeReviewAfterBackgroundRelock testUpdateCheckWithoutPairing testSourceAndPlans testEveningAndLogbook \
-    testCenteredEmptyListAndReturnFromLeft testAssistantExplicitSelectionAndDraftRecovery testStudioCardOrderKeepsSelectedIdentity \
-    testStudioFinancialReviewIsMandatory testSAssistantTradeReviewDoesNotChangeManualDefault testChatAnchorAndDismissal; do
+    testTradeReviewAfterBackgroundRelock testUpdateCheckWithoutPairing testSourceAndPlans \
+    testStudioCardOrderKeepsSelectedIdentity testStudioFinancialReviewIsMandatory testSAssistantTradeReviewDoesNotChangeManualDefault; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi
