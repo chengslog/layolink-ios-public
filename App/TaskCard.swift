@@ -310,7 +310,8 @@ struct TaskCard: View {
                 }
                 .accessibilityLabel(row.done ? "恢复待办" : "标记完成").cxID("task.check")
                 TextField("新建待办事项", text: $draft.item.title, axis: .vertical)
-                    .cx(17, .semibold).lineSpacing(3).lineLimit(1...5).padding(.top, 1)
+                    .cx(17, .semibold).lineSpacing(3).lineLimit(assistantActions == nil ? 5 : nil)
+                    .fixedSize(horizontal:false,vertical:assistantActions != nil).padding(.top, 1)
                     .frame(minHeight: 28, alignment: .top).focused(focus, equals: .title)
                     .submitLabel(.done).onSubmit { if row.title.nonempty != nil { save() } }
                     .onChange(of: draft.item.title) { _, t in

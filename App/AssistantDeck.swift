@@ -197,11 +197,6 @@ struct AssistantDeck: View {
             }
             if !cards.isEmpty && page > 0 {
                 Button("返回汇总并核对") { page = 0 }.buttonStyle(CapsuleActionStyle())
-            } else if cards.count > 1 {
-                Button(submitTitle) {
-                    confirmationCards = selected; confirm = true
-                }.buttonStyle(CapsuleActionStyle()).disabled(selected.isEmpty || working || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
-                    .cxID("studio.accept")
             }
         }.cx(14).foregroundStyle(Color.ink)
         .overlay(alignment:.bottomLeading) {
@@ -594,15 +589,23 @@ struct AssistantDeck: View {
             if cards.count > 1 {
                 Text("已选 \(selected.count) / \(cards.count)").cx(14,.semibold)
             } else if !app.priorCards.isEmpty { Text("已更新原卡").cx(13,.semibold) }
-            if cards.count > 1 { Button("取消",role:.destructive) { clear = true }.cx(14).cxID("studio.cancel") }
-            Spacer()
-            if !app.priorCards.isEmpty {
+            Spacer(minLength:0)
+            if cards.count > 1 {
+                Button("取消") { clear = true }.foregroundStyle(Color.muted).frame(minHeight:44).cxID("studio.cancel")
+                Button("添加") {
+                    confirmationCards = selected; confirm = true
+                }.foregroundStyle(Color.action).frame(minHeight:44)
+                    .accessibilityLabel(submitTitle)
+                    .disabled(page > 0 || selected.isEmpty || working || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
+                    .cxID("studio.accept")
+            }
+        }.buttonStyle(.plain)
+        if !app.priorCards.isEmpty {
                 Button("撤销修改") {
                     edit = nil
                     app.studio.cards = app.priorCards
                     app.priorCards = []
                 }.cxID("studio.undo")
-            }
         }
         if app.mayReauthorize {
             Button(app.explicitRevision ? "取消修改当前卡" : "修改当前卡 · 核对后附给" + app.studioOptions.provider.rawValue) {
@@ -843,7 +846,14 @@ private struct StudioRow: View {
     private func label(_ key:String) -> String {
         if key == "数量" { return "股数" }
         if key == "价格" { return card.kind == .holding ? "每股成本" : "成交价" }
-        if key == "来源" { return "文章链接" }
+        if key == "来源" { return card.kind == .article ? "文章链接" : "来源" }
+        if key == "归属" { return card.kind == .etf ? "分组" : "归属" }
+        if key == "备注" && card.kind == .company { return "关注理由" }
+        if card.kind == .flow {
+            if card["类别"] == "兑换" { return ["金额":"付出金额","转入金额":"到账金额","币种":"付出币种","转入币种":"收到币种"][key] ?? key }
+            if card["类别"] == "分红" && key == "金额" { return "净到账" }
+            if card["类别"] == "转账" { return ["账户":"转出","对方账户":"转入"][key] ?? key }
+        }
         if key == "标题" { return ["别名":"别名","常用指令":"触发短语","项目":"项目名称","区域":"区域名称","账户":"账户名称","跟踪":"跟踪事项"][heading] ?? key }
         if key == "正文" { return ["投资复盘":"复盘内容","文章收藏":"摘录","想法":"想法原文"][heading] ?? key }
         return key
@@ -877,7 +887,7 @@ private struct StudioRow: View {
     }
     @ViewBuilder private func field(_ key:String) -> some View {
         let choices = options(key)
-        let icon = ["来源":"link","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"textformat","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
+        let icon = ["来源":"link","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"pencil","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
         let memo = ["正文","指令内容","目标"].contains(key)
         let layout = large || memo ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
         layout {
@@ -943,7 +953,7 @@ private struct StudioRow: View {
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                if app.studio.cards.count > 1 || !card.selected {
+                if app.studio.cards.count > 1 || (!card.selected && !card.needsCheck) {
                     Button { card.selected.toggle() } label: {
                         Image(systemName:card.selected ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.action)
                             .frame(width:30,height:34)
@@ -980,6 +990,7 @@ private struct StudioRow: View {
                     ForEach(AssistantCard.Kind.allCases.filter { $0 != .removeTrade },id:\.self) { Text($0.rawValue).tag($0) }
                 }.cxID("studio.kind").onChange(of:card.kind) { _,_ in
                     card.selected = false
+                    if card.kind == .note && card["正文"].isEmpty { card["正文"] = card["标题"] }
                     card.reviewed = false
                     card.clearFields = nil
                     if card.securityCard { card.prepareSecurity(name:"",code:"") }
@@ -1061,7 +1072,10 @@ private struct StudioRow: View {
             }
             if card.kind == .holding { Text("期初持仓按含费成本记入，不扣现金。").font(.footnote) }
             if card.needsCheck {
-                Toggle("已核对这项" + card.kind.rawValue,isOn:$card.reviewed).cxID("studio.review." + card.kind.rawValue)
+                Toggle("已核对这项" + card.kind.rawValue,isOn:Binding(get:{ card.reviewed },set:{ checked in
+                    card.reviewed = checked
+                    if single { card.selected = checked }
+                })).cxID("studio.review." + card.kind.rawValue)
             }
         }.padding(.horizontal,card.kind == .task ? 3 : 14).padding(.vertical,10).plate(19)
             .sheet(isPresented:Binding(get:{ !dateKey.isEmpty },set:{ if !$0 { dateKey = "" } })) {

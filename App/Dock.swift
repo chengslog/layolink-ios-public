@@ -291,10 +291,7 @@ struct ActionDock: View {
                 }
                     .task {
                         await Task.yield()
-                        #if DEBUG && targetEnvironment(simulator)
-                        if app.testClock != nil && ProcessInfo.processInfo.arguments.contains("-CardLayoutTest") { return }
-                        #endif
-                        if typingNow && !continuous && !recording && !app.assistantBusy { typing = true }
+                        if typingNow && app.studio.cards.isEmpty && !continuous && !recording && !app.assistantBusy { typing = true }
                     }
                     .accessibilityHidden(continuous).allowsHitTesting(!continuous)
                     .overlay { if continuous { livePanel } }
@@ -366,7 +363,7 @@ struct ActionDock: View {
             if token != nil && recording && !finishing { finishSpeech(send:continuous) }
         }
         .onChange(of: app.voicePhase, initial: true) { _, phase in
-            if phase == .typing { typing = !continuous && !recording }
+            if phase == .typing { typing = app.studio.cards.isEmpty && !continuous && !recording }
             if phase == .inactive {
                 // An external close must not rearm the same finger before lift.
                 continuous = false

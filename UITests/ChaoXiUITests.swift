@@ -1348,7 +1348,7 @@ final class ChaoXiUITests: XCTestCase {
         app.buttons["确认写入 1 项"].tap()
         XCTAssertTrue(field.exists)
         // Only the selected card becomes a receipt. The second draft stays unselected.
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "已添加")).firstMatch
+        let saved = app.descendants(matching:.any).matching(identifier:"studio.saved.task").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["studio.select.StudioSyntheticTask"].exists)
         XCTAssertEqual(find(app, "studio.select.StudioSecondTask").label, "选择")
@@ -1360,7 +1360,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(confirmRemaining.waitForExistence(timeout: 3))
         confirmRemaining.tap()
         XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "已添加")).count, 2)
+        XCTAssertEqual(app.descendants(matching:.any).matching(identifier:"studio.saved.task").count, 2)
     }
 
     @MainActor func testStudioCardOrderKeepsSelectedIdentity() {
@@ -1387,7 +1387,6 @@ final class ChaoXiUITests: XCTestCase {
         field.tap()
         field.typeText("记录现金分红")
         tap(app, "assistant.send")
-        tap(app, "studio.select.分红")
         XCTAssertFalse(find(app, "studio.accept").isEnabled)
         tap(app, "studio.review.资金")
         tap(app, "studio.accept")

@@ -168,7 +168,7 @@ for i,name in enumerate(cases):
     if 11<=i<=15: row.update(类型="资金",类别=name,金额="30")
     rows=[row]
     if i in [18,19]: rows=[{"类型":kind,"标题":"工作安排 "+str(j)} for j,kind in enumerate(["待办","项目","想法"] if i==18 else ["待办"]*3)]
-    store=str(uuid.uuid4())
+    store=str(uuid.uuid4()).upper()
     args=["-ChaoXiScreens","-TestStorage",store,"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-CardLayoutTest",json.dumps({"reply":"核对","cards":rows},ensure_ascii=False)]
     if i%2: args+=["-test.assistant."+store,"深色"]
     if i%4==0: args+=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
