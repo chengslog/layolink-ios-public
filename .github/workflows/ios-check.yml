@@ -7,7 +7,7 @@ on:
         required: true
         type: choice
         default: quick
-        options: [quick, package, regression, full, targeted]
+        options: [quick, package, regression, full, targeted, entries]
       intel:
         description: Use the standard Intel runner only if the default Mac pool is unavailable
         type: boolean
@@ -41,6 +41,20 @@ jobs:
           swiftc -frontend -parse Validation/LocalAuthFlow.swift
           bash -n Tools/check-mac.sh
           python3 -B Tools/check-modes.py
+
+  entries:
+    if: inputs.mode == 'entries' && github.event.repository.visibility == 'public'
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Isolated assistant persistence and revision tests
+        run: |
+          python3 -B Tools/check-public.py
+          xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -parse-as-library -D STUDIO_SIMULATION -num-threads 3 Core/*.swift App/AssistantService.swift Validation/StudioFlow.swift -o "$RUNNER_TEMP/StudioFlow"
+          "$RUNNER_TEMP/StudioFlow"
 
   verify:
     if: ${{ contains(fromJSON('["package","regression","full","targeted"]'), inputs.mode) && github.event.repository.visibility == 'public' }}

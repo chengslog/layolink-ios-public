@@ -29,6 +29,7 @@ extension AppStore {
         let archive = LocalArchive(file:root.appendingPathComponent("preview.json"))
         let now = DayBoundary.date(try DayBoundary(iso:sample.day).start)
         let app = try AppStore(sample:sample,archive:archive,now:now)
+        try verifyEntries(app.workspace,day:app.day)
         let model = PlanSession.shared
         app.assistantOpen = true
         app.voicePhase = .typing
@@ -478,3 +479,85 @@ extension AppStore {
     }
 }
 #endif
+
+extension StudioFlow {
+    static func verifyEntries(_ initial:Workspace,day:DayBoundary) throws {
+        var book = initial
+        func entry(_ kind:AssistantCard.Kind,_ fields:[String:String]) -> AssistantCard {
+            AssistantCard(kind:kind,values:fields,selected:true,reviewed:true)
+        }
+        func post(_ name:String,_ cards:[AssistantCard]) throws {
+            let before = book.local
+            try AssistantCard.apply(cards,to:&book,on:day,unlocked:true)
+            precondition(book.local != before,name)
+            print("PASS V5 " + name)
+        }
+        try post("待办",[entry(.task,["标题":"本周材料校对","计划":day.iso])])
+        try post("区域",[entry(.area,["标题":"研究区域","图标":"书本","颜色":"薄荷绿"])])
+        try post("项目",[entry(.project,["标题":"周报整理","区域":"研究区域","目标":"整理记录","阶段":"归类、阅读"])])
+        precondition(book.groups(.projects).first { $0.name == "周报整理" }?.headings?.count == 2)
+        for fund in [false,true] {
+            let code = fund ? "519987" : "609987"
+            let label = fund ? "测试基金ETF" : "测试标的"
+            var security = entry(fund ? .etf : .company,[:])
+            security.prepareSecurity(name:label,code:code)
+            let result = SecurityMatch(name:label,code:code,exchange:"上交所",market:"A股",currency:"CNY",etf:fund)
+            security.loadSecurities(local:book.allCompanies,results:[result])
+            precondition(!security.validSelection && !security.selected)
+            security.choose(security.candidates!.first!)
+            security.reviewed = true
+            try post(security.kind.rawValue,[security])
+        }
+        try post("账户",[entry(.account,["标题":"核对账户","币种":"CNY","账户类型":"证券"])])
+        precondition(book.ledgerAccounts.contains("核对账户"))
+        for holding in [true,false] {
+            var card = entry(holding ? .holding : .trade,["日期":day.iso,"账户":"核对账户","数量":"2","方向":"买入","费用":"1","成交状态":"已成交"])
+            card.prepareSecurity(name:"测试标的",code:"609987")
+            card.loadSecurities(local:book.allCompanies,results:[])
+            card.choose(card.candidates!.first!)
+            precondition(card.question != nil)
+            card["价格"] = holding ? "10" : "12"
+            card.reviewed = true
+            try post(card.kind.rawValue,[card])
+            let statement = try book.statement("核对账户",through:day.iso)
+            precondition((statement.movements["CNY"] ?? 0) == (holding ? 0 : -25))
+            let after = book.local
+            do {
+                try AssistantCard.apply([card],to:&book,on:day,unlocked:true)
+                preconditionFailure("duplicate entry")
+            } catch { precondition(after == book.local) }
+        }
+        for kind in [AssistantCard.Kind.review,.idea,.article,.note] {
+            var fields = ["标题":"核对"+kind.rawValue,"正文":"测试内容","日期":day.iso]
+            if kind == .article { fields["来源"] = "https://example.invalid/sample" }
+            try post(kind.rawValue,[entry(kind,fields)])
+        }
+        book.sample.feeds.rates = ["HKD":0.9]
+        for category in ["分红","转账","兑换","转入","利息"] {
+            var flow = entry(.flow,["账户":"核对账户","类别":category,"币种":"CNY","金额":"10","日期":day.iso])
+            switch category {
+            case "转账": flow["对方账户"] = "测试账户"
+            case "兑换": flow["转入币种"] = "HKD"; flow["转入金额"] = "11"
+            case "分红": flow["标的"] = "609987"; flow.manualNet = flow.dividendIdentity
+            default: break
+            }
+            flow.reviewed = true
+            try post(category,[flow])
+        }
+        try post("跟踪",[entry(.tracking,["标题":"核查年报","计划":day.iso,"标的":"609987","关联待办":"生成待办"])])
+        precondition(book.allTasks.contains { $0.title == "核查年报" })
+        try post("别名",[entry(.alias,["标题":"周记","项目":"周报整理"])])
+        try post("常用指令",[entry(.shortcut,["标题":"列出日程","指令内容":"查询待办"])])
+        var skipped = entry(.idea,["标题":"跳过","正文":"跳过"])
+        skipped.selected = false
+        try post("多项添加",[entry(.project,["标题":"试验分组"]),skipped,entry(.task,["标题":"核对笔记"])])
+        precondition(!book.allRecords.contains { $0.title == "跳过" })
+        let batch = (1...3).map { entry(.task,["标题":"验收任务" + String($0),"计划":day.iso]) }
+        try post("批量待办",batch)
+        let end = book.local
+        do {
+            try AssistantCard.apply([entry(.task,["标题":"回滚项"]),batch[0]],to:&book,on:day,unlocked:true)
+            preconditionFailure("partial batch commit")
+        } catch { precondition(book.local == end) }
+    }
+}
