@@ -813,7 +813,7 @@ final class ChaoXiUITests: XCTestCase {
             if local.waitForExistence(timeout:2) { local.tap() }
         }
         XCTAssertTrue(app.staticTexts["模拟回跳已完成，未登录真实账号。"].waitForExistence(timeout:30))
-        tap(app,"知道了")
+        XCTAssertEqual(find(app,"studio.feedback").label,"模拟回跳已完成，未登录真实账号。")
         XCTAssertTrue(find(app,"studio.login").isEnabled)
         XCTAssertTrue(app.staticTexts["ChatGPT · 未登录"].exists)
     }

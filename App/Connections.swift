@@ -124,8 +124,7 @@ struct ServiceView: View {
                     options: StudioOptions.Provider.allCases.map { ($0, $0.rawValue) },
                     selection: providerBinding
                 )
-                .accessibilityLabel("选择服务")
-                .accessibilityValue(provider.rawValue)
+                .accessibilityElement(children: .contain)
                 .cxID("service.provider")
 
                 Group {

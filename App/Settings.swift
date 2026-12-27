@@ -194,6 +194,7 @@ struct SettingsSegment<Option: Hashable>: View {
                         }
                         .contentShape(Rectangle())
                 }
+                .accessibilityLabel(item.1)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .cxID(key.map { "\($0).\(index)" } ?? "segment.\(item.1)")
             }
