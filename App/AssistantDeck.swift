@@ -1131,6 +1131,14 @@ private struct SavedTaskLine: View {
     @Environment(AppStore.self) private var app
     let row: TodoItem
     @State private var editing: TaskDraft?
+    @State private var expanded = false
+    private func collapse() {
+        focus = nil
+        panel = nil
+        expanded = false
+        editing = nil
+        original = nil
+    }
     @State private var original: TodoItem?
     @State private var panel: TaskPanel?
     private func open(_ next:TaskPanel) { focus = nil; panel = next }
@@ -1189,15 +1197,21 @@ private struct SavedTaskLine: View {
             app.message = "待办已变化，请重新打开。"; return
         }
         let day = app.day
-        if app.perform("已更新待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { editing = nil }
+        if app.perform("已更新待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { collapse() }
     }
     var body: some View {
-        if let draft = Binding($editing) {
+        if expanded, let initial = editing {
+            // Ignore any final field writeback after the editor has been dismissed.
+            let draft = Binding(get:{ editing ?? initial },set:{ if expanded { editing = $0 } })
             VStack(spacing:0) {
                 TaskCard(draft:draft,focus:$focus,extra:false,show:open,save:commit,
                      assistantActions:AnyView(HStack {
-                         Button("取消") { editing = nil }.foregroundStyle(Color.muted).frame(minHeight:40).cxID("studio.saved.cancel")
-                         Button("保存",action:commit).foregroundStyle(Color.action)
+                         Button(action:collapse) {
+                             Text("取消").foregroundStyle(Color.muted).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                         }.cxID("studio.saved.cancel")
+                         Button(action:commit) {
+                             Text("保存").foregroundStyle(Color.action).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                         }
                      }.buttonStyle(.plain).fixedSize()))
                 TaskActionRow(draft:draft.wrappedValue,show:open) {
                     if let id = editing?.newCheck(after:nil) { focus = .check(id) }
@@ -1206,7 +1220,7 @@ private struct SavedTaskLine: View {
                 .sheet(isPresented:Binding(get:{ panel != nil },set:{ if !$0 { close() } })) { board }
         } else {
             TaskLine(row:row,scope:.list(.inbox),simple:true,selecting:false,showStar:true,context:"",
-                     onEdit:{ original = row; editing = app.workspace.draft(for:row.id) },onSchedule:{},onSelect:{})
+                     onEdit:{ original = row; editing = app.workspace.draft(for:row.id); expanded = true },onSchedule:{},onSelect:{})
                 .padding(.horizontal,12).accessibilityElement(children:.contain).cxID("studio.saved.task")
         }
     }

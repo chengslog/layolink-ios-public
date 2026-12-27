@@ -155,7 +155,7 @@ if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
   sleep 2
   xcrun simctl io "$device" screenshot "$out/evidence/HomeScreen.png" || true
 fi
-if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
+if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true && "${CHAOXI_RECEIPT:-false}" != true ]]; then
   python3 - "$device" "$out/evidence/cards" <<'PY'
 import json,subprocess,sys,uuid,time,pathlib
 folder=pathlib.Path(sys.argv[2])
@@ -186,7 +186,9 @@ for i,state in enumerate(["-SignedOutPlan","-ExpiredPlan","-ConsentPlan","-Autho
 PY
 fi
 selection=(-parallel-testing-enabled NO)
-if [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
+if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
+  selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testDailyRepeat")
+elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
   for test in testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do

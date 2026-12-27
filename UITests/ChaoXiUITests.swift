@@ -1079,7 +1079,12 @@ final class ChaoXiUITests: XCTestCase {
         title.tap()
         XCTAssertEqual(find(app,"task.title").value as? String,"下午去图书馆")
         tap(app,"studio.saved.cancel")
-        XCTAssertTrue(title.waitForExistence(timeout:5))
+        let restored = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "home.task.")).firstMatch
+        if !restored.waitForExistence(timeout:5) {
+            print("RECEIPT " + String(app.debugDescription.suffix(10000)))
+            XCTFail("Task receipt did not collapse")
+            return
+        }
         let tick = app.descendants(matching:.any).matching(NSPredicate(format:"identifier BEGINSWITH %@ OR label == %@", "home.check.","完成下午去图书馆")).firstMatch
         XCTAssertTrue(tick.waitForExistence(timeout:4))
         tick.tap()
