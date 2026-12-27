@@ -772,6 +772,9 @@ struct ActionDock: View {
                 AssistantDeck(attachments:$attachments,working:$importing,menuInset:entryMargin + 6)
                     .disabled(recording)
             }
+            if !attachments && !app.assistantBusy && app.studioFailure == nil && !app.failedText.isEmpty {
+                Button("恢复暂存输入") { swapFailedInput() }.cxID("assistant.restore")
+            }
             if !attachments, let failure = app.studioFailure {
                 HStack {
                     Text(failure).cx(13).foregroundStyle(Color.warn).flexStart()

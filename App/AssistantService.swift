@@ -113,7 +113,7 @@ extension AppStore {
         studioRun = run
         let retrying = studioFailure != nil
         studioFailure = nil
-        failedText = ""
+        if failedText == input { failedText = "" }
         sendingText = input
         streamingText = ""
         assistantInput = ""

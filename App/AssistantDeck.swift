@@ -1243,17 +1243,26 @@ private struct SavedTaskLine: View {
     @FocusState private var focus: TaskField?
     @State private var duplicate: AssistantCard.TaskMatch?
     private func commit() { saveEdit(allowing:nil) }
-    private func saveEdit(allowing row:TodoItem?) {
+    private func saveEdit(allowing approved:TodoItem?) {
         guard let draft = editing, original == app.workspace.task(row.id), !app.chatRequiresUnlock, !app.assistantBusy else {
             app.message = "修改失败，待办已变化，请重新打开。"; return
         }
-        if let conflict = AssistantCard.match(for:draft.item,in:app.workspace), conflict.row != row {
+        if let conflict = AssistantCard.match(for:draft.item,in:app.workspace), conflict.row != approved {
             duplicate = conflict
             return
         }
         let day = app.day
-        if app.perform("已修改待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { collapse() }
-        else { app.message = "修改失败，草稿已保留。" + (app.message ?? "") }
+        var history = app.assistantSession
+        if let index = history.lastIndex(where:{ $0.linkedTaskID == row.id }) {
+            history[index].text = "已修改 · 待办 · " + draft.item.title
+        }
+        if app.perform("已修改待办",{ book in
+            _ = try book.save(draft,scope:.list(.inbox),on:day)
+            if book.local.optionsValue.keepChat { book.local.assistant = history }
+        }) {
+            app.assistantSession = history
+            collapse()
+        } else { app.message = "修改失败，草稿已保留。" + (app.message ?? "") }
     }
     var body: some View {
         if expanded, let initial = editing {

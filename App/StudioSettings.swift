@@ -140,10 +140,17 @@ struct StudioSettings: View {
                 account
                 let ready = status.hasSuffix(" · 已授权") || status.hasSuffix(" · 需刷新")
                 if ready {
-                    Button { run { _ = try await PlanSession.shared.token(force:true); refreshStatus(); try await fetchModels() } } label: {
+                    Button {
+                        guard !fixture else { return }
+                        run {
+                            _ = try await PlanSession.shared.token(force:true)
+                            refreshStatus()
+                            try await fetchModels()
+                        }
+                    } label: {
                         Label("刷新授权",systemImage:"arrow.clockwise").frame(maxWidth:.infinity,minHeight:32)
                     }.buttonStyle(.borderedProminent).tint(Color(red:0.10,green:0.28,blue:0.65))
-                        .foregroundStyle(.white).disabled(fixture).cxID("studio.refresh")
+                        .foregroundStyle(.white).allowsHitTesting(!fixture).cxID("studio.refresh")
                 } else {
                     Button { login() } label: {
                         Text(status.hasSuffix(" · 未授权套餐") ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录")
