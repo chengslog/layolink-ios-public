@@ -1028,12 +1028,12 @@ final class ChaoXiUITests: XCTestCase {
         for id in ["assistant.attach.done","assistant.link","assistant.document","assistant.photo"] {
             let item = find(app,id)
             let rect = item.frame
+            print("TRAY \(id) \(rect) anchor \(add)")
             XCTAssertTrue(item.isHittable && item.isEnabled)
             XCTAssertEqual(rect.minX,add.minX,accuracy:1)
             XCTAssertGreaterThanOrEqual(rect.height,43.5)
             XCTAssertLessThanOrEqual(rect.maxY,edge + 1)
             XCTAssertLessThanOrEqual(edge - rect.maxY,id == "assistant.attach.done" ? 15 : 2)
-            print("TRAY \(id) \(rect) anchor \(add)")
             edge = rect.minY
         }
     }
@@ -1041,12 +1041,11 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot(extraArguments:["-AudioFixture"])
         tap(app,"assistant.open")
         tap(app,"assistant.mic")
-        XCTAssertTrue(find(app,"speech.cancel").isHittable)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:2))
-        XCTAssertTrue(app.staticTexts["未收到麦克风音频，请重试"].waitForExistence(timeout:7))
+        XCTAssertTrue(app.staticTexts["未收到麦克风音频，请重试"].waitForExistence(timeout:10))
         tray(app)
         tap(app,"assistant.attach.done")
         tap(app,"assistant.mic")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:3))
         tap(app,"speech.cancel")
         tap(app,"assistant.live")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:2))

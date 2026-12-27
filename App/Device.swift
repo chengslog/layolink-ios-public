@@ -185,6 +185,8 @@ final class VoiceInput {
                     guard let self, self.generation == token, self.live else { return }
                     self.capture.receive(0.6,from:token,at:.now)
                     self.receive("明天去取件",failed:false,final:false,token:token)
+                    // Keep manual takes open for a user action, even on a slow simulator.
+                    guard self.attempt == 3 else { return }
                     try? await Task.sleep(for:.milliseconds(1400))
                     self.receive("明天去取件",failed:false,final:true,token:token)
                 }

@@ -130,7 +130,9 @@ struct AssistantDeck: View {
                         if answer.action != nil { Button("核对草稿") { app.actOnAnswer() }.cxID("assistant.review") }
                     }
                     if !app.report.text.isEmpty { report }
-                    else if let answer = app.assistantReply, cards.isEmpty && answer.action == nil {
+                    else if let answer = app.assistantReply, cards.isEmpty && answer.action == nil,
+                            app.assistantContext.section != nil || !app.studio.material.isEmpty ||
+                            app.studio.request.contains("手记") || app.studio.request.contains("笔记") {
                         Button("整理为手记草稿") {
                             app.studio.cards = [AssistantCard(kind:.note,
                                 values:["标题":String(answer.reply.prefix(30)),"正文":answer.reply,"来源":app.studio.source],
@@ -176,8 +178,10 @@ struct AssistantDeck: View {
         }.cx(14).foregroundStyle(Color.ink)
         .overlay(alignment:.bottomLeading) {
             if attachments {
-                Color.clear.contentShape(Rectangle()).onTapGesture { attachments = false }
-                tools.padding(.leading,menuInset)
+                ZStack(alignment:.bottomLeading) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { attachments = false }
+                    tools.padding(.leading,menuInset)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                     .transition(.scale(scale:0.82,anchor:.bottomLeading).combined(with:.opacity))
             }
         }
