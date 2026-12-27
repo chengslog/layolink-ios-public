@@ -30,6 +30,27 @@ enum PlanProtocol {
         private var output = ""
         private var finishedText = ""
         private var size = 0
+        // Publish only a leading reply string, never the cards or an incomplete escape.
+        var visibleText: String {
+            let text = String((finishedText.isEmpty ? output : finishedText).prefix(12000)).trimmed
+            guard !text.isEmpty, !text.hasPrefix("\u{60}"), !text.hasPrefix("[") else { return "" }
+            if !text.contains("{") { return text }
+            guard let start = text.range(of:#"^\{\s*"reply"\s*:\s*""#,options:.regularExpression) else { return "" }
+            var quoted = "\"", escape = false
+            for c in text[start.upperBound...] {
+                if !escape && c == "\"" { break }
+                quoted.append(c)
+                escape = c == "\\" && !escape
+            }
+            // A delta may end inside a Unicode escape, including a surrogate pair.
+            for _ in 0...12 where !quoted.isEmpty {
+                if let decoded = try? JSONDecoder().decode(String.self,from:Data((quoted + "\"").utf8)) {
+                    return decoded.contains("{") || decoded.hasPrefix("[") ? "" : decoded
+                }
+                quoted.removeLast()
+            }
+            return ""
+        }
         mutating func consume(_ line: String) throws -> String? {
             size += line.utf8.count
             guard size <= 4_000_000 else { throw ChaoXiError.invalid("模型回复过长。") }

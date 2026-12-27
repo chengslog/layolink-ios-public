@@ -352,8 +352,9 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         }
         _ = take(["我"])
         _ = take(["需要","计划","打算","要","得"])
-        let verbs = ["去","参加","出席","办理","拜访","提交","完成","准备","取","寄","接","送","开会","复诊","看医生","买","整理","联系","给","打电话","开车","跑步","健身","上课","复习","预约","归还","交","面试","还书"]
-        guard let verb = verbs.first(where:{ phrase.hasPrefix($0) }),
+        let verbs = ["去","到","参加","出席","办理","拜访","提交","完成","准备","取","寄","接","送","开会","复诊","看医生","买","整理","联系","给","打电话","开车","跑步","健身","上课","复习","预约","归还","交","面试","还书"]
+        guard !["到时候","到了","到处","到底","到现在","到今天","到明天","到后天","到几点","到什么","到哪","到家了"].contains(where:phrase.hasPrefix),
+              let verb = verbs.first(where:{ phrase.hasPrefix($0) }),
               phrase.count > verb.count || ["开会","复诊","跑步","健身","上课","面试","还书"].contains(verb) else { return nil }
         let stamp: Int64
         switch date {
@@ -700,7 +701,46 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         form.rate = self["汇率"]
         return try form.final(stock:company)
     }
-    @discardableResult func saveTask(in w: inout Workspace, day: DayBoundary) throws -> String {
+    struct TaskMatch: LocalizedError {
+        let row: TodoItem
+        var errorDescription: String? { "已有相同安排，请核对。" }
+        var summary: String {
+            let stamp = row.startDate ?? row.reminder
+            let date = stamp.map { DayBoundary.iso(DayBoundary.date($0)) } ?? "未排期"
+            let time = row.reminder.map { DayBoundary.display($0,clock:true) } ?? ""
+            return [row.title,date,time].filter { !$0.isEmpty }.joined(separator:" · ")
+        }
+    }
+    // Calendar days are local. A start at midnight represents a date, not an alarm.
+    private static func scheduleKey(_ item:TodoItem) -> [String] {
+        let date = (item.startDate ?? item.reminder).map { DayBoundary.iso(DayBoundary.date($0)) }
+        var title = item.title.trimmed
+        if let day = ["今天","明天","后天"].first(where:title.hasPrefix), date != nil {
+            title = String(title.dropFirst(day.count)).trimmed
+        }
+        var period = ""
+        for (prefix,name) in [("清晨","上午"),("早上","上午"),("上午","上午"),("中午","中午"),("下午","下午"),("傍晚","晚上"),("晚上","晚上"),("夜里","晚上")] where title.hasPrefix(prefix) {
+            title = String(title.dropFirst(prefix.count)).trimmed
+            period = name
+            break
+        }
+        if period.isEmpty, let stamp = item.startDate ?? item.reminder {
+            let start = DayBoundary.date(stamp)
+            let sameDayAlarm = item.reminder.map(DayBoundary.date).flatMap { DayBoundary.calendar.isDate($0,inSameDayAs:start) ? $0 : nil }
+            let hour = DayBoundary.calendar.component(.hour,from:sameDayAlarm ?? start)
+            if hour != 0 || sameDayAlarm != nil { period = hour < 12 ? "上午" : hour == 12 ? "中午" : hour < 18 ? "下午" : "晚上" }
+        }
+        return [title,date ?? (item.someday == true ? "某天" : ""),period]
+    }
+    func duplicate(in workspace:Workspace, day:DayBoundary) -> TaskMatch? {
+        guard kind == .task || kind == .edit else { return nil }
+        var snapshot = workspace
+        do { try saveTask(in:&snapshot,day:day) }
+        catch let conflict as TaskMatch { return conflict }
+        catch { return nil }
+        return nil
+    }
+    @discardableResult func saveTask(in w: inout Workspace, day: DayBoundary, allowing allowedRow:TodoItem? = nil) throws -> String {
         var d = TaskDraft(item:.blank(.list(.inbox), on:day), checks:[], existing:false)
         if changesExisting {
             guard let target, target.title == self["原题"], w.task(target.id) == target,
@@ -723,8 +763,6 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         }
         if !d.existing { d.item.layoAssistant = true; if draftDone == true { d.item.status = "done" } }
         if let title = self["标题"].nonempty { d.item.title = title }
-        guard !w.allTasks.contains(where: { $0.parentId == nil && !$0.done && $0.id != d.id && $0.title.trimmed == d.item.title.trimmed })
-        else { throw ChaoXiError.invalid("存在同名待办，请核对重复项。") }
         if let notes = self["备注"].nonempty { d.item.notes = notes }
         if let date = self["计划"].nonempty { d.item.startDate = try DayBoundary(iso:date).start; d.item.someday = false }
         if let date = self["截止"].nonempty { d.item.deadline = try DayBoundary(iso:date).start }
@@ -739,6 +777,10 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             d.item.reminder = DayBoundary.timestamp(date)
             d.item.someday = false
         }
+        let key = Self.scheduleKey(d.item)
+        if !d.item.done, let row = w.allTasks.first(where:{
+            $0.parentId == nil && !$0.done && $0.id != d.id && Self.scheduleKey($0) == key
+        }), row != allowedRow { throw TaskMatch(row:row) }
         if let rule = self["重复"].nonempty {
             guard let key = Workspace.recurrenceNames.first(where: { $0.value == rule })?.key else {
                 throw ChaoXiError.invalid("请核对重复规则。")
@@ -831,7 +873,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             try post(self["转入金额"],self["转入币种"],self["对方账户"],debit:false,book:&w)
         }
     }
-    static func apply(_ cards: [Self], to w: inout Workspace, on day: DayBoundary, unlocked: Bool, receipt: Data? = nil, confirmedClears: [Self] = []) throws {
+    static func apply(_ cards: [Self], to w: inout Workspace, on day: DayBoundary, unlocked: Bool, receipt: Data? = nil, confirmedClears: [Self] = [], allowing duplicates:[UUID:TodoItem] = [:], linked:(UUID,String) -> Void = { _,_ in }) throws {
         let selected = cards.filter(\.selected)
         guard !selected.isEmpty, selected.count <= 50 else { throw ChaoXiError.invalid("请勾选要保存的项目。") }
         var copy = w
@@ -858,7 +900,11 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 try c.insertSecurity(in:&copy)
                 continue
             }
-            if c.kind.taskAction { try c.saveTask(in:&copy,day:day); continue }
+            if c.kind.taskAction {
+                let id = try c.saveTask(in:&copy,day:day,allowing:duplicates[c.id])
+                if c.kind == .task || c.kind == .edit { linked(c.id,id) }
+                continue
+            }
             if c.kind == .flow {
                 var flow = c
                 if flow["类别"] == "转账" {

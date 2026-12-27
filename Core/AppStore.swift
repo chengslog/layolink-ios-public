@@ -273,6 +273,10 @@ final class AppStore {
     var studioRun: UUID?
     var studioFailure: String?
     var studioProgress = ""
+    var sendingText = ""
+    var streamingText = ""
+    var failedText = ""
+    var savingCards = false
     var assistantBusy = false
     var assistantSession: [AssistantMessage] = []
     var sourceText: String?

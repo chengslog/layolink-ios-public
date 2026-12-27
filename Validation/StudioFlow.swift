@@ -6,8 +6,10 @@ import Foundation
     static let shared = PlanSession()
     var prompts: [String] = []
     var payload: String?
-    func respond(_ prompt: String, model: String, instructions: String) async throws -> String {
+    var sentModel = ""
+    func respond(_ prompt: String, model: String, instructions: String, progress: (String) -> Void = { _ in }) async throws -> String {
         precondition(instructions == AssistantCard.instructions)
+        sentModel = model
         prompts.append(prompt)
         guard let payload else { throw URLError(.notConnectedToInternet) }
         return payload
@@ -90,15 +92,16 @@ extension AppStore {
         await reopened.assistantJob?.value
         precondition(reopened.assistantInput == "未配置的备用接口" && model.prompts.count == 3)
         reopened.configureStudio { $0.provider = .plan }
-        reopened.assistantInput = phrase
+        reopened.assistantInput = "请介绍图书馆"
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
-        precondition(!reopened.assistantBusy && reopened.studioFailure != nil && reopened.assistantInput == phrase)
+        precondition(!reopened.assistantBusy && reopened.studioFailure != nil && reopened.assistantInput == "请介绍图书馆")
         model.payload = #"{"reply":"核对","cards":[]}"#
         reopened.submitStudio(include:false)
         reopened.stopStudio("停止")
         await reopened.assistantJob?.value
-        precondition(!reopened.assistantBusy && reopened.assistantInput == phrase)
+        precondition(!reopened.assistantBusy && reopened.assistantInput == "请介绍图书馆")
+        reopened.assistantInput = phrase
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
         let proposed = reopened.studio.cards
@@ -422,6 +425,74 @@ extension AppStore {
             await daily.assistantJob?.value
             precondition(!daily.assistantBusy && daily.studioFailure == nil)
         }
+        let probe = try AppStore(sample:sample,archive:LocalArchive(file:root.appendingPathComponent("fixes.json")),now:now)
+        probe.testClock = now
+        probe.assistantOpen = true
+        probe.configureStudio { $0.provider = .plan; $0.model = "chosen-from-directory" }
+        let count = probe.workspace.allTasks.count
+        let calls = model.prompts.count
+        probe.assistantInput = "明天下午到图书馆"
+        probe.submitStudio(include:false)
+        precondition(probe.assistantInput.isEmpty && probe.sendingText == "明天下午到图书馆")
+        probe.assistantInput = "下一句"
+        await probe.assistantJob?.value
+        precondition(model.prompts.count == calls && probe.assistantInput == "下一句")
+        precondition(probe.workspace.allTasks.count == count && probe.studio.cards.first?.title == "下午到图书馆")
+        let tomorrow = DayBoundary.iso(DayBoundary.date(probe.day.next))
+        precondition(probe.studio.cards.first?["计划"] == tomorrow && probe.assistantReply?.reply != probe.studio.request)
+        probe.acceptCards()
+        probe.acceptCards()
+        precondition(probe.workspace.allTasks.count == count + 1 && probe.assistantInput == "下一句")
+        var duplicate = AssistantCard(kind:.task,values:["标题":"下午到图书馆","计划":tomorrow])
+        duplicate.selected = true
+        let conflict = duplicate.duplicate(in:probe.workspace,day:probe.day)!
+        var changed = duplicate
+        changed["计划"] = probe.day.iso
+        precondition(changed.duplicate(in:probe.workspace,day:probe.day) == nil)
+        changed["计划"] = tomorrow
+        changed["标题"] = "上午到图书馆"
+        precondition(changed.duplicate(in:probe.workspace,day:probe.day) == nil)
+        var own = AssistantCard(kind:.edit,values:["原题":conflict.row.title,"备注":"借书"])
+        own.target = conflict.row
+        precondition(own.duplicate(in:probe.workspace,day:probe.day) == nil)
+        var finished = probe.workspace
+        finished.toggle(conflict.row.id,now:now)
+        precondition(duplicate.duplicate(in:finished,day:probe.day) == nil)
+        probe.studio.cards = [duplicate]
+        probe.acceptCards()
+        precondition(probe.studio.cards == [duplicate] && probe.message?.contains("添加失败") == true)
+        probe.acceptCards(allowing:[duplicate.id:conflict.row])
+        precondition(probe.workspace.allTasks.count == count + 2 && probe.studio.cards.isEmpty)
+        probe.message = nil
+        model.payload = "欢迎阅读。"
+        probe.assistantInput = "图书馆怎么走？"
+        probe.submitStudio(include:false)
+        probe.assistantInput = "新输入"
+        await probe.assistantJob?.value
+        precondition(probe.assistantInput == "新输入" && probe.studio.cards.isEmpty && model.sentModel == "chosen-from-directory")
+        let persisted = try AppStore(sample:sample,archive:LocalArchive(file:root.appendingPathComponent("fixes.json")),now:now)
+        precondition(persisted.studioOptions.model == "chosen-from-directory")
+        probe.configureStudio { $0.model = "" }
+        model.payload = nil
+        probe.submitStudio(include:false)
+        probe.assistantInput = "保留新句"
+        await probe.assistantJob?.value
+        precondition(probe.assistantInput == "保留新句" && probe.failedText == "新输入" && model.sentModel.isEmpty)
+        let catalog = try StudioProvider.catalog(["models":[["slug":"a","visibility":"list","display_name":"A"],["slug":"hidden","visibility":"hide"],["slug":"b","visibility":"list"]]])
+        precondition(catalog.map { $0.0 } == ["a","b"])
+        for choice in ["","b"] {
+            let req = try StudioProvider.responses("test",instructions:"test",model:choice,list:catalog,access:"test")
+            let fields = try JSONSerialization.jsonObject(with:req.httpBody!) as! [String:Any]
+            precondition(fields["model"] as? String == (choice.isEmpty ? "a" : "b"))
+        }
+        var stream = PlanProtocol.Stream()
+        for part in ["{\"rep","ly\":\"你好","，图书馆\",\"cards\":[{\"类型\":\"待办\"}]}"] {
+            let data = try JSONSerialization.data(withJSONObject:["type":"response.output_text.delta","delta":part])
+            _ = try stream.consume("data: " + String(decoding:data,as:UTF8.self))
+            precondition(!stream.visibleText.contains("{") && !stream.visibleText.contains("cards"))
+        }
+        precondition(stream.visibleText == "你好，图书馆")
+        print("PASS 47 dates, periods, self, completion, duplicate override, retry, no reentry, editing during send, model and stream")
         let dailyPhrase = "今天下午去图书馆"
         let dailyCount = daily.workspace.allTasks.count
         await request(dailyPhrase,dailyPhrase + "。")

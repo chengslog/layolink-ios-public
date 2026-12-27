@@ -267,6 +267,12 @@ struct LocalReport {
 extension AppStore {
     var studioOptions: StudioOptions { prefs.studio ?? StudioOptions() }
     func stopStudio(_ reason: String? = nil) {
+        if !sendingText.isEmpty {
+            if assistantInput.isEmpty { assistantInput = sendingText }
+            else if reason != nil { failedText = sendingText }
+        }
+        sendingText = ""
+        streamingText = ""
         studioRun = nil
         assistantJob?.cancel()
         assistantBusy = false
@@ -320,7 +326,10 @@ extension AppStore {
         if options.audience == nil { options.audience = UUID() }
         change { $0.studio = options }
     }
-    func acceptCards(confirmedClears: [AssistantCard] = []) {
+    func acceptCards(confirmedClears: [AssistantCard] = [], allowing duplicates:[UUID:TodoItem] = [:]) {
+        guard !savingCards else { return }
+        savingCards = true
+        defer { savingCards = false }
         guard !assistantBusy, !chatRequiresUnlock else { return }
         let selected = studio.cards.filter(\.selected)
         let unlocked = !isLocked
@@ -332,16 +341,24 @@ extension AppStore {
         var remaining = studio.remaining
         remaining.cards = studio.cards.filter { !$0.selected }
         if !remaining.cards.isEmpty { remaining.audience = studio.audience }
-        let receipts = selected.map { AssistantMessage(role:"receipt",text:"已添加 · " + $0.confirmationText,context:$0.id.uuidString) }
+        func action(_ card:AssistantCard) -> String {
+            switch card.kind {
+            case .edit: return "修改"
+            case .finish: return "完成"
+            case .delete,.removeTrade: return "删除"
+            default: return "添加"
+            }
+        }
+        let receipts = selected.map { AssistantMessage(role:"receipt",text:"已" + action($0) + " · " + $0.confirmationText,context:$0.id.uuidString) }
         var history = Array((assistantSession + receipts).suffix(80))
         let keep = prefs.keepChat
         let summary = selected.map { $0.kind.rawValue }.joined(separator:"、")
-        guard perform("已保存 \(selected.count) 项", { book in
-            try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears)
-            for card in selected where card.kind == .task {
-                if let index = history.lastIndex(where:{ $0.context == card.id.uuidString }) {
-                    let candidates = book.allTasks.filter { $0.title == card["标题"].trimmed && $0.parentId == nil && workspace.task($0.id) == nil }
-                    if candidates.count == 1 { history[index].linkedTaskID = candidates[0].id }
+        let operation = selected.count == 1 ? action(selected[0]) : "保存"
+        let result = selected.count == 1 ? "已" + operation + selected[0].kind.rawValue : "已保存 \(selected.count) 项"
+        guard perform(result, { book in
+            try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears,allowing:duplicates) { cardID, rowID in
+                if let index = history.lastIndex(where:{ $0.context == cardID.uuidString }) {
+                    history[index].linkedTaskID = rowID
                 }
             }
             if keep { book.local.assistant = history }
@@ -349,10 +366,12 @@ extension AppStore {
                 if book.local.workInProgress == nil { book.local.workInProgress = [:] }
                 book.local.workInProgress?["studio"] = try JSONEncoder().encode(remaining)
             } else { book.local.workInProgress?["studio"] = nil }
-            book.local.workInProgress?["assistant-text"] = nil
+            if assistantInput.isEmpty { book.local.workInProgress?["assistant-text"] = nil }
             book.local.assistantLog = Array(([today.iso + " · 确认 " + summary] + (book.local.assistantLog ?? [])).prefix(80))
-        }) else { return }
-        assistantInput = ""
+        }) else {
+            message = operation + "失败，草稿已保留。" + (message ?? "")
+            return
+        }
         studio = remaining
         priorCards = []
         assistantReply = nil

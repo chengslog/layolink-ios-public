@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: cd3c1ce35262cc52b23920b0d75457819afe845f
+          ref: 31c06ad06f09265123e757a957180ccf8a090f7c
           path: Build/Previous
       - run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
 
@@ -112,7 +112,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: cd3c1ce35262cc52b23920b0d75457819afe845f
+          ref: 31c06ad06f09265123e757a957180ccf8a090f7c
           path: Build/Previous
       - name: Require iOS 26 SDK
         run: |

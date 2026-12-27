@@ -101,6 +101,9 @@ private extension Data {
            current.refresh == form?["refresh_token"] {
             try requireLogin(access:current.access)
         }
+        if bearer != nil && !(200...299).contains(result.status) {
+            throw ChaoXiError.invalid("模型目录请求失败（HTTP \(result.status)），请核对套餐权限或稍后重试。")
+        }
         let data = try result.checked()
         if data.isEmpty { return [:] }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String:Any] else { throw invalid }
@@ -276,7 +279,9 @@ private extension Data {
         return try await catalog(access)
     }
     private func catalog(_ access: String) async throws -> [(String,String)] {
-        let rows = try StudioProvider.catalog(try await request(api + "/models", bearer:access))
+        let rows: [(String,String)]
+        do { rows = try StudioProvider.catalog(try await request(api + "/models", bearer:access)) }
+        catch { catalogCache = nil; throw error }
         let ticket = try load()
         guard ticket.access == access else { throw invalid }
         catalogCache = (ticket.subject,Date().addingTimeInterval(300),rows)
@@ -285,7 +290,7 @@ private extension Data {
     #if DEBUG && targetEnvironment(simulator)
     private var fixtureTurn = 0
     #endif
-    func respond(_ prompt: String, model: String, instructions: String) async throws -> String {
+    func respond(_ prompt: String, model: String, instructions: String, progress: (String) -> Void = { _ in }) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-DailyFixture"), args.contains("-ChaoXiScreens"), args.contains("-TestStorage") {
@@ -334,9 +339,14 @@ private extension Data {
         }
         _ = try HTTPResult(data:Data(), status:status).checked()
         var decoder = PlanProtocol.Stream()
+        var last = Date.distantPast
         for try await line in stream.lines {
             try Task.checkCancellation()
             if let output = try decoder.consume(line) { return output }
+            if Date().timeIntervalSince(last) >= 0.065, line.hasPrefix("data:") {
+                last = Date()
+                if let text = decoder.visibleText.nonempty { progress(text) }
+            }
         }
         throw URLError(.networkConnectionLost)
     }

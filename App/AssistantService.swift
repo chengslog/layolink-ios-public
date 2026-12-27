@@ -68,7 +68,7 @@ extension AppStore {
         assistantInput = ""
         assistantReply = nil
     }
-    private func generatePlan(_ prompt: String, model: String, retrying: Bool) async throws -> String {
+    private func generatePlan(_ prompt: String, model: String, retrying: Bool, run:UUID) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
         if testClock != nil && ProcessInfo.processInfo.arguments.contains("-CalendarFixture") {
             if !retrying { try await Task.sleep(for:.seconds(15)) }
@@ -79,7 +79,10 @@ extension AppStore {
             return output
         }
         #endif
-        return try await PlanSession.shared.respond(prompt,model:model,instructions:AssistantCard.instructions)
+        return try await PlanSession.shared.respond(prompt,model:model,instructions:AssistantCard.instructions) { [weak self] text in
+            guard let self, self.studioRun == run, !self.chatRequiresUnlock else { return }
+            if AssistantCard.honestReply(text,hasCards:false) == text { self.streamingText = text }
+        }
     }
     func submitStudio(include: Bool, spoken:[String] = []) {
         guard !assistantBusy, let input = assistantInput.nonempty else { return }
@@ -110,6 +113,10 @@ extension AppStore {
         studioRun = run
         let retrying = studioFailure != nil
         studioFailure = nil
+        failedText = ""
+        sendingText = input
+        streamingText = ""
+        assistantInput = ""
         studioProgress = "正在整理…"
         assistantBusy = true
         assistantJob = Task { [weak self] in
@@ -120,13 +127,18 @@ extension AppStore {
                 guard let self, self.studioRun == run else { return }
                 self.stopStudio("等待回复超时，输入已保留。")
             }
+            var delivered = false
             defer {
                 deadline.cancel()
                 if self.studioRun == run {
                     self.studioRun = nil
                     self.assistantBusy = false
-                    if self.assistantInput.nonempty == input && self.studioFailure == nil {
-                        self.studioFailure = "本轮已中断，请核对输入后重试。"
+                    self.sendingText = ""
+                    self.streamingText = ""
+                    if !delivered {
+                        if self.assistantInput.isEmpty { self.assistantInput = input }
+                        else { self.failedText = input }
+                        if self.studioFailure == nil { self.studioFailure = "本轮已中断，请重试。" }
                     }
                 }
             }
@@ -134,7 +146,11 @@ extension AppStore {
                 var reply = "", next: [AssistantCard] = [], sources: [String] = []
                 var report = LocalReport()
                 var route = options.provider.rawValue
-                if material.isEmpty, let preference = AssistantCard.preference(input) {
+                if material.isEmpty, previous.isEmpty, let task = AssistantCard.scheduledTask(input,day:self.day) {
+                    route = "本机日程"
+                    next = [task]
+                    reply = "待办草稿已准备好。"
+                } else if material.isEmpty, let preference = AssistantCard.preference(input) {
                     route = "本机偏好"
                     next = [preference]
                     reply = preference.question ?? "请核对偏好，确认后仅在本机保存。"
@@ -147,7 +163,7 @@ extension AppStore {
                     route = "本机保护"
                     reply = "未获得明确的变更指令，没有生成操作。"
                 } else if options.context && !before.cards.isEmpty && (AssistantCard.revising(input) || self.explicitRevision) && previous.isEmpty {
-                    throw ChaoXiError.invalid("请指定唯一卡片，并核对服务后选择修改当前卡。")
+                    throw ChaoXiError.invalid("请说明要修改哪一项。")
                 } else if options.provider == .local {
                     guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请先选择可分析材料的联网服务。") }
                     try AssistantCard.guardCorporateAction(input)
@@ -156,9 +172,6 @@ extension AppStore {
                     } else if let batch = AssistantCard.batch(input,day:self.day) {
                         next = batch
                         reply = "已拆分，请选择要添加的待办。"
-                    } else if let task = AssistantCard.scheduledTask(input,day:self.day) {
-                        reply = "请核对待办和计划日期，确认后才会添加。"
-                        next = [task]
                     } else if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind != .trade {
                         var fields = [String:String]()
                         if kind == .flow {
@@ -181,7 +194,7 @@ extension AppStore {
                             self.priorCards = []
                             self.report = LocalReport()
                             self.assistantReply = answer
-                            self.assistantInput = ""
+                            delivered = true
                             return
                         }
                         reply = answer.reply
@@ -211,7 +224,7 @@ extension AppStore {
                     }
                     try Task.checkCancellation()
                     guard self.studioGeneration == generation, self.studio == before, self.studioOptions == options,
-                          self.workspace.local.pairedID == profile, self.assistantInput.nonempty == input, !self.chatRequiresUnlock else { return }
+                          self.workspace.local.pairedID == profile, self.studioRun == run, !self.chatRequiresUnlock else { return }
                     let requestDay = self.day
                     let data = try JSONSerialization.data(withJSONObject:[
                         "本次语音上下文":options.context ? Array(spoken.suffix(4)) : [],
@@ -224,7 +237,7 @@ extension AppStore {
                     self.studioProgress = "等待" + route + "回复…"
                     switch options.provider {
                     case .plan:
-                        raw = try await self.generatePlan(prompt,model:options.model,retrying:retrying)
+                        raw = try await self.generatePlan(prompt,model:options.model,retrying:retrying,run:run)
                     case .compatible:
                         raw = try await Self.compatible(prompt,preferences:settings)
                     case .local: return
@@ -257,8 +270,8 @@ extension AppStore {
                     }
                 }
                 try Task.checkCancellation()
-                guard self.assistantInput.nonempty == input, generation == self.studioGeneration, options == self.studioOptions, profile == self.workspace.local.pairedID, before == self.studio, !self.chatRequiresUnlock else { return }
-                let remote = report.text.isEmpty && options.provider != .local && route != "本机偏好"
+                guard self.studioRun == run, generation == self.studioGeneration, options == self.studioOptions, profile == self.workspace.local.pairedID, before == self.studio, !self.chatRequiresUnlock else { return }
+                let remote = route != "本机日程" && report.text.isEmpty && options.provider != .local && route != "本机偏好"
                 let revision = remote && !previous.isEmpty
                 if revision {
                     let order = ["调换","调整顺序","重新排序","换序","重排","交换","调序"].contains(where:input.contains)
@@ -283,14 +296,14 @@ extension AppStore {
                     before.audience == (remote ? options.audience : nil) && material.isEmpty
                 if repeated {
                     next = before.cards
-                    reply = "已保留当前待办草稿和修改，确认后才会添加。"
+                    reply = "保留了上次编辑的内容。"
                 } else if next.count == 1, !next[0].needsCheck, !revision { next[0].selected = true }
                 self.priorCards = revision && !next.isEmpty ? before.cards : []
                 if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
                 self.studio.audience = remote ? options.audience : nil
                 self.explicitRevision = false
                 self.studio.cards = next
-                self.remoteCardIDs = remote ? Set(next.map(\.id)) : []
+                self.remoteCardIDs = (remote || route == "本机日程") ? Set(next.map(\.id)) : []
                 self.studio.request = input
                 self.studio.consumed = true
                 if !next.isEmpty && next.contains(where:{ $0.kind == .trade }) { self.studio.image = nil }
@@ -300,12 +313,12 @@ extension AppStore {
                 self.assistantSession.append(.init(role:"user",text:input))
                 self.assistantSession.append(.init(role:"assistant",text:reply))
                 self.assistantSession = Array(self.assistantSession.suffix(80))
-                self.assistantInput = ""
+                delivered = true
                 self.update { w in
                     w.local.assistantLog = Array(([self.day.iso + " · " + route] + (w.local.assistantLog ?? [])).prefix(80))
                     if settings.keepChat {
                         w.local.assistant = self.assistantSession
-                        w.local.workInProgress?["assistant-text"] = nil
+                        w.local.workInProgress?["assistant-text"] = self.assistantInput.nonempty.flatMap { try? JSONEncoder().encode($0) }
                     }
                 }
                 if settings.keepChat { self.stash(self.studio,key:"studio") }
@@ -314,7 +327,7 @@ extension AppStore {
                     self.studioFailure = (error as? URLError)?.code == .timedOut
                         ? "等待回复超时，输入已保留。" : error.localizedDescription
                     if settings.keepChat {
-                        self.stash(input,key:"assistant-text")
+                        self.stash(self.assistantInput.nonempty ?? input,key:"assistant-text")
                         self.stash(before,key:"studio")
                     }
                 }

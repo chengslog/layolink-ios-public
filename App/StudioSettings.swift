@@ -61,7 +61,8 @@ struct StudioSettings: View {
             do { try await operation() }
             catch {
                 if !Task.isCancelled && options.provider == .plan && profile == app.workspace.local.pairedID {
-                    app.message = error.localizedDescription
+                    feedback = error.localizedDescription
+                    models = []
                 }
             }
         }
@@ -93,7 +94,8 @@ struct StudioSettings: View {
             app.isolateStudio()
             try await PlanSession.shared.login()
             guard current(scope,profile) else { return }
-            app.configureStudio { $0.audience = UUID() }
+            app.configureStudio { $0.audience = UUID(); $0.model = "" }
+            models = []
             refreshStatus()
             do { try await fetchModels() }
             catch {
@@ -134,9 +136,10 @@ struct StudioSettings: View {
                 account
                 let ready = status.hasSuffix(" · 已授权") || status.hasSuffix(" · 需刷新")
                 if ready {
-                    Button { run { _ = try await PlanSession.shared.token(force:true) } } label: {
+                    Button { run { _ = try await PlanSession.shared.token(force:true); refreshStatus(); try await fetchModels() } } label: {
                         Label("刷新授权",systemImage:"arrow.clockwise").frame(maxWidth:.infinity,minHeight:32)
-                    }.buttonStyle(.borderedProminent).disabled(fixture).cxID("studio.refresh")
+                    }.buttonStyle(.borderedProminent).tint(Color(red:0.10,green:0.28,blue:0.65))
+                        .foregroundStyle(.white).disabled(fixture).cxID("studio.refresh")
                 } else {
                     Button { login() } label: {
                         Text(status.hasSuffix(" · 未授权套餐") ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录")
@@ -158,7 +161,7 @@ struct StudioSettings: View {
                     if options.provider == .plan { app.configureStudio { $0.model = name } }
                 })) {
                     if !options.model.isEmpty && !models.contains(where:{ $0.0 == options.model }) {
-                        Text(options.model).tag(options.model)
+                        Text(options.model + (models.isEmpty ? " · 待验证" : " · 不可用")).tag(options.model)
                     }
                     Text("自动 · 首个可用").tag("")
                     ForEach(models.indices,id:\.self) { i in Text(models[i].1).tag(models[i].0) }
@@ -176,7 +179,12 @@ struct StudioSettings: View {
                 }
             }
         }.cx(15).disabled(job != nil)
-            .onAppear { refreshStatus() }
+            .onAppear {
+                refreshStatus()
+                if !fixture && (status.hasSuffix(" · 已授权") || status.hasSuffix(" · 需刷新")) {
+                    run { try await fetchModels() }
+                }
+            }
             .onDisappear { job?.cancel(); job = nil }
             .confirmationDialog("仅解绑本机，不撤销远端授权？",isPresented:$confirmUnlink,titleVisibility:.visible) {
                 Button("仅解绑本机",role:.destructive) { logout(local:true) }
