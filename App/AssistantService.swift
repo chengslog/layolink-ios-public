@@ -91,6 +91,11 @@ extension AppStore {
             }
             return
         }
+        if let expansion = studioOptions.preferences["指令 · " + input]?.nonempty {
+            assistantInput = expansion
+            notice("已展开常用指令，请核对后发送。")
+            return
+        }
         if studioOptions.provider != .local && studioOptions.audience == nil {
             configureStudio { $0.audience = UUID() }
         }
@@ -100,7 +105,7 @@ extension AppStore {
         let previous = revisionCards
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }
-        let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") }
+        let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") && !$0.key.hasPrefix("指令 · ") }
         let run = UUID()
         studioRun = run
         let retrying = studioFailure != nil

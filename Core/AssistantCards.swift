@@ -33,6 +33,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     var id = UUID()
     var kind: Kind
     var values: [String:String]
+    var draftDone: Bool?
     var selected = false
     var reviewed = false
     var original = ""
@@ -691,7 +692,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 }
             }
         }
-        if !d.existing { d.item.layoAssistant = true }
+        if !d.existing { d.item.layoAssistant = true; if draftDone == true { d.item.status = "done" } }
         if let title = self["标题"].nonempty { d.item.title = title }
         guard !w.allTasks.contains(where: { $0.parentId == nil && !$0.done && $0.id != d.id && $0.title.trimmed == d.item.title.trimmed })
         else { throw ChaoXiError.invalid("存在同名待办，请核对重复项。") }

@@ -647,7 +647,7 @@ struct ActionDock: View {
             } else if finishing { ProgressView().padding() }
             else if recording {
                 control("stop.fill","停止并编辑") { finishSpeech(send:false) }.cxID("speech.edit")
-                control("arrow.up","结束并发送",blue:true) { finishSpeech(send:true) }
+                control("checkmark","转为文字",blue:true) { finishSpeech(send:false) }
             } else {
                 control("mic","单次听写") { beginSpeech() }.cxID("assistant.mic")
                 if app.assistantInput.nonempty == nil {
@@ -727,20 +727,6 @@ struct ActionDock: View {
                         .hitArea(48, 38)
                     }.disabled(app.assistantBusy || recording)
                 }
-                Menu {
-                    ForEach(LocalReport.commands,id:\.self) { command in
-                        Button(command) {
-                            guard app.assistantInput.nonempty == nil else {
-                                app.message = "请先发送或清空输入框中的文字，再进行本机查询。"
-                                return
-                            }
-                            include = false
-                            app.assistantInput = command
-                            sendReviewedInput()
-                        }
-                    }
-                } label: { Image(systemName:"chart.bar").frame(width:32,height:38) }
-                    .accessibilityLabel("本机查询").cxID("assistant.reports").disabled(importing || recording || app.assistantBusy)
                 historyToggle.disabled(importing || recording || app.assistantBusy)
             }
             if !voiceReport.isEmpty {

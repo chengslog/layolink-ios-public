@@ -46,6 +46,7 @@ struct AssistantDeck: View {
     @Binding var working: Bool
     let menuInset: CGFloat
     @State private var picking = false
+    @State private var camera = false
     @State private var link = false
     @State private var address = ""
     @State private var readID: UUID?
@@ -107,7 +108,7 @@ struct AssistantDeck: View {
                     if thread.isEmpty && cards.isEmpty && app.assistantReply == nil && app.studio.material.isEmpty && !app.assistantBusy {
                         VStack(alignment:.leading,spacing:8) {
                             Text("今天想安排什么？").cx(17,.semibold)
-                            Text("输入日程生成待办，或点图表查看本机简报。草稿确认后才会保存。").cx(15)
+                            Text("输入日程生成待办，或输入“每日简报”查看本机简报。草稿确认后才会保存。").cx(15)
                                 .foregroundStyle(Color.muted)
                         }.padding(.vertical,16)
                     }
@@ -196,7 +197,7 @@ struct AssistantDeck: View {
             }
             if !cards.isEmpty && page > 0 {
                 Button("返回汇总并核对") { page = 0 }.buttonStyle(CapsuleActionStyle())
-            } else if !cards.isEmpty {
+            } else if cards.count > 1 {
                 Button(submitTitle) {
                     confirmationCards = selected; confirm = true
                 }.buttonStyle(CapsuleActionStyle()).disabled(selected.isEmpty || working || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
@@ -213,6 +214,12 @@ struct AssistantDeck: View {
             }
         }
         .onDisappear { cancelRead() }
+        .fullScreenCover(isPresented:$camera) {
+            AssistantCamera { data in
+                camera = false
+                if let data { load { try AssistantImport.extract(data,type:.image) } }
+            }.ignoresSafeArea()
+        }
         .photosPicker(isPresented:$picking,selection:$photo,matching:.images)
         .sheet(isPresented:$link) {
             NavigationStack {
@@ -406,6 +413,9 @@ struct AssistantDeck: View {
     private var tools: some View {
         VStack(spacing:0) {
             attachment("图片","photo","assistant.photo") { picking = true }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                attachment("拍照","camera","assistant.camera") { attachments = false; camera = true }
+            }
             attachment("文件","doc","assistant.document") { file = true }
             attachment("链接","link","assistant.link") {
                 address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
@@ -425,6 +435,9 @@ struct AssistantDeck: View {
     private var material: some View {
         @Bindable var app = app
         return DisclosureGroup("引用 \(app.studio.material.count) 字 · 发送前可删改") {
+            if let bytes = app.studio.image, let image = UIImage(data:bytes) {
+                Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:220).accessibilityLabel("附件预览")
+            }
             TextEditor(text:$app.studio.material).frame(height:110)
             if app.studio.consumed == true {
                 Button("材料已停用 · 再次附带") { app.studio.consumed = nil }
@@ -485,7 +498,7 @@ struct AssistantDeck: View {
             if cards.count > 1 {
                 Text("已选 \(selected.count) / \(cards.count)").cx(14,.semibold)
             } else if !app.priorCards.isEmpty { Text("已更新原卡").cx(13,.semibold) }
-            Button("丢弃",role:.destructive) { clear = true }.cx(12)
+            if cards.count > 1 { Button("丢弃",role:.destructive) { clear = true }.cx(12) }
             Spacer()
             if !app.priorCards.isEmpty {
                 Button("撤销修改") {
@@ -535,7 +548,9 @@ struct AssistantDeck: View {
                               let index = app.studio.cards.firstIndex(where: { $0.id == card.id }) else { return }
                         app.studio.cards[index] = updated
                     })
-                StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit)
+                StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit,
+                          disabled:working || !app.assistantInput.isEmpty || page > 0,
+                          cancel:{ clear = true },accept:{ confirmationCards = selected; confirm = true })
             }
         }
     }
@@ -584,6 +599,180 @@ private struct StudioRow: View {
             }
         }
     }
+    let disabled: Bool
+    let cancel: () -> Void
+    let accept: () -> Void
+    @FocusState private var taskFocus: TaskField?
+    @State private var active = ""
+    @Environment(\.dynamicTypeSize) private var size
+    private var large: Bool { size.isAccessibilitySize }
+    private var single: Bool { app.studio.cards.count == 1 }
+    private var heading: String {
+        if card.kind == .flow {
+            return ["兑换":"换汇","转入":"入金","转出":"出金","转账":"资金转账"][card["类别"]] ?? card["类别"].nonempty ?? "资金"
+        }
+        return ["复盘":"投资复盘","文章":"文章收藏","手记":"投资手记"][card.kind.rawValue] ?? card.kind.rawValue
+    }
+    private var tone: Color {
+        switch card.kind {
+        case .area: return ["薄荷绿":Color.mint,"琥珀":.orange,"紫罗兰":Color(red:0.55,green:0.42,blue:0.78)][card["颜色"]] ?? .action
+        case .review: return Color(red:0.55,green:0.42,blue:0.78)
+        case .idea: return .orange
+        default: return card.kind.financial || card.securityCard ? .auxiliary : .action
+        }
+    }
+    private var symbol: String {
+        switch card.kind {
+        case .area: return ["公文包":"briefcase","书本":"book","星星":"star"][card["图标"]] ?? "house"
+        case .company: return "building.2"
+        case .etf,.holding: return "chart.pie"
+        case .review: return "chart.bar"
+        case .idea: return "lightbulb"
+        case .article: return "doc.on.doc"
+        case .note: return "book"
+        case .project: return "folder"
+        case .account: return "wallet.pass"
+        case .trade,.flow: return "arrow.left.arrow.right"
+        case .alias: return "tag"
+        default: return "checklist"
+        }
+    }
+    private var verb: String {
+        switch card.kind {
+        case .trade: return "记账"
+        case .article: return "收藏"
+        case .edit,.finish,.delete,.removeTrade: return "确认"
+        default: return "添加"
+        }
+    }
+    @ViewBuilder private var actions: some View {
+        if single {
+            HStack(spacing:6) {
+                Button("取消",action:cancel).foregroundStyle(Color.muted).frame(minWidth:40,minHeight:40)
+                Button(verb,action:accept).foregroundStyle(Color.action).fontWeight(.semibold)
+                    .frame(minWidth:40,minHeight:40).cxID("studio.accept")
+                    .disabled(disabled || !card.selected || card.question != nil || (card.needsCheck && !card.reviewed))
+            }.font(.subheadline).buttonStyle(.plain).fixedSize(horizontal:true,vertical:false)
+        } else if edit != card.id {
+            Button { app.priorCards = app.studio.cards; edit = card.id } label: { Image(systemName:"pencil") }
+                .accessibilityLabel("编辑").cxID("studio.edit." + card.title).disabled(card.kind == .removeTrade)
+        }
+    }
+    private var taskBinding: Binding<TaskDraft> {
+        Binding(get:{
+            var row = TodoItem.blank(.list(.inbox),on:app.day)
+            row.title = card["标题"]; row.notes = card["备注"].nonempty
+            row.startDate = DayBoundary.stamp(card["计划"]); row.deadline = DayBoundary.stamp(card["截止"])
+            row.status = card.draftDone == true ? "done" : "todo"
+            return TaskDraft(item:row,checks:[],existing:false)
+        },set:{ value in
+            card["标题"] = value.item.title
+            card["备注"] = value.item.notes ?? ""
+            card.draftDone = value.item.done
+        })
+    }
+    private func openPanel(_ panel:TaskPanel) {
+        switch panel {
+        case .time,.repeatRule: active = "计划"
+        case .owner: active = "项目"
+        case .tags: active = "标签"
+        default: active = "截止"
+        }
+    }
+    private var panelFields: [String] {
+        switch active {
+        case "计划": return ["计划","提醒","重复"]
+        case "项目": return ["区域","项目","分组"]
+        default: return [active]
+        }
+    }
+    private var keys: [String] {
+        if card.kind == .trade { return ["方向","数量","账户","日期","成交状态","费用","汇率","成交编号","理由"] }
+        if card.kind == .holding { return ["数量","账户","日期","汇率"] }
+        if card.kind == .flow {
+            var fields = ["类别","账户"]
+            if card["类别"] == "分红" { fields.append("标的") }
+            if card["类别"] == "转账" { fields.append("对方账户") }
+            fields += ["金额","币种"]
+            if card["类别"] == "兑换" { fields += ["转入币种","转入金额"] }
+            return fields + ["日期","备注"]
+        }
+        return card.kind.fields.filter { !(card.securityCard && ["标题","代码"].contains($0)) && ($0 != "跟踪待办" || !card[$0].isEmpty) }
+    }
+    private func options(_ key:String) -> [String] {
+        switch key {
+        case "图标": return ["房子","公文包","书本","星星"]
+        case "颜色": return ["雾蓝","薄荷绿","琥珀","紫罗兰"]
+        case "方向": return ["买入","卖出"]
+        case "成交状态": return ["已成交","部分成交","未成交"]
+        case "周期": return ["日复盘","周复盘","月复盘"]
+        case "关联待办": return ["生成待办","仅跟踪"]
+        case "账户类型": return ["证券","现金","基金"]
+        case "币种","转入币种": return ["CNY","HKD","USD"]
+        case "账户","对方账户": return app.isLocked ? [] : app.workspace.ledgerAccounts
+        case "类别": return ["分红","转账","兑换","转入","转出","利息","费用"]
+        case "区域": return app.workspace.groups(.areas).map(\.name)
+        case "项目": return app.workspace.groups(.projects).map(\.name)
+        case "标的": return app.isLocked ? [] : app.workspace.allCompanies.map(\.code)
+        case "归属": return card.kind == .etf ? ["宽基指数","行业主题","其他"] : ["自选","重点关注","研究中"]
+        case "分类": return ["产品","生活","投资","未分类"]
+        case "保存到": return ["稍后读","投资研究","产品设计"]
+        default: return []
+        }
+    }
+    private func value(_ key:String) -> Binding<String> {
+        Binding(get:{ card[key] },set:{
+            card[key] = $0
+            if key == "原题" { card.resolve(in:app.workspace) }
+        })
+    }
+    private func label(_ key:String) -> String {
+        if key == "数量" { return "股数" }
+        if key == "价格" { return card.kind == .holding ? "每股成本" : "成交价" }
+        if key == "来源" { return "文章链接" }
+        if key == "标题" { return ["别名":"别名","常用指令":"触发短语","项目":"项目名称","区域":"区域名称","账户":"账户名称","跟踪":"跟踪事项"][heading] ?? key }
+        if key == "正文" { return ["投资复盘":"复盘内容","文章收藏":"摘录","想法":"想法原文"][heading] ?? key }
+        return key
+    }
+    private func number(_ key:String) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text(label(key)).font(.footnote).foregroundStyle(Color.muted)
+            TextField("待补充",text:value(key)).font(.body).keyboardType(.decimalPad).cxID("studio.field." + key)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,8).thinLine()
+    }
+    @ViewBuilder private func field(_ key:String) -> some View {
+        let choices = options(key)
+        let icon = ["来源":"paperclip","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"textformat","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
+        let memo = ["正文","指令内容","目标"].contains(key)
+        let layout = large || memo ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
+        layout {
+            Label(label(key),systemImage:icon).font(.subheadline).foregroundStyle(Color.muted).fixedSize(horizontal:true,vertical:false)
+            if card.kind == .removeTrade { Text(card[key]) }
+            else if ["方向","成交状态","周期","关联待办"].contains(key) && !large {
+                Picker(label(key),selection:value(key)) {
+                    if !choices.contains(card[key]) { Text("请选择").tag(card[key]) }
+                    ForEach(choices,id:\.self) { Text($0).tag($0) }
+                }.pickerStyle(.segmented)
+            } else if key == "颜色" {
+                HStack(spacing:8) {
+                    ForEach(choices.indices,id:\.self) { i in
+                        Button { card[key] = choices[i] } label: {
+                            Circle().fill([Color.action,.mint,.orange,Color(red:0.55,green:0.42,blue:0.78)][i]).frame(width:27,height:27)
+                                .overlay { if card[key] == choices[i] { Image(systemName:"checkmark").foregroundStyle(.white) } }
+                        }.accessibilityLabel(choices[i])
+                    }
+                }
+            } else {
+                TextField(["计划","日期","截止"].contains(key) ? "yyyy-MM-dd" : label(key),text:value(key),axis:.vertical)
+                    .font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo ? .leading : .trailing)
+                    .cxID("studio.field." + key)
+                if !choices.isEmpty {
+                    Menu { ForEach(choices,id:\.self) { option in Button(option) { card[key] = option } } }
+                    label: { Image(systemName:"chevron.up.chevron.down").frame(width:28,height:36) }.accessibilityLabel("选择" + key)
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).thinLine()
+    }
     let old: AssistantCard?
     @Binding var edit: UUID?
     var body: some View {
@@ -604,16 +793,19 @@ private struct StudioRow: View {
                     } label: { Image(systemName:"arrow.up") }
                     .accessibilityLabel("上移").cxID("studio.up." + card.title)
                 }
-                Text(card.kind.rawValue + " · " + card.title).cx(15,.semibold)
-                    .foregroundStyle(old != nil && old?.title != card.title ? Color.action : Color.ink)
-                Spacer()
-                if edit != card.id {
-                    Button {
-                        app.priorCards = app.studio.cards
-                        edit = card.id
-                    } label: {
-                        Image(systemName:"pencil")
-                    }.accessibilityLabel("编辑").cxID("studio.edit." + card.title).disabled(card.kind == .removeTrade)
+                if card.kind != .task {
+                    Image(systemName:symbol).foregroundStyle(tone).frame(width:23)
+                    Text(heading).font(.headline).fixedSize(horizontal:false,vertical:true)
+                    Spacer(minLength:0)
+                    actions
+                }
+            }
+            if card.kind == .task {
+                TaskCard(draft:taskBinding,focus:$taskFocus,extra:false,show:openPanel,save:{ taskFocus = nil },
+                         assistantActions:AnyView(actions))
+                TaskActionRow(draft:taskBinding.wrappedValue,show:openPanel,addCheck:{ active = "清单" })
+                if !active.isEmpty {
+                    ForEach(panelFields,id:\.self) { field($0) }
                 }
             }
             if edit == card.id {
@@ -629,24 +821,12 @@ private struct StudioRow: View {
             }
             if card.securityCard { securities }
             if let question = card.question { Text(question).foregroundStyle(Color.action) }
-            ForEach(card.kind.fields.filter { !card.securityCard || !["标题","代码","标的","市场","币种"].contains($0) },id:\.self) { key in
-                if edit == card.id {
-                    HStack {
-                        Text(key).foregroundStyle(Color.muted)
-                        TextField(key,text:Binding(get:{ card[key] },set:{
-                            card[key] = $0
-                            if key == "原题" { card.resolve(in:app.workspace) }
-                        }),axis:.vertical).multilineTextAlignment(.trailing).cxID("studio.field." + key)
-                    }.thinLine()
-                } else if !card[key].isEmpty && key != "标题" {
-                    HStack {
-                        Text(key).cx(12).foregroundStyle(Color.muted)
-                        Spacer()
-                        if let previous = old?[key], previous != card[key] {
-                            Text(previous).strikethrough().foregroundStyle(Color.muted)
-                            Text(card[key]).foregroundStyle(Color.action).background(Color.surfaceTint)
-                        } else { Text(card[key]) }
-                    }.thinLine()
+            if card.kind != .task {
+                ForEach(keys,id:\.self) { key in
+                    if key == "数量" && [.trade,.holding].contains(card.kind) {
+                        if large { field("数量"); field("价格") }
+                        else { HStack(alignment:.top,spacing:12) { number("数量"); number("价格") } }
+                    } else { field(key) }
                 }
             }
             if card.kind == .edit {
@@ -712,4 +892,24 @@ private struct StudioRow: View {
             }
         }.padding(13).plate(16)
     }
+}
+
+private struct AssistantCamera: UIViewControllerRepresentable {
+    let finish: (Data?) -> Void
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let finish: (Data?) -> Void
+        init(_ finish:@escaping (Data?) -> Void) { self.finish = finish }
+        func imagePickerControllerDidCancel(_ picker:UIImagePickerController) { finish(nil) }
+        func imagePickerController(_ picker:UIImagePickerController, didFinishPickingMediaWithInfo info:[UIImagePickerController.InfoKey:Any]) {
+            finish((info[.originalImage] as? UIImage)?.jpegData(compressionQuality:0.86))
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context:Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller:UIImagePickerController,context:Context) {}
 }

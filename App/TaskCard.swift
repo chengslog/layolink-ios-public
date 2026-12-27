@@ -230,7 +230,7 @@ private extension View {
     }
 }
 
-private struct TaskActionRow: View {
+struct TaskActionRow: View {
     @Environment(AppStore.self) private var app
     let draft: TaskDraft
     let show: (TaskPanel) -> Void
@@ -280,6 +280,7 @@ struct TaskCard: View {
     let extra: Bool
     var show: (TaskPanel) -> Void
     var save: () -> Void
+    var assistantActions: AnyView? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var lift: ChecklistLift?
     @State private var lastDrop = Date.distantPast
@@ -318,6 +319,7 @@ struct TaskCard: View {
                             if t.nonempty != nil { save() }
                         }
                     }.cxID("task.title").id(TaskField.title)
+                if let assistantActions { assistantActions }
             }.padding(.leading, 7).padding(.trailing, 16)
             TextField("备注", text: noteTextBinding, axis: .vertical)
                 .cx(14).foregroundStyle(Color.muted).lineSpacing(4).focused(focus, equals: .notes)
