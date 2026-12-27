@@ -831,6 +831,115 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app,"studio.accept")
     }
 
+    @MainActor func testDailyRepeat() {
+        let app = boot(extraArguments:["-DailyFixture"])
+        tap(app,"assistant.open")
+        tap(app,"assistant.send")
+        XCTAssertTrue(find(app,"studio.edit.下午去图书馆").exists)
+        XCTAssertEqual(find(app,"studio.accept").label,"添加待办")
+        tap(app,"assistant.reuse")
+        XCTAssertEqual(find(app,"assistant.input").value as? String,"今天下午去图书馆")
+        tap(app,"assistant.send")
+        XCTAssertTrue(app.staticTexts["已保留当前待办草稿和修改，确认后才会添加。"].waitForExistence(timeout:5))
+        XCTAssertTrue(find(app,"studio.edit.下午去图书馆").exists)
+        tap(app,"studio.accept")
+        app.buttons["确认写入 1 项"].tap()
+        verifySingleReceipt(app,kind:"待办",title:"下午去图书馆")
+    }
+
+    @MainActor private func tray(_ app:XCUIApplication) {
+        tap(app,"assistant.attach")
+        let add = find(app,"assistant.attach")
+        for id in ["assistant.photo","assistant.document","assistant.link","assistant.attach.done"] {
+            let item = find(app,id)
+            XCTAssertTrue(item.isHittable && item.isEnabled)
+            XCTAssertLessThan(abs(item.frame.midY - add.frame.midY),90)
+            print("TRAY \(id) \(item.frame) keyboard \(app.keyboards.count)")
+        }
+    }
+    @MainActor func testDailyAudio() {
+        let app = boot(extraArguments:["-AudioFixture"])
+        tap(app,"assistant.open")
+        tap(app,"assistant.mic")
+        XCTAssertTrue(find(app,"speech.cancel").isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:2))
+        XCTAssertTrue(app.staticTexts["未收到麦克风音频，请重试"].waitForExistence(timeout:7))
+        tray(app)
+        tap(app,"assistant.attach.done")
+        tap(app,"assistant.mic")
+        tap(app,"speech.cancel")
+        tap(app,"assistant.live")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:2))
+        XCTAssertTrue(find(app,"studio.edit.去取件").exists)
+        tap(app,"assistant.mic")
+        Thread.sleep(forTimeInterval:0.45)
+        tap(app,"speech.edit")
+        XCTAssertEqual(find(app,"assistant.input").value as? String,"明天去取件")
+        tray(app)
+        tap(app,"assistant.attach.done")
+    }
+
+    @MainActor private func sendAttachment(_ app:XCUIApplication) {
+        XCTAssertTrue(app.buttons["丢弃材料"].waitForExistence(timeout:18))
+        tap(app,"assistant.send")
+        let send = app.buttons["确认发送"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout:5))
+        send.tap()
+        XCTAssertTrue(app.staticTexts["已收到材料"].waitForExistence(timeout:6))
+    }
+    @MainActor func testDailyLink() {
+        let app = boot(extraArguments:["-DailyFixture"])
+        tap(app,"assistant.open")
+        find(app,"assistant.input").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        tray(app)
+        tap(app,"assistant.link")
+        tap(app,"link.cancel")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:3))
+        tap(app,"assistant.attach.done")
+        tray(app)
+        tap(app,"assistant.link")
+        let url = find(app,"link.url")
+        url.tap()
+        url.typeText("https://example.org/")
+        tap(app,"link.read")
+        sendAttachment(app)
+    }
+    @MainActor private func openPicker(_ id:String) -> XCUIApplication {
+        let app = boot(extraArguments:["-DailyFixture"])
+        tap(app,"assistant.open")
+        tray(app)
+        tap(app,id)
+        let cancel = app.buttons.matching(NSPredicate(format:"label IN %@", ["取消","Cancel","关闭","Close"])).firstMatch
+        if cancel.waitForExistence(timeout:6) { cancel.tap() }
+        else { print("PICKER \(app.debugDescription.prefix(3500))"); app.swipeDown() }
+        XCTAssertTrue(find(app,"assistant.attach.done").isHittable)
+        tap(app,id)
+        Thread.sleep(forTimeInterval:1.8)
+        print("PICKER \(app.debugDescription.prefix(5500))")
+        return app
+    }
+    @MainActor func testDailyPhoto() {
+        let app = openPicker("assistant.photo")
+        let cell = app.collectionViews.cells.allElementsBoundByIndex.first { $0.isHittable && $0.frame.height > 65 && $0.frame.width < app.frame.width * 0.6 }
+        guard let cell else { XCTFail("No photo"); return }
+        cell.tap()
+        sendAttachment(app)
+    }
+    @MainActor func testDailyDocument() {
+        let app = openPicker("assistant.document")
+        let item = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@", "DailySample")).firstMatch
+        for labels in [["浏览","Browse"],["浏览","Browse"],["我的 iPhone","On My iPhone","我的iPhone"],["下载项","Downloads"]] {
+            if item.exists { break }
+            let button = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",labels)).firstMatch
+            if button.waitForExistence(timeout:1), button.isHittable { button.tap() }
+        }
+        print("FILES \(app.debugDescription.prefix(4000))")
+        XCTAssertTrue(item.waitForExistence(timeout:3))
+        item.tap()
+        sendAttachment(app)
+    }
+
     @MainActor func testAssistantCalendarDraft() {
         let app = boot(extraArguments:["-CalendarFixture"])
         tap(app,"assistant.open")

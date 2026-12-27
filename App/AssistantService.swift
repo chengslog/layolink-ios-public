@@ -142,8 +142,8 @@ extension AppStore {
                 } else if options.provider == .local {
                     guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请先选择可分析材料的联网服务。") }
                     try AssistantCard.guardCorporateAction(input)
-                    if let task = AssistantCard.scheduledTask(input,tomorrow:DayBoundary.iso(DayBoundary.date(self.day.next))) {
-                        reply = "已整理为明天的待办，请核对后添加。"
+                    if let task = AssistantCard.scheduledTask(input,day:self.day) {
+                        reply = "请核对待办和计划日期，确认后才会添加。"
                         next = [task]
                     } else if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind == .flow {
                         var fields = [String:String]()
@@ -257,9 +257,17 @@ extension AppStore {
                         }
                     }
                 }
-                if next.count == 1, !next[0].needsCheck, !revision { next[0].selected = true }
+                if remote { reply = AssistantCard.honestReply(reply,hasCards:!next.isEmpty) }
+                let repeated = !revision && before.request == input && before.cards.count == 1 &&
+                    before.cards[0].kind == .task && next.count == 1 && next[0].kind == .task &&
+                    before.cards[0].original == input && next[0].original == input &&
+                    before.audience == (remote ? options.audience : nil) && material.isEmpty
+                if repeated {
+                    next = before.cards
+                    reply = "已保留当前待办草稿和修改，确认后才会添加。"
+                } else if next.count == 1, !next[0].needsCheck, !revision { next[0].selected = true }
                 self.priorCards = revision && !next.isEmpty ? before.cards : []
-                if !before.cards.isEmpty && !revision { self.studio.parkCurrent() }
+                if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
                 self.studio.audience = remote ? options.audience : nil
                 self.explicitRevision = false
                 self.studio.cards = next

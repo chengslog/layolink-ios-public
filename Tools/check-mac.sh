@@ -115,6 +115,32 @@ if [[ "$phase" == upgrade ]]; then
   python3 -B Tools/upgrade-simulator.py "$device" "$out"
   exit 0
 fi
+# Seed only this temporary simulator, using artificial text and a generated image.
+cat > "$out/sample.swift" <<'SWIFT'
+import AppKit
+let image = NSImage(size:NSSize(width:1000,height:500))
+image.lockFocus()
+NSColor.white.setFill()
+NSBezierPath(rect:NSRect(x:0,y:0,width:1000,height:500)).fill()
+("Library appointment" as NSString).draw(at:NSPoint(x:40,y:200),withAttributes:[.font:NSFont.systemFont(ofSize:82),.foregroundColor:NSColor.black])
+image.unlockFocus()
+try NSBitmapImageRep(data:image.tiffRepresentation!)!.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:CommandLine.arguments[1]))
+SWIFT
+swift "$out/sample.swift" "$out/Daily.png"
+xcrun simctl addmedia "$device" "$out/Daily.png"
+xcrun simctl launch "$device" com.apple.DocumentsApp || true
+sleep 3
+python3 - "$device" <<'PY'
+import pathlib,sys,plistlib
+base=pathlib.Path.home()/'Library/Developer/CoreSimulator/Devices'/sys.argv[1]/'data/Containers/Shared/AppGroup'
+for p in base.glob('*/.com.apple.mobile_container_manager.metadata.plist'):
+    if plistlib.loads(p.read_bytes()).get('MCMMetadataIdentifier')=='group.com.apple.FileProvider.LocalStorage':
+        storage=p.parent/'File Provider Storage'
+        storage.mkdir(exist_ok=True)
+        (storage/'DailySample.txt').write_text('Daily sample')
+        print('Seeded local document')
+PY
+xcrun simctl terminate "$device" com.apple.DocumentsApp || true
 # Reuse only this run's test build, with the same scheme, SDK and destination.
 simulator=("${common[@]}" -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$out/simulator")
 xcodebuild "${simulator[@]}" build-for-testing 2>&1 | tee "$out/evidence/simulator-build.log"
@@ -131,12 +157,7 @@ if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
 fi
 selection=(-parallel-testing-enabled NO)
 if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  # Complete the remaining daily 44 coverage after the first simulator batch.
-  # Full and regression modes still execute every test.
-  for test in testVoiceReleaseAndCancelWithoutMicrophone testStudioUnsignedBuildExplainsMissingLogin \
-    testStudioFullScreenMixedReview testStudioJournalNote testStudioSingleTaskEditAndUndo testTaskPageRoundTrips \
-    testTradeReviewAfterBackgroundRelock testUpdateCheckWithoutPairing testSourceAndPlans \
-    testStudioCardOrderKeepsSelectedIdentity testStudioFinancialReviewIsMandatory testSAssistantTradeReviewDoesNotChangeManualDefault; do
+  for test in testDailyAudio testDailyDocument testDailyPhoto testDailyLink testDailyRepeat testAssistantCalendarDraft testVoiceReleaseAndCancelWithoutMicrophone testStudioSingleTaskEditAndUndo; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

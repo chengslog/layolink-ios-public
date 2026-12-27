@@ -242,7 +242,6 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in
             if p != .active {
-                voice.cancel()
                 if app.voicePhase != .typing && app.assistantOpen { app.hideAssistant() }
             }
         }

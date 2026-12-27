@@ -369,6 +369,14 @@ final class AppStore {
             let syncFixture = test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-TestHomeSync")
             try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
             if test { testClock = now }
+            if test && archive.file.lastPathComponent.hasPrefix("ui-") {
+                if args.contains("-AudioFixture") { change { $0.useSpeech = true } }
+                if args.contains("-DailyFixture") {
+                    configureStudio { $0.provider = .plan; $0.model = "gpt-6.3-astra" }
+                    revealFigures()
+                    assistantInput = "今天下午去图书馆"
+                }
+            }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-CalendarFixture") {
                 configureStudio { $0.provider = .plan }
                 assistantInput = "明天要参加图书馆的旁听活动"

@@ -1067,6 +1067,7 @@ extension AppStore {
 // the active tap, including silent buffers, and ignore queued work after stop.
 struct VoiceCapture {
     private var active: UUID?
+    var isActive: Bool { active != nil }
     private(set) var meter: VoiceMeter?
 
     mutating func start(_ token: UUID) {

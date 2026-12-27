@@ -409,6 +409,41 @@ extension AppStore {
         }
         precondition(app.studio.cards[0].candidates == nil && app.studio.cards[0].searchTerm == "新查询")
         precondition(unchanged == app.workspace.allRecords)
+        let daily = try AppStore(sample:sample,archive:LocalArchive(file:root.appendingPathComponent("daily.json")),now:now)
+        daily.testClock = now
+        daily.assistantOpen = true
+        daily.voicePhase = .typing
+        daily.configureStudio { $0.provider = .plan }
+        func request(_ input:String, _ output:String) async {
+            model.payload = output
+            daily.assistantInput = input
+            daily.submitStudio(include:false)
+            await daily.assistantJob?.value
+            precondition(!daily.assistantBusy && daily.studioFailure == nil)
+        }
+        let dailyPhrase = "今天下午去图书馆"
+        let dailyCount = daily.workspace.allTasks.count
+        await request(dailyPhrase,dailyPhrase + "。")
+        precondition(daily.studio.cards.count == 1 && daily.studio.cards[0].title == "下午去图书馆")
+        precondition(daily.studio.cards[0]["计划"] == daily.day.iso && daily.studio.cards[0]["提醒"].isEmpty)
+        daily.studio.cards[0]["标题"] = "下午去图书馆还书"
+        let edited = daily.studio.cards
+        for raw in [#"{"reply":"已整理为待办草稿","cards":[]}"#,#"{"reply":"已经添加","cards":[{"类型":"待办","标题":"去图书馆","计划":"2039-01-01"}]}"#] {
+            await request(dailyPhrase,raw)
+            precondition(daily.studio.cards == edited && daily.studio.parked == nil && daily.workspace.allTasks.count == dailyCount)
+        }
+        daily.acceptCards()
+        daily.acceptCards()
+        precondition(daily.workspace.allTasks.count == dailyCount + 1 && daily.assistantSession.filter { $0.role == "receipt" }.count == 1)
+        for text in ["今天下午去图书馆吗？","今天下午不去图书馆","明天去哪里","今天去了图书馆","今天下午去图书馆怎么走","下午去公园如何","今天的天气"] {
+            await request(text,#"{"reply":"已整理为待办草稿","cards":[{"类型":"待办","标题":"误判"}]}"#)
+            precondition(daily.studio.cards.isEmpty && daily.assistantReply?.reply.contains("已整理") == false,text)
+        }
+        await request("你好","你好！")
+        precondition(daily.assistantReply?.reply == "你好！" && daily.studio.cards.isEmpty)
+        await request("后天上午提交报告",#"{"reply":"收到","cards":[]}"#)
+        precondition(daily.studio.cards.first?.title == "上午提交报告" && daily.studio.cards.first?["计划"] == DayBoundary.iso(DayBoundary.date(daily.day.tomorrowEnd)))
+        print("PASS   Daily raw reply, empty and incorrect cards, repeat edit, one receipt, non-actions and day boundaries")
         print("PASS   Offline listing retry, exact query, stale lookup and consent gate (simulated)")
         print("PASS   Plus simulated price and idea follow-up without business writes")
         print("PASS   Affirmative intent, scoped revisions, reauthorization, parked batches and bound net dividends")

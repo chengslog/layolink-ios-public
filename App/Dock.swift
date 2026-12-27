@@ -224,6 +224,7 @@ struct ActionDock: View {
     @State private var muted = false
     @State private var finishing = false
     @State private var attachments = false
+    @State private var importing = false
     @State private var take = ConversationTake()
     @State private var silence: Task<Void,Never>?
     @State private var include = false
@@ -259,7 +260,7 @@ struct ActionDock: View {
                 }
                     .task {
                         await Task.yield()
-                        if typingNow && !continuous && !app.assistantBusy { typing = true }
+                        if typingNow && !continuous && !recording && !app.assistantBusy { typing = true }
                     }
                     .accessibilityHidden(continuous).allowsHitTesting(!continuous)
                     .overlay { if continuous { livePanel } }
@@ -329,11 +330,11 @@ struct ActionDock: View {
                 finishSpeech(send:true)
             }
         }
-        .onChange(of:voice.live) { old, live in
-            if old && !live && recording && !finishing { finishSpeech(send:continuous) }
+        .onChange(of:voice.completedToken) { _, token in
+            if token != nil && recording && !finishing { finishSpeech(send:continuous) }
         }
         .onChange(of: app.voicePhase, initial: true) { _, phase in
-            if phase == .typing { typing = !continuous }
+            if phase == .typing { typing = !continuous && !recording }
             if phase == .inactive {
                 // An external close must not rearm the same finger before lift.
                 continuous = false
@@ -496,7 +497,7 @@ struct ActionDock: View {
     }
     private func submit() {
         abandonResult()
-        guard !app.assistantBusy, app.assistantInput.nonempty != nil else { return }
+        guard !importing, !app.assistantBusy, app.assistantInput.nonempty != nil else { return }
         let references = outboundReferences
         if !references.isEmpty {
             if continuous { leaveLive() }
@@ -525,10 +526,11 @@ struct ActionDock: View {
         }
     }
     private func beginSpeech() {
-        guard typingNow, !app.assistantBusy, !finishing, !authorizing, scene == .active else { continuous = false; return }
+        guard typingNow, !importing, !app.assistantBusy, !finishing, !authorizing, scene == .active else { continuous = false; return }
         showHistory = false
         attachments = false
         voiceReport = ""
+        typing = false
         voice.begin(enabled:app.prefs.useSpeech)
         guard voice.live else {
             voiceReport = VoiceInput.denied ? VoiceInput.permissionStatus :
@@ -539,7 +541,7 @@ struct ActionDock: View {
         }
         take.begin(live:continuous)
         recording = true
-        typing = !continuous
+        typing = false
     }
     private func interruptSpeech() {
         guard recording || continuous else { return }
@@ -555,12 +557,16 @@ struct ActionDock: View {
         let id = take.id
         let token = voice.endCapture()
         Task { @MainActor in
-            guard let result = await voice.finish(token), typingNow,
-                  let completed = take.finish(id,draft:app.assistantInput,text:result.text,final:result.final,send:send) else { return }
+            guard let result = await voice.finish(token), typingNow else {
+                if id == take.id { abandonResult(); continuous = false }
+                return
+            }
+            guard let completed = take.finish(id,draft:app.assistantInput,text:result.text,final:result.final,send:send && result.failure == nil) else { return }
             recording = false
             finishing = false
             app.assistantInput = completed.draft
-            if result.text.isEmpty || (send && continuous && !completed.send) {
+            if let error = result.failure { voiceReport = error; leaveLive() }
+            else if result.text.isEmpty || (send && continuous && !completed.send) {
                 voiceReport = result.text.isEmpty ? "没听清，请重试" : "听写未完成，请核对后发送"
                 leaveLive()
             } else if completed.send { submit() }
@@ -585,12 +591,13 @@ struct ActionDock: View {
     }
     private var assistantEntry: some View {
         HStack(spacing:0) {
-            if recording { control("xmark","取消本次听写") { abandonResult(); typing = true } }
-            else { control("plus","添加附件") { showHistory = false; typing = false; attachments.toggle() }.disabled(app.assistantBusy).cxID("assistant.attach") }
+            if recording { control("xmark","取消本次听写") { abandonResult(); typing = true }.cxID("speech.cancel") }
+            else { control("plus","添加附件") { showHistory = false; attachments.toggle() }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
                 TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { app.studioFailure = nil; app.assistantInput = $0 } }))
                     .focused($typing).submitLabel(.send).onSubmit { if !recording { submit() } }
-                    .disabled(app.assistantBusy).opacity(recording ? 0 : 1).cxID("assistant.input")
+                    .disabled(app.assistantBusy || recording).opacity(recording ? 0 : 1).cxID("assistant.input")
+                if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
                     HStack(spacing:3) {
                         ForEach(meter.levels.indices,id:\.self) { i in
@@ -604,7 +611,7 @@ struct ActionDock: View {
                     .cxID("assistant.stop")
             } else if finishing { ProgressView().padding() }
             else if recording {
-                control("stop.fill","停止并编辑") { finishSpeech(send:false) }
+                control("stop.fill","停止并编辑") { finishSpeech(send:false) }.cxID("speech.edit")
                 control("arrow.up","结束并发送",blue:true) { finishSpeech(send:true) }
             } else {
                 control("mic","单次听写") { beginSpeech() }.cxID("assistant.mic")
@@ -642,7 +649,7 @@ struct ActionDock: View {
                     else if app.assistantInput.nonempty != nil { leaveLive() }
                     else { beginSpeech() }
                 }.disabled(app.assistantBusy)
-                control("xmark","返回聊天") { leaveLive() }
+                control("xmark","返回聊天") { leaveLive() }.cxID("speech.close")
             }.padding()
         }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(uiColor:.systemBackground))
     }
@@ -668,7 +675,7 @@ struct ActionDock: View {
                     .foregroundStyle(online ? Color.auxiliary : Color.muted)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(online ? Color.auxiliary.opacity(0.11) : Color.surfaceControl, in: Capsule())
-                }.frame(minHeight:44).cxID("assistant.service").disabled(recording || app.assistantBusy)
+                }.frame(minHeight:44).cxID("assistant.service").disabled(importing || recording || app.assistantBusy)
                 Spacer(minLength: 0)
                 if app.assistantContext.selection?.nonempty != nil {
                     Button { include.toggle() } label: {
@@ -695,8 +702,8 @@ struct ActionDock: View {
                         }
                     }
                 } label: { Image(systemName:"chart.bar").frame(width:32,height:38) }
-                    .accessibilityLabel("本机查询").cxID("assistant.reports").disabled(recording || app.assistantBusy)
-                historyToggle.disabled(recording || app.assistantBusy)
+                    .accessibilityLabel("本机查询").cxID("assistant.reports").disabled(importing || recording || app.assistantBusy)
+                historyToggle.disabled(importing || recording || app.assistantBusy)
             }
             if !voiceReport.isEmpty {
                 HStack(spacing: 8) {
@@ -760,7 +767,7 @@ struct ActionDock: View {
                     }.flexStart()
                 }.frame(maxHeight: .infinity).defaultScrollAnchor(.bottom)
             } else {
-                AssistantDeck(attachments:$attachments)
+                AssistantDeck(attachments:$attachments,working:$importing)
                     .disabled(recording)
             }
             if let failure = app.studioFailure {
@@ -770,7 +777,7 @@ struct ActionDock: View {
                         .disabled(app.assistantInput.nonempty == nil).cxID("assistant.retry")
                 }
             }
-            assistantEntry
+            assistantEntry.disabled(importing)
         }.padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth:.infinity,maxHeight:.infinity)
             .sheet(isPresented:Binding(get:{ referencePrompt != nil },set:{ if !$0 { referencePrompt = nil } })) {

@@ -126,7 +126,13 @@ final class VoiceInput {
     private var status = "正在准备"
     var releaseHint: String { status == "正在准备" ? "没听清，请再试一次" : status }
     var hint: String { live ? "正在听" : status }
-    var live: Bool { meter != nil }
+    var live: Bool { capture.isActive }
+    private(set) var completedToken: UUID?
+    private var failure: String?
+    @ObservationIgnored private var watchdog: Task<Void,Never>?
+    #if DEBUG && targetEnvironment(simulator)
+    private var attempt = 0
+    #endif
     private var generation = UUID()
     // Never retain an audio graph across captures or a media services reset.
     @ObservationIgnored private var engine: AVAudioEngine?
@@ -167,6 +173,25 @@ final class VoiceInput {
         cancel()
         status = enabled ? "正在准备" : "未启用听写，松开打字"
         guard enabled else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-AudioFixture"), args.contains("-ChaoXiScreens"), args.contains("-TestStorage") {
+            let token = generation
+            startCapture(token)
+            attempt += 1
+            if attempt > 1 {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for:.milliseconds(350))
+                    guard let self, self.generation == token, self.live else { return }
+                    self.capture.receive(0.6,from:token,at:.now)
+                    self.receive("明天去取件",failed:false,final:false,token:token)
+                    try? await Task.sleep(for:.milliseconds(1400))
+                    self.receive("明天去取件",failed:false,final:true,token:token)
+                }
+            }
+            return
+        }
+        #endif
         guard Self.granted else {
             status = Self.permissionStatus
             return
@@ -199,14 +224,7 @@ final class VoiceInput {
                 let failed = error != nil
                 let final = value?.isFinal == true
                 Task { @MainActor in
-                    guard let self, self.generation == token, !self.ended else { return }
-                    if let text = text?.nonempty { self.transcript = text }
-                    if failed || final {
-                        self.ended = true
-                        self.finalReceived = final && !failed && text?.nonempty != nil
-                        self.status = failed ? "听写中断" : "听写结束"
-                        self.stopCapture()
-                    }
+                    self?.receive(text,failed:failed,final:final,token:token)
                 }
             }
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
@@ -222,13 +240,44 @@ final class VoiceInput {
             tappedInput = input
             engine.prepare()
             try engine.start()
-            capture.start(token)
+            startCapture(token)
         } catch {
             cancel()
             status = "录音暂不可用"
         }
     }
+    private func receive(_ text: String?, failed: Bool, final: Bool, token: UUID) {
+        guard generation == token, !ended else { return }
+        if let value = text?.nonempty { transcript = value }
+        guard failed || final else { return }
+        ended = true
+        finalReceived = final && !failed && text?.nonempty != nil
+        if failed { failure = "听写中断，请重试" }
+        status = failure ?? "听写结束"
+        stopCapture()
+        completedToken = token
+    }
+    private func startCapture(_ token: UUID) {
+        capture.start(token)
+        watchdog = Task { @MainActor [weak self] in
+            for seconds in 1...60 {
+                do { try await Task.sleep(for:.seconds(1)) } catch { return }
+                guard let self, self.generation == token, self.live else { return }
+                if seconds >= 4 && self.meter == nil { self.failure = "未收到麦克风音频，请重试" }
+                else if seconds >= 12 && self.transcript.isEmpty { self.failure = "未识别到语音，请重试" }
+                else if seconds == 60 { self.failure = "已达录音时限，请核对文字" }
+                else { continue }
+                self.ended = true
+                self.stopCapture()
+                self.job?.cancel()
+                self.completedToken = token
+                return
+            }
+        }
+    }
     private func stopCapture() {
+        watchdog?.cancel()
+        watchdog = nil
         capture.stop()
         if let engine, engine.isRunning { engine.stop() }
         // Avoid requesting a new input node from an invalidated audio graph.
@@ -254,7 +303,7 @@ final class VoiceInput {
         stopCapture()
         return generation
     }
-    func finish(_ token: UUID) async -> (text: String, final: Bool)? {
+    func finish(_ token: UUID) async -> (text: String, final: Bool, failure: String?)? {
         guard generation == token else { return nil }
         for _ in 0..<20 {
             guard generation == token, !Task.isCancelled else { return nil }
@@ -262,7 +311,7 @@ final class VoiceInput {
             try? await Task.sleep(for:.milliseconds(100))
         }
         guard generation == token else { return nil }
-        let result = (transcript, finalReceived)
+        let result = (transcript, finalReceived, failure)
         cancel()
         return result
     }
@@ -273,6 +322,8 @@ final class VoiceInput {
         job = nil
         recognizer = nil
         ended = false
+        failure = nil
+        completedToken = nil
         finalReceived = false
         transcript = ""
         status = "正在准备"

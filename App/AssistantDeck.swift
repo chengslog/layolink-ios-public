@@ -16,7 +16,12 @@ struct AssistantDeck: View {
     @State private var confirmationCards: [AssistantCard] = []
     @State private var confirmClear = false
     @State private var clear = false
-    @State private var working = false
+    @Binding var working: Bool
+    @State private var picking = false
+    @State private var link = false
+    @State private var address = ""
+    @State private var readID: UUID?
+    @State private var readTask: Task<(String,Data?),Error>?
     @State private var sharedIDs: [UUID] = []
     @State private var removeShare = false
     @Environment(\.scenePhase) private var phase
@@ -57,10 +62,6 @@ struct AssistantDeck: View {
                     } else { app.revealFigures() }
                 }
             }
-            if attachments {
-                if cards.isEmpty { tools }
-                else { Button("请先保存或丢弃当前草稿 · 收起") { attachments = false }.cx(13) }
-            }
             if !app.studio.material.isEmpty && cards.isEmpty {
                 Button("丢弃材料",role:.destructive) { clear = true }
             }
@@ -92,7 +93,7 @@ struct AssistantDeck: View {
                             .background(mine || saved ? Color.surfaceTint : Color.clear,in:RoundedRectangle(cornerRadius:18))
                             .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
                     }
-                    if !app.studio.material.isEmpty { material }
+                    if !app.studio.material.isEmpty { material.id("material") }
                     if !app.revisionCards.isEmpty {
                         DisclosureGroup("将附带当前原卡 · 点此核对") {
                             ForEach(app.revisionCards) { row in
@@ -114,7 +115,10 @@ struct AssistantDeck: View {
                         }.disabled(app.assistantBusy)
                     }
                     if let input = app.studio.request.nonempty, app.assistantReply != nil {
-                        Text(input).cx(15).padding(10).background(Color.surfaceTint,in:RoundedRectangle(cornerRadius:14))
+                        Button {
+                            if app.assistantInput.isEmpty { app.assistantInput = input }
+                        } label: { Text(input).cx(15).padding(10).background(Color.surfaceTint,in:RoundedRectangle(cornerRadius:14)) }
+                            .disabled(!app.assistantInput.isEmpty).cxID("assistant.reuse").accessibilityHint("再次填入输入框")
                             .frame(maxWidth:.infinity,alignment:.trailing)
                     }
                     if let answer = app.assistantReply {
@@ -133,7 +137,12 @@ struct AssistantDeck: View {
                         }
                     }
                     if !cards.isEmpty { deck.disabled(app.assistantBusy) }
-                    if working { ProgressView("正在读取材料…") }
+                    if working {
+                        HStack {
+                            ProgressView("正在读取材料…")
+                            if readID != nil { Button("取消读取") { cancelRead() } }
+                        }
+                    }
                     if app.assistantBusy {
                         Text(app.assistantInput).cx(15).frame(maxWidth:.infinity,alignment:.trailing)
                         ProgressView(app.studioProgress)
@@ -142,6 +151,7 @@ struct AssistantDeck: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).disabled(app.assistantBusy)
             }.defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
             .onChange(of:app.assistantBusy) { _,_ in proxy.scrollTo("thread.end",anchor:.bottom) }
+            .onChange(of:app.studio.material.isEmpty) { _, empty in if !empty { proxy.scrollTo("material",anchor:.center) } }
             .onChange(of:app.assistantSession.count) { _,_ in proxy.scrollTo("thread.end",anchor:.bottom) }
             }
             // Keep the completion action reachable when the keyboard scrolls the card header away.
@@ -159,10 +169,35 @@ struct AssistantDeck: View {
             } else if !cards.isEmpty {
                 Button(submitTitle) {
                     confirmationCards = selected; confirm = true
-                }.buttonStyle(CapsuleActionStyle()).disabled(selected.isEmpty || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
+                }.buttonStyle(CapsuleActionStyle()).disabled(selected.isEmpty || working || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
                     .cxID("studio.accept")
             }
+            if attachments { tools.fixedSize(horizontal:false,vertical:true) }
         }.cx(14).foregroundStyle(Color.ink)
+        .onDisappear { cancelRead() }
+        .photosPicker(isPresented:$picking,selection:$photo,matching:.images)
+        .sheet(isPresented:$link) {
+            NavigationStack {
+                Form {
+                    TextField("https://",text:$address).keyboardType(.URL).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().cxID("link.url")
+                    Text("读取网页正文，发送给助手前可核对。")
+                }.navigationTitle("添加链接").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction) { Button("取消") { link = false }.cxID("link.cancel") }
+                        ToolbarItem(placement:.confirmationAction) {
+                            Button("读取") {
+                                let url = address.trimmed
+                                link = false
+                                load(source:url) {
+                                    let article = try await ClippedArticle.read(url)
+                                    return (String(article.content.prefix(12000)),nil)
+                                }
+                            }.disabled(address.trimmed.isEmpty).cxID("link.read")
+                        }
+                    }
+            }.presentationDetents([.medium,.large])
+        }
         .onChange(of:app.assistantBusy) { _, busy in if busy { attachments = false } }
         .fileImporter(isPresented:$file,allowedContentTypes:[.image,.pdf,.plainText,.text]) { result in
             do {
@@ -269,51 +304,73 @@ struct AssistantDeck: View {
             } catch { app.message = error.localizedDescription }
         }
     }
-    private func load(_ operation: @escaping @Sendable () async throws -> (String,Data?)) {
+    private func cancelRead() {
+        guard readID != nil else { return }
+        readTask?.cancel()
+        readTask = nil
+        readID = nil
+        working = false
+    }
+    private func load(source:String = "", _ operation: @escaping @Sendable () async throws -> (String,Data?)) {
+        guard !working, app.assistantOpen, !app.assistantBusy else { return }
         let generation = UUID()
         app.studioGeneration = generation
         let before = app.studio
         let account = app.workspace.local.pairedID
         working = true
+        attachments = false
+        readID = generation
+        let task = Task.detached(priority:.userInitiated,operation:operation)
+        readTask = task
         Task {
-            defer { working = false }
+            try? await Task.sleep(for:.seconds(30))
+            guard readID == generation else { return }
+            cancelRead()
+            if app.assistantOpen { app.message = "读取材料超时，请重试。" }
+        }
+        Task {
+            let result = await task.result
+            guard readID == generation else { return }
+            cancelRead()
+            guard generation == app.studioGeneration, account == app.workspace.local.pairedID,
+                  app.assistantOpen, before == app.studio, !app.assistantBusy else { return }
             do {
-                let (text,image) = try await Task.detached(priority:.userInitiated,operation:operation).value
-                guard generation == app.studioGeneration, account == app.workspace.local.pairedID, app.assistantOpen, before == app.studio, !app.assistantBusy else { return }
+                let (text,image) = try result.get()
+                app.studio.parkCurrent()
+                app.studio = app.studio.remaining
+                app.remoteCardIDs = []
+                app.explicitRevision = false
+                app.priorCards = []
+                app.report = LocalReport()
+                app.assistantReply = nil
                 app.studio.image = image
-                app.studio.consumed = nil; app.studio.material = text
-                app.studio.source = ""
+                app.studio.material = text
+                app.studio.source = source
+                if !source.isEmpty && (app.assistantInput.trimmed == source || app.assistantInput.trimmed.isEmpty) {
+                    app.assistantInput = "总结文章，提取关键数据和风险"
+                }
             } catch { app.message = error.localizedDescription }
         }
     }
+    private func attachment(_ label:String, _ icon:String, _ id:String, action:@escaping () -> Void) -> some View {
+        Button {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+            action()
+        } label: {
+            VStack(spacing:3) { Image(systemName:icon).font(.body); Text(label).cx(13) }
+                .frame(maxWidth:.infinity,minHeight:48).contentShape(Rectangle())
+        }.cxID(id)
+    }
     private var tools: some View {
-        HStack(spacing:14) {
-            PhotosPicker(selection:$photo,matching:.images) { Image(systemName:"photo").frame(width:44,height:44) }.accessibilityLabel("图片票据").disabled(!cards.isEmpty)
-            Button { file = true } label: { Image(systemName:"doc").frame(width:44,height:44) }.accessibilityLabel("导入文档").disabled(!cards.isEmpty)
-            Button {
-                let address = app.assistantInput.trimmed
-                let generation = UUID()
-                app.studioGeneration = generation
-                let account = app.workspace.local.pairedID
-                let draft = app.studio
-                working = true
-                Task {
-                    defer { working = false }
-                    do {
-                        let article = try await ClippedArticle.read(address)
-                        guard generation == app.studioGeneration, account == app.workspace.local.pairedID, draft == app.studio, app.assistantOpen, !app.assistantBusy, app.assistantInput.trimmed == address else { return }
-                        app.studio.image = nil
-                        app.studio.source = address
-                        app.studio.consumed = nil; app.studio.material = String(article.content.prefix(12000))
-                        app.assistantInput = "总结文章，提取关键数据和风险"
-                    } catch {
-                        if app.studioGeneration == generation && app.assistantOpen { app.message = error.localizedDescription }
-                    }
-                }
-            } label: { Image(systemName:"link").frame(width:44,height:44) }.accessibilityLabel("读取输入框里的链接").disabled(!cards.isEmpty)
-            Spacer()
-            Button("完成") { attachments = false }.cxID("assistant.attach.done")
-        }.foregroundStyle(Color.action).disabled(working || app.assistantBusy)
+        HStack(spacing:4) {
+            attachment("图片","photo","assistant.photo") { picking = true }
+            attachment("文件","doc","assistant.document") { file = true }
+            attachment("链接","link","assistant.link") {
+                address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
+                link = true
+            }
+            Button("完成") { attachments = false }.frame(minWidth:58,minHeight:48).cxID("assistant.attach.done")
+        }.buttonStyle(.plain).foregroundStyle(Color.action).disabled(working || app.assistantBusy)
     }
     private var material: some View {
         @Bindable var app = app

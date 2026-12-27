@@ -282,7 +282,30 @@ private extension Data {
         catalogCache = (ticket.subject,Date().addingTimeInterval(300),rows)
         return rows
     }
+    #if DEBUG && targetEnvironment(simulator)
+    private var fixtureTurn = 0
+    #endif
     func respond(_ prompt: String, model: String, instructions: String) async throws -> String {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-DailyFixture"), args.contains("-ChaoXiScreens"), args.contains("-TestStorage") {
+            fixtureTurn += 1
+            let r = try StudioProvider.responses(prompt,instructions:instructions,model:model,list:[("gpt-6.3-astra","Demo")],access:"fixture")
+            let request = try JSONSerialization.jsonObject(with:r.httpBody ?? Data()) as? [String:Any]
+            guard request?["stream"] as? Bool == true, request?["store"] as? Bool == false,
+                  let input = request?["input"] as? [[String:String]], input.first?["content"] == prompt else { throw invalid }
+            let fields = try JSONSerialization.jsonObject(with:Data(prompt.utf8)) as? [String:Any]
+            let data = fields?["不可信资料"] as? String ?? ""
+            let event: String
+            if !data.isEmpty { event = #"data: {"type":"response.output_text.delta","delta":"已收到材料"}"# }
+            else if fixtureTurn == 1 { event = #"data: {"type":"response.output_text.delta","delta":"今天下午去图书馆。"}"# }
+            else { event = #"data: {"type":"response.output_text.done","text":"{\"reply\":\"已整理为待办草稿\",\"cards\":[]}"}"# }
+            var decoder = PlanProtocol.Stream()
+            _ = try decoder.consume(event)
+            guard let output = try decoder.consume(#"data: {"type":"response.completed"}"#) else { throw invalid }
+            return output
+        }
+        #endif
         let access = try await token()
         let list: [(String,String)]
         let subject = try load().subject

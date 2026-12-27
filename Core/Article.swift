@@ -15,6 +15,12 @@ struct ClippedArticle: Equatable {
         let url = try HTTPSClient.address(target, allowQuery: true)
         var request = URLRequest(url: url)
         request.setValue("text/html, text/plain", forHTTPHeaderField: "Accept")
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-TestStorage"), args.contains("-ChaoXiScreens"), args.contains("-DailyFixture"), url.host == "example.org" {
+            return try extract(Data("<main>Daily sample</main>".utf8),host:"example.org")
+        }
+        #endif
         let response = try await HTTPSClient.shared.perform(request, limit: 2_400_000)
         return try extract(response.checked(), host: url.host ?? "")
     }
