@@ -333,11 +333,17 @@ extension AppStore {
         remaining.cards = studio.cards.filter { !$0.selected }
         if !remaining.cards.isEmpty { remaining.audience = studio.audience }
         let receipts = selected.map { AssistantMessage(role:"receipt",text:"已添加 · " + $0.confirmationText,context:$0.id.uuidString) }
-        let history = Array((assistantSession + receipts).suffix(80))
+        var history = Array((assistantSession + receipts).suffix(80))
         let keep = prefs.keepChat
         let summary = selected.map { $0.kind.rawValue }.joined(separator:"、")
         guard perform("已保存 \(selected.count) 项", { book in
             try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears)
+            for card in selected where card.kind == .task {
+                if let index = history.lastIndex(where:{ $0.context == card.id.uuidString }) {
+                    let candidates = book.allTasks.filter { $0.title == card["标题"].trimmed && $0.parentId == nil && workspace.task($0.id) == nil }
+                    if candidates.count == 1 { history[index].linkedTaskID = candidates[0].id }
+                }
+            }
             if keep { book.local.assistant = history }
             if keep && (remaining.parked != nil || !remaining.cards.isEmpty) {
                 if book.local.workInProgress == nil { book.local.workInProgress = [:] }

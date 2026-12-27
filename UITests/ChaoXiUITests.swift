@@ -1239,6 +1239,11 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(input.exists)
         XCTAssertTrue(input.isHittable)
         XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout:5))
+        if kind == "待办" {
+            XCTAssertTrue(find(app,"studio.saved.task").exists)
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS %@",title)).firstMatch.exists)
+            return
+        }
         let receipts = app.staticTexts.matching(NSPredicate(
             format:"label BEGINSWITH %@ AND label CONTAINS %@", "已添加 · " + kind + " · ", title))
         XCTAssertTrue(receipts.firstMatch.waitForExistence(timeout:5))

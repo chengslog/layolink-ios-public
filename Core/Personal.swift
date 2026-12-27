@@ -144,6 +144,7 @@ struct AssistantMessage: Codable, Equatable, Identifiable {
     var role: String
     var text: String
     var context: String?
+    var linkedTaskID: String?
     var date = Date()
 }
 

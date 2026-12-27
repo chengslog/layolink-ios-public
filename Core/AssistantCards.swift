@@ -815,7 +815,16 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 continue
             }
             if c.kind.taskAction { try c.saveTask(in:&copy,day:day); continue }
-            if c.kind == .flow { try c.saveFlow(in:&copy); continue }
+            if c.kind == .flow {
+                var flow = c
+                if flow["类别"] == "转账" {
+                    if flow["转入金额"].isEmpty { flow["转入金额"] = flow["金额"] }
+                    if flow["转入币种"].isEmpty { flow["转入币种"] = flow["币种"] }
+                }
+                if flow["类别"] == "兑换" && flow["对方账户"].isEmpty { flow["对方账户"] = flow["账户"] }
+                try flow.saveFlow(in:&copy)
+                continue
+            }
             if c.kind == .removeTrade {
                 guard let live = c.existingTrade, live.isTrade, copy.record(key:live.key) == live,
                       let id = live.stockId, let company = copy.company(id),

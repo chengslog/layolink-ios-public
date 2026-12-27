@@ -33,6 +33,9 @@ private struct AssistantDocumentPicker: UIViewControllerRepresentable {
 struct AssistantDeck: View {
     @Binding var attachments: Bool
     @Environment(AppStore.self) private var app
+    @State private var lastSave: SavedEntries?
+    @State private var reediting: AssistantCard?
+    @State private var updating = false
     @State private var file = false
     @State private var photo: PhotosPickerItem?
     @State private var edit: UUID?
@@ -113,14 +116,7 @@ struct AssistantDeck: View {
                         }.padding(.vertical,16)
                     }
                     ForEach(thread) { message in
-                        let mine = message.role == "user"
-                        let saved = message.role == "receipt"
-                        HStack(alignment:.top) {
-                            if saved { Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.green) }
-                            Text(message.text).cx(15).textSelection(.enabled)
-                        }.padding(11)
-                            .background(mine || saved ? Color.surfaceTint : Color.clear,in:RoundedRectangle(cornerRadius:18))
-                            .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
+                        chatRow(message)
                     }
                     if !app.studio.material.isEmpty { material.id("material") }
                     if !app.revisionCards.isEmpty {
@@ -286,14 +282,14 @@ struct AssistantDeck: View {
                         if selected == confirmationCards { confirmClear = true }
                     }
                 }
-                else { app.acceptCards() }
+                else { saveCards() }
             }
         } message: { Text(confirmationCards.map(\.confirmationText).joined(separator:"\n")) }
         .alert("单独确认清空字段",isPresented:$confirmClear) {
             Button("取消",role:.cancel) {}
             Button("确认清空并保存",role:.destructive) {
                 guard selected == confirmationCards, app.assistantInput.isEmpty else { return }
-                app.acceptCards(confirmedClears:confirmationCards)
+                saveCards(confirmedClears:confirmationCards)
             }
         } message: { Text(confirmationCards.filter(\.clearing).map(\.confirmationText).joined(separator:"\n")) }
         .confirmationDialog("丢弃当前草稿？",isPresented:$clear,titleVisibility:.visible) {
@@ -306,6 +302,89 @@ struct AssistantDeck: View {
                 if app.studio.parked != nil && app.prefs.keepChat { app.stash(app.studio,key:"studio") }
                 else { app.discard("studio") }
             }
+        }
+    }
+    private struct SavedEntries {
+        var entries: [AssistantCard]
+        let before: LocalEdits
+        var after: LocalEdits
+        let history: [AssistantMessage]
+        let date: String
+    }
+    private func saveCards(confirmedClears:[AssistantCard] = []) {
+        let batch = selected, before = app.workspace.local, history = app.assistantSession
+        app.acceptCards(confirmedClears:confirmedClears)
+        if !batch.isEmpty && batch.allSatisfy({ entry in app.assistantSession.contains { $0.context == entry.id.uuidString && $0.role == "receipt" } }) {
+            lastSave = SavedEntries(entries:batch,before:before,after:app.workspace.local,history:history,date:app.day.iso)
+        }
+    }
+    private func undoBatch(_ saved:SavedEntries) {
+        guard saved.after == app.workspace.local, !app.chatRequiresUnlock, !app.assistantBusy else { return }
+        if app.perform("已撤销本次添加",{ book in book.local = saved.before }) {
+            app.assistantSession = saved.history
+            lastSave = nil
+            reediting = nil
+        }
+    }
+    private func updateEntry() {
+        guard let draft = reediting, var saved = lastSave,
+              let index = saved.entries.firstIndex(where:{ $0.id == draft.id }),
+              saved.date == app.day.iso, saved.after == app.workspace.local, !app.chatRequiresUnlock,
+              !app.assistantBusy, app.studio.cards.isEmpty else { app.message = "数据已变化，请从详情重新编辑。"; return }
+        saved.entries[index] = draft
+        var history = app.assistantSession
+        guard let line = history.firstIndex(where:{ $0.context == draft.id.uuidString }) else { return }
+        history[line].text = "已添加 · " + draft.confirmationText
+        let day = app.day, unlocked = !app.isLocked
+        if app.perform("已更新记录",{ book in
+            let current = book.local
+            book.local = saved.before
+            try AssistantCard.apply(saved.entries,to:&book,on:day,unlocked:unlocked)
+            book.local.assistantLog = current.assistantLog
+            book.local.workInProgress = current.workInProgress
+            if current.optionsValue.keepChat { book.local.assistant = history }
+        }) {
+            saved.after = app.workspace.local
+            lastSave = saved
+            app.assistantSession = history
+            reediting = nil
+        }
+    }
+    @ViewBuilder private func chatRow(_ message:AssistantMessage) -> some View {
+        let mine = message.role == "user"
+        if message.role == "receipt" {
+            let saved = lastSave
+            let entry = saved?.entries.first { $0.id.uuidString == message.context }
+            let current = entry != nil && saved?.after == app.workspace.local && !app.assistantBusy
+            if let id = message.linkedTaskID, let row = app.workspace.task(id) {
+                SavedTaskLine(row:row)
+            } else if let draft = reediting, draft.id == entry?.id {
+                let binding = Binding(get:{ reediting ?? draft },set:{ reediting = $0 })
+                StudioRow(card:binding,old:entry,edit:$edit,disabled:!current,cancel:{ reediting = nil },accept:{ updating = true })
+                    .confirmationDialog("保存对这条记录的更改？",isPresented:$updating,titleVisibility:.visible) {
+                        Button("确认保存") { updateEntry() }
+                    } message: { Text(draft.confirmationText) }
+            } else {
+                HStack {
+                    Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.green)
+                    if current, let entry, saved?.entries.count == 1, cards.isEmpty, !entry.kind.taskAction, entry.kind != .removeTrade {
+                        Button { reediting = entry } label: {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(entry.title).font(.body).lineLimit(2)
+                                Text(entry.kind.rawValue + " · 已保存").font(.caption).foregroundStyle(Color.muted)
+                            }
+                        }.cxID("studio.reopen")
+                    } else { Text(message.text).cx(15).lineLimit(3) }
+                }.padding(11).plate(16)
+            }
+            if current, let saved, saved.entries.last?.id == entry?.id, reediting == nil {
+                Button(saved.entries.count > 1 ? "撤销本批添加" : "撤销") { undoBatch(saved) }
+                    .foregroundStyle(Color.action).cxID("studio.undoSave")
+            }
+        } else {
+            Text(message.text).cx(15).textSelection(.enabled).padding(11)
+                .background(mine ? Color.surfaceTint : Color.clear,in:RoundedRectangle(cornerRadius:18))
+                .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
         }
     }
     private func refreshShares() {
@@ -537,7 +616,7 @@ struct AssistantDeck: View {
                 }
             }
         }
-        ForEach(cards) { card in
+        ForEach(cards) { (card:AssistantCard) in
             if page == 0 || !stages.indices.contains(page-1) || card["分组"] == stages[page-1] {
                 // A disappearing row can still be read during confirmation or a reorder.
                 // Resolve its identity every time and ignore edits to a removed draft.
@@ -599,6 +678,8 @@ private struct StudioRow: View {
             }
         }
     }
+    let old: AssistantCard?
+    @Binding var edit: UUID?
     let disabled: Bool
     let cancel: () -> Void
     let accept: () -> Void
@@ -606,7 +687,7 @@ private struct StudioRow: View {
     @State private var active = ""
     @Environment(\.dynamicTypeSize) private var size
     private var large: Bool { size.isAccessibilitySize }
-    private var single: Bool { app.studio.cards.count == 1 }
+    private var single: Bool { app.studio.cards.count <= 1 }
     private var heading: String {
         if card.kind == .flow {
             return ["兑换":"换汇","转入":"入金","转出":"出金","转账":"资金转账"][card["类别"]] ?? card["类别"].nonempty ?? "资金"
@@ -638,6 +719,7 @@ private struct StudioRow: View {
         }
     }
     private var verb: String {
+        if app.studio.cards.isEmpty { return "保存" }
         switch card.kind {
         case .trade: return "记账"
         case .article: return "收藏"
@@ -723,6 +805,12 @@ private struct StudioRow: View {
     private func value(_ key:String) -> Binding<String> {
         Binding(get:{ card[key] },set:{
             card[key] = $0
+            if card.kind == .flow {
+                if card["类别"] == "转账" {
+                    card["转入金额"] = card["金额"]
+                    card["转入币种"] = card["币种"]
+                } else if card["类别"] == "兑换" { card["对方账户"] = card["账户"] }
+            }
             if key == "原题" { card.resolve(in:app.workspace) }
         })
     }
@@ -767,14 +855,12 @@ private struct StudioRow: View {
                     .font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo ? .leading : .trailing)
                     .cxID("studio.field." + key)
                 if !choices.isEmpty {
-                    Menu { ForEach(choices,id:\.self) { option in Button(option) { card[key] = option } } }
+                    Menu { ForEach(choices,id:\.self) { option in Button(option) { value(key).wrappedValue = option } } }
                     label: { Image(systemName:"chevron.up.chevron.down").frame(width:28,height:36) }.accessibilityLabel("选择" + key)
                 }
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).thinLine()
     }
-    let old: AssistantCard?
-    @Binding var edit: UUID?
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
@@ -828,6 +914,10 @@ private struct StudioRow: View {
                         else { HStack(alignment:.top,spacing:12) { number("数量"); number("价格") } }
                     } else { field(key) }
                 }
+            }
+            if card.kind == .flow, card["类别"] == "兑换", let paid = Double(card["金额"]), paid > 0,
+               let received = Double(card["转入金额"]), received > 0 {
+                Text("折算汇率 " + String(format:"%.4f",received / paid)).font(.footnote)
             }
             if card.kind == .edit {
                 ForEach(["备注","计划","截止","提醒","重复","清单","标签"],id:\.self) { field in
@@ -912,4 +1002,33 @@ private struct AssistantCamera: UIViewControllerRepresentable {
         return picker
     }
     func updateUIViewController(_ controller:UIImagePickerController,context:Context) {}
+}
+
+private struct SavedTaskLine: View {
+    @Environment(AppStore.self) private var app
+    let row: TodoItem
+    @State private var editing: TaskDraft?
+    @State private var original: TodoItem?
+    @FocusState private var focus: TaskField?
+    private func commit() {
+        guard let draft = editing, original == app.workspace.task(row.id), !app.chatRequiresUnlock else {
+            app.message = "待办已变化，请重新打开。"; return
+        }
+        let day = app.day
+        if app.perform("已更新待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { editing = nil }
+    }
+    var body: some View {
+        if let draft = Binding($editing) {
+            TaskCard(draft:draft,focus:$focus,extra:false,show:{ _ in focus = .notes },save:commit,
+                     assistantActions:AnyView(HStack {
+                         Button("取消") { editing = nil }.foregroundStyle(Color.muted)
+                         Button("保存",action:commit).foregroundStyle(Color.action)
+                     }.buttonStyle(.plain).fixedSize()))
+                .plate(18)
+        } else {
+            TaskLine(row:row,scope:.list(.inbox),simple:true,selecting:false,showStar:true,context:"",
+                     onEdit:{ original = row; editing = app.workspace.draft(for:row.id) },onSchedule:{},onSelect:{})
+                .padding(.horizontal,12).cxID("studio.saved.task")
+        }
+    }
 }
