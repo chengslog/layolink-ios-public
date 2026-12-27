@@ -510,6 +510,25 @@ extension StudioFlow {
         }
         try post("账户",[entry(.account,["标题":"核对账户","币种":"CNY","账户类型":"证券"])])
         precondition(book.ledgerAccounts.contains("核对账户"))
+        precondition(AssistantCard.preference("把周报整理叫作“周记”")?["标题"] == "周记")
+        precondition(AssistantCard.preference("把“列出日程”存成常用指令")?.kind == .shortcut)
+        precondition(AssistantCard.batch("明天取件、整理文件、写计划",day:day)?.count == 3)
+        precondition(AssistantCard.batch("不要添加待办取件、整理文件",day:day) == nil)
+        func parse(_ input:String,_ rows:[[String:String]]) throws -> [AssistantCard] {
+            let json = try JSONSerialization.data(withJSONObject:["reply":"核对","cards":rows])
+            return try AssistantCard.proposals(String(decoding:json,as:UTF8.self),in:book,input:input,material:"",source:"",today:day).1
+        }
+        let mixed = try parse("明天取报告，再建个研究项目，记个产品想法。",[["类型":"待办","标题":"取报告"],["类型":"项目","标题":"研究"],["类型":"想法","正文":"产品"]])
+        precondition(mixed.map(\.kind) == [.task,.project,.idea])
+        let movement = try parse("从账户 A 转 2000 元到账户 B",[["类型":"资金","类别":"转账","账户":"A","对方账户":"B","金额":"2000"]])
+        precondition(movement.first?["金额"] == "2000")
+        let exchange = try parse("记录人民币换港币，付出 900 元",[["类型":"资金","类别":"兑换","金额":"900","转入金额":"888"]])
+        precondition(exchange.first?["金额"] == "900" && exchange.first?["转入金额"] == "")
+        let starting = try parse("记录期初持仓，测试标的100股",[["类型":"持仓","标的":"测试标的","价格":"123","数量":"100"]])
+        precondition(starting.first?["价格"] == "" && starting.first?["数量"] == "100")
+        let follow = try parse("下周跟进测试标的年报",[["类型":"跟踪","标题":"阅读年报"]])
+        precondition(follow.first?.kind == .tracking)
+        let initialCash = book.currentCash()
         for holding in [true,false] {
             var card = entry(holding ? .holding : .trade,["日期":day.iso,"账户":"核对账户","数量":"2","方向":"买入","费用":"1","成交状态":"已成交"])
             card.prepareSecurity(name:"测试标的",code:"609987")
@@ -519,6 +538,7 @@ extension StudioFlow {
             card["价格"] = holding ? "10" : "12"
             card.reviewed = true
             try post(card.kind.rawValue,[card])
+            if holding { precondition(book.currentCash() == initialCash) }
             let statement = try book.statement("核对账户",through:day.iso)
             precondition((statement.movements["CNY"] ?? 0) == (holding ? 0 : -25))
             let after = book.local

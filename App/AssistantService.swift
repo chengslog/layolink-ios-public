@@ -163,7 +163,7 @@ extension AppStore {
                         var fields = [String:String]()
                         if kind == .flow {
                             fields["类别"] = ["分红","利息","转账","转入","转出","兑换","费用"].first(where:input.contains)
-                                ?? ["入金":"转入","出金":"转出","换汇":"兑换","手续费":"费用"].first(where:{ input.contains($0.key) })?.value
+                                ?? AssistantCard.flowCategory(input)
                         } else if let side = AssistantEngine.tradeSide(input) {
                             fields["方向"] = side == "buy" ? "买入" : "卖出"
                         }

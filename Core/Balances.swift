@@ -52,7 +52,7 @@ extension Workspace {
         var pending = Set<String>()
         var sum = 0.0
         let map = Dictionary(uniqueKeysWithValues: allCompanies.map { ($0.id, $0.currency) })
-        for trade in allRecords where trade.isTrade && !excluding.contains(trade.id) {
+        for trade in allRecords where trade.isTrade && trade.openingBalance != true && !excluding.contains(trade.id) {
             let id = trade.stockId ?? ""
             if replaced[id] != nil { continue }
             guard let currency = map[id], let value = try? trade.amounts(currency: currency),

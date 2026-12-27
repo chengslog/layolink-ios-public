@@ -263,10 +263,16 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             throw ChaoXiError.invalid("当前账本只支持现金分红，不支持变更股数、成本基础或标的的公司行为。未写入任何记录。")
         }
     }
+    static func flowCategory(_ text:String) -> String? {
+        let phrase = compact(text)
+        if phrase.range(of:#"从账户[^，。\n]{1,64}转[0-9.]+元?到账户"#,options:.regularExpression) != nil { return "转账" }
+        if phrase.range(of:#"(人民币|美元|港币|CNY|USD|HKD)换(人民币|美元|港币|CNY|USD|HKD)"#,options:[.regularExpression,.caseInsensitive]) != nil { return "兑换" }
+        return ["入金":"转入","出金":"转出","换汇":"兑换","手续费":"费用","股息":"分红"].first { text.contains($0.key) }?.value
+    }
     static func ledgerIntent(_ input: String) -> Kind? {
         if ["手记","待办","观点","复盘","提醒","分析","计划","解释","总结","查询"].contains(where:input.contains) { return nil }
         if input.contains("持仓") && input.contains("记录") && !["买入","卖出","买了","卖了","成交"].contains(where:input.contains) { return .holding }
-        if ["分红","股息","转账","转入","转出","利息","兑换","换汇","出金","入金","手续费"].contains(where:input.contains) { return .flow }
+        if flowCategory(input) != nil || ["分红","股息","转账","转入","转出","利息","兑换","换汇","出金","入金","手续费"].contains(where:input.contains) { return .flow }
         if ["成交","买入","卖出","买了","卖了","交易记录"].contains(where:input.contains)
             || AssistantEngine.tradeSide(input) != nil { return .trade }
         return nil
@@ -373,10 +379,10 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         func has(_ terms: [String]) -> Bool { terms.contains(where:text.contains) }
         if kind == .review && has(["我来总结","我要总结","我想总结"]) { return true }
         if has(["解释","为什么","查询","如何","总结","翻译","分析","查看","对比"]) && !has(["提取待办","整理成手记","保存为","记录为"]) { return false }
-        let write = has(["记录","记下","添加","创建","整理成","保存","录入","记账","识别","新增","新建","提取","拆解","写入","生成"])
+        let write = has(["建个","建一个","记一条","记个","记录","记下","添加","创建","整理成","保存","录入","记账","识别","新增","新建","提取","拆解","写入","生成"])
         switch kind {
         case .trade: return (!has(["待办","手记","复盘","文章"]) || has(["记录交易","记录成交","录入交易","添加交易","记录已成交交易"])) && (write || ledgerIntent(text) == .trade) && has(["交易","成交","买入","卖出","买了","卖了"]) && !has(["提取待办","查询交易","查交易","总结交易","删除交易"])
-        case .flow: return (!has(["待办","手记","复盘","文章"]) || has(["记录资金","记录分红","记录转入","记录转出"])) && (write || ledgerIntent(text) == .flow) && has(["资金","分红","股息","转账","转入","转出","利息","费用","兑换","换汇","出金","入金"]) && !has(["提取待办","查询","总结","解释","分析"])
+        case .flow: return (!has(["待办","手记","复盘","文章"]) || has(["记录资金","记录分红","记录转入","记录转出"])) && (write || ledgerIntent(text) == .flow) && (flowCategory(text) != nil || has(["资金","分红","股息","转账","转入","转出","利息","费用","兑换","换汇","出金","入金"])) && !has(["提取待办","查询","总结","解释","分析"])
         case .finish: return has(["完成"]) && !has(["查询","查看","总结","已完成"])
         case .delete: return has(["删除"]) && !has(["交易","查询","如何"])
         case .edit: return has(["改","调整","清空","更新"]) && !has(["查询","如何"])
@@ -384,13 +390,13 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         case .account: return write && has(["账户","账号"]) && !has(["交易","转账","持仓","利息","分红","费用","出金","入金"])
         case .alias: return has(["别名","叫作","叫做","简称"])
         case .shortcut: return has(["常用指令"]) && (write || has(["存成"]))
-        case .tracking: return has(["跟踪","追踪"]) && !has(["结束","取消"])
+        case .tracking: return has(["跟踪","追踪","跟进"]) && !has(["结束","取消"])
         case .area: return write && has(["区域","领域"])
         case .project: return write && has(["项目"])
         case .company, .etf: return write
         case .idea: return has(["想法","灵感","点子","创意"])
         case .task:
-            return has(["记得","别忘","提醒我"]) || write && (has(["待办","任务","拆解","提醒","计划"]) ||
+            return (has(["项目"]) && has(["想法"]) && has(["今天","明天","后天"]) && write) || has(["记得","别忘","提醒我"]) || write && (has(["待办","任务","拆解","提醒","计划"]) ||
                 (has(["添加","新建","创建"]) && !has(["交易","资金","手记","文章","分红","复盘","转入","转出","成交","费用","利息","转账","股息","买入","卖出"])))
         case .note: return write && has(["手记","笔记","观点"])
         case .article: return has(["收藏"]) || write && has(["文章"])
@@ -499,6 +505,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             if let old, unique {
                 card.id = old.id
                 card.selected = old.selected && old.target == card.target && (card.kind.financial || old.identity == card.identity)
+                card.draftDone = old.draftDone
                 card.keepOriginal = old.keepOriginal
                 card.createProject = old.createProject
                 card.original = old.original
@@ -575,8 +582,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 let evidence = rows.count == 1 ? rows[0] : candidates.count == 1 ? candidates[0] : ""
                 if prior == nil { card.original = evidence; card.external = !material.isEmpty }
                 else if !evidence.isEmpty && prior?.values != card.values { card.original += "\n追改 · " + evidence }
-                let synonyms = ["转入":"入金","转出":"出金","兑换":"换汇"]
-                let synonym = synonyms[card["类别"]].map { input.contains($0) } ?? false
+                let synonym = flowCategory(input) == card["类别"]
                 if card.kind == .flow, !synonym, let category = card["类别"].nonempty, category != prior?["类别"],
                    !input.contains(category) && !input.contains("资金") && !(category == "分红" && input.contains("股息")) {
                     throw ChaoXiError.invalid("资金类别与本轮指令不一致，请重新说明。")
@@ -597,7 +603,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                         card[key] = try options.resolveAlias(value,key:key == "标的" ? "标的别名" : "账户别名")
                     }
                 }
-                if card.kind == .trade && prior == nil && evidence.contains("今天") { card["日期"] = w.orderingDay.iso }
+                if [.trade,.holding,.flow].contains(card.kind) && prior == nil && evidence.contains("今天") { card["日期"] = w.orderingDay.iso }
                 if card.kind == .flow, let prior, ["账户","类别","标的","日期","币种","对方账户","转入币种"].contains(where:{ prior[$0] != card[$0] }) {
                     throw ChaoXiError.invalid("资金归属发生变化，请按新凭证单独录入。")
                 }
@@ -607,7 +613,14 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                     guard let raw = card[key].nonempty else { continue }
                     if prior?[key] == raw && prior?["类别"] == card["类别"] && prior?["币种"] == card["币种"] { continue }
                     let currency = card[key == "转入金额" ? "转入币种" : "币种"]
-                    let proof = key == "价格" && prior?["价格"] == "" && evidence.range(of:"^[0-9]+(\\.[0-9]+)?元?$",options:.regularExpression) != nil ? "每股" + evidence : evidence
+                    var proof = key == "价格" && prior?["价格"] == "" && evidence.range(of:"^[0-9]+(\\.[0-9]+)?元?$",options:.regularExpression) != nil ? "每股" + evidence : evidence
+                    if card.kind == .flow && card["类别"] == "兑换" {
+                        if key == "金额" { proof = proof.replacingOccurrences(of:"付出",with:"金额") }
+                        if key == "转入金额", proof.hasPrefix("到账") { proof = "转入金额" + proof.dropFirst(2) }
+                    }
+                    if card.kind == .flow && card["类别"] == "转账" && flowCategory(evidence) == "转账" {
+                        proof = proof.replacingOccurrences(of:"转\\s*(?=[0-9])",with:"转账",options:.regularExpression)
+                    }
                     guard let value = amount(key,proof,currency:currency,dividend:dividend),
                           let number = Double(raw), number.isFinite, number == Double(value) else {
                         card.values[key] = nil
