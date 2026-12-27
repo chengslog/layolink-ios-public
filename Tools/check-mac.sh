@@ -186,7 +186,9 @@ for i,state in enumerate(["-SignedOutPlan","-ExpiredPlan","-ConsentPlan","-Autho
 PY
 fi
 selection=(-parallel-testing-enabled NO)
-if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
+if [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
+  selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
+elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
   for test in testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done

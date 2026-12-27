@@ -7,7 +7,7 @@ on:
         required: true
         type: choice
         default: quick
-        options: [quick, package, regression, full, targeted, entries, scenes, upgrade]
+        options: [quick, package, regression, full, targeted, entries, scenes, upgrade, controls]
       intel:
         description: Use the standard Intel runner only if the default Mac pool is unavailable
         type: boolean
@@ -72,7 +72,7 @@ jobs:
       - run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
 
   scenes:
-    if: inputs.mode == 'scenes' && github.event.repository.visibility == 'public'
+    if: (inputs.mode == 'scenes' || inputs.mode == 'controls') && github.event.repository.visibility == 'public'
     runs-on: macos-26
     timeout-minutes: 22
     steps:
@@ -82,6 +82,7 @@ jobs:
       - name: Build and exercise assistant UI on a disposable simulator
         env:
           CHAOXI_UPDATE_REGRESSION: 'true'
+          CHAOXI_ENTRY_CONTROLS: ${{ inputs.mode == 'controls' && 'true' || 'false' }}
           CHAOXI_SKIP_PACKAGE: 'true'
         run: |
           python3 -B Tools/check-public.py

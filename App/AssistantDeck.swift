@@ -164,7 +164,10 @@ struct AssistantDeck: View {
                                 original:app.studio.material,external:true)]
                         }
                     }
-                    if !cards.isEmpty { deck.disabled(app.assistantBusy) }
+                    if !cards.isEmpty {
+                        Color.clear.frame(height:1).id("draft.start")
+                        deck.disabled(app.assistantBusy)
+                    }
                     if working {
                         HStack {
                             ProgressView("正在读取材料…")
@@ -177,10 +180,10 @@ struct AssistantDeck: View {
                     }
                     Color.clear.frame(height:1).id("thread.end")
                 }.frame(maxWidth:.infinity,alignment:.leading).disabled(app.assistantBusy)
-            }.cxID("assistant.thread").defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
-            .onChange(of:app.assistantBusy) { _,_ in proxy.scrollTo("thread.end",anchor:.bottom) }
+            }.cxID("assistant.thread").defaultScrollAnchor(cards.isEmpty ? .bottom : .top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+            .onChange(of:app.assistantBusy) { _,_ in proxy.scrollTo(cards.isEmpty ? "thread.end" : "draft.start",anchor:cards.isEmpty ? .bottom : .top) }
             .onChange(of:app.studio.material.isEmpty) { _, empty in if !empty { proxy.scrollTo("material",anchor:.center) } }
-            .onChange(of:app.assistantSession.count) { _,_ in proxy.scrollTo("thread.end",anchor:.bottom) }
+            .onChange(of:app.assistantSession.count) { _,_ in proxy.scrollTo(cards.isEmpty ? "thread.end" : "draft.start",anchor:cards.isEmpty ? .bottom : .top) }
             }
             // Keep the completion action reachable when the keyboard scrolls the card header away.
             if let id = edit, let editing = cards.first(where: { $0.id == id }) {
@@ -591,7 +594,7 @@ struct AssistantDeck: View {
             if cards.count > 1 {
                 Text("已选 \(selected.count) / \(cards.count)").cx(14,.semibold)
             } else if !app.priorCards.isEmpty { Text("已更新原卡").cx(13,.semibold) }
-            if cards.count > 1 { Button("丢弃",role:.destructive) { clear = true }.cx(12) }
+            if cards.count > 1 { Button("取消",role:.destructive) { clear = true }.cx(14).cxID("studio.cancel") }
             Spacer()
             if !app.priorCards.isEmpty {
                 Button("撤销修改") {
@@ -753,7 +756,7 @@ private struct StudioRow: View {
     @ViewBuilder private var actions: some View {
         if single {
             HStack(spacing:6) {
-                Button("取消",action:cancel).foregroundStyle(Color.muted).frame(minWidth:40,minHeight:40)
+                Button("取消",action:cancel).foregroundStyle(Color.muted).frame(minWidth:40,minHeight:40).cxID("studio.cancel")
                 Button(verb,action:accept).foregroundStyle(Color.action).fontWeight(.semibold)
                     .frame(minWidth:40,minHeight:40).cxID("studio.accept")
                     .disabled(disabled || !card.selected || card.question != nil || (card.needsCheck && !card.reviewed))

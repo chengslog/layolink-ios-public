@@ -948,6 +948,57 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(option.waitForExistence(timeout:5))
         option.tap()
     }
+    @MainActor func testEntryInteractions() throws {
+        let scenarios = ["待办","项目","区域","公司","ETF","交易","复盘","想法","文章","账户","持仓","分红","转账","兑换","转入","利息","手记","跟踪","多项","批量","别名","常用指令"]
+        for (index,name) in scenarios.enumerated() {
+            let app = XCUIApplication()
+            var row = ["类型":name,"标题":"测试项目","正文":"待核对的文字","周期":"日复盘","账户":"记录账户","日期":"2026-01-02","数量":"2","方向":"买入","成交状态":"已成交"]
+            if (11...15).contains(index) { row["类型"] = "资金"; row["类别"] = name }
+            var rows = [row]
+            if index == 18 || index == 19 {
+                rows = [["类型":"待办","标题":"任务一"],["类型":index == 18 ? "项目" : "待办","标题":"任务二"]]
+            }
+            let data = try JSONSerialization.data(withJSONObject:["reply":"核对","cards":rows])
+            let storage = UUID().uuidString
+            app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-ChaoXiScreens","-TestStorage",storage,"-CardLayoutTest",String(decoding:data,as:UTF8.self)]
+            if index%2 != 0 { app.launchArguments += ["-test.assistant." + storage,"深色"] }
+            if index%4 == 0 { app.launchArguments += ["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"] }
+            app.launch()
+            let cancel = find(app,"studio.cancel")
+            let save = find(app,"studio.accept")
+            XCTAssertGreaterThanOrEqual(cancel.frame.minX,0,name)
+            XCTAssertLessThanOrEqual(cancel.frame.maxX,app.frame.maxX+1,name)
+            if rows.count == 1 {
+                XCTAssertLessThanOrEqual(save.frame.maxX,app.frame.maxX+1,name)
+                XCTAssertLessThanOrEqual(cancel.frame.maxX,save.frame.minX+1,name)
+                XCTAssertEqual(save.label,index == 5 ? "记账" : index == 8 ? "收藏" : "添加")
+            } else {
+                let item = find(app,"studio.select.任务一")
+                item.tap()
+                XCTAssertEqual(item.label,"选择")
+                XCTAssertTrue(save.label.contains("1"))
+            }
+            if index == 2 { app.buttons["星星"].firstMatch.tap(); app.buttons["薄荷绿"].firstMatch.tap() }
+            if index == 8 { XCTAssertTrue(find(app,"studio.article.attach").exists) }
+            if [3,4,5,10].contains(index) { XCTAssertFalse(save.isEnabled); XCTAssertTrue(find(app,"studio.security.name").exists) }
+            if index == 0 {
+                let title = find(app,"task.title")
+                title.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+                title.typeText("A")
+                XCTAssertTrue((title.value as? String)?.contains("A") == true)
+            }
+            for _ in 0..<3 where !cancel.isHittable { app.swipeDown() }
+            XCTAssertTrue(cancel.isHittable,name)
+            cancel.tap()
+            let discard = app.buttons["丢弃"].firstMatch
+            XCTAssertTrue(discard.waitForExistence(timeout:4),name)
+            discard.tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout:5),name)
+            print("PASS ENTRY UI " + name)
+            app.terminate()
+        }
+    }
     @MainActor func testDailyServices() {
         let app = boot(extraArguments:["-ServiceFixture","-CompactFixture","-ThreadFixture",
                                        "-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"])
