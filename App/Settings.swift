@@ -359,26 +359,11 @@ struct PreferenceView: View {
         OptionGroup("叠应助手") {
             SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
             PrefToggle(
-                "Mic", Color.action, "本机语音输入", "本机识别普通话，需要麦克风和语音识别权限",
-                Binding(get: { speechEnabled }, set: voice)
-            ).thinLine()
-            PrefToggle(
                 "ai", .optionSlate, "保留助手会话", "关闭后清除对话与助手草稿",
                 Binding(
                     get: { app.prefs.keepChat },
                     set: { on in if on { app.change { $0.keepChat = true } } else { askHistory = true } })
-            ).thinLine()
-            SettingLink("Sparkles", Color.auxiliary, "打开助手", "输入文字、听写或连续对话") {
-                let request = app.chatRequiresUnlock ? app.beginAuthentication() : nil
-                Task {
-                    if let request {
-                        guard await app.authorizeFunds(request) else { return }
-                    }
-                    guard !app.chatRequiresUnlock, app.path.last == .settings else { return }
-                    app.assistantOpen = true
-                    app.voicePhase = .typing
-                }
-            }
+            )
         }
     }
     var dataAndPrivacySection: some View {

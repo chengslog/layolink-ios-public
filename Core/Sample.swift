@@ -94,6 +94,7 @@ struct GroupItem: Codable, Identifiable, Equatable {
     var order: Int
     var parentId: String?
     var areaId: String?
+    var assistantGlyph: String?
     var notes: String?
     var color: String?
     var status: String?
@@ -134,6 +135,8 @@ struct Company: Codable, Identifiable, Equatable {
     var currency: String
     var status: String
     var isETF: Bool { market.uppercased() == "ETF" || name.uppercased().contains("ETF") }
+    var assistantGroup: String?
+    var assistantMemo: String?
     var hidden: Bool?
     var createdAt: String?
     var endedAt: String?
@@ -231,6 +234,7 @@ struct Record: Codable, Identifiable, Equatable {
     var actualAmountCny: Double?
     var feeSource: String?
     var tradeFx: TradeFx?
+    var openingBalance: Bool?
     var layoAccount: String?
     var layoFillID: String?
     var layoFollowUpID: String?

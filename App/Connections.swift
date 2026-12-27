@@ -91,7 +91,6 @@ struct ServiceView: View {
     @State private var loaded = false
     @State private var remove = false
     @State private var probe: Task<Void,Never>?
-    @State private var general = false
     var unchanged: Bool { app.prefs.endpoint == endpoint.trimmed && !app.prefs.endpoint.isEmpty }
     private var provider: StudioOptions.Provider { app.studioOptions.provider }
     private var chooser: some View {
@@ -117,52 +116,35 @@ struct ServiceView: View {
     var body: some View {
         VStack(spacing:0) {
             HStack(spacing:4) {
-                if general {
-                    IconTap("left","返回助手服务",size:23) { general = false }.cxID("service.general.back")
-                } else if let onBack {
+                if let onBack {
                     IconTap("left","返回对话",size:23) { onBack() }.cxID("assistant.service.back")
                 } else { Back() }
-                Text(general ? "通用设置" : "助手服务").cx(17,.semibold).lineLimit(1)
+                Text("助手服务").cx(17,.semibold).lineLimit(1)
                     .minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
                 Spacer(minLength:2)
-                if !general { chooser }
+                chooser
             }.padding(.horizontal,6).frame(minHeight:44)
             ResultScroll(empty:nil,tail:42) {
                 VStack(alignment:.leading,spacing:16) {
-                    if general { AssistantGeneralSettings() }
-                    else {
-                        Button {
-                            cancelProbe()
-                            general = true
-                        } label: {
-                            HStack(spacing:10) {
-                                Mark("gear",18,.action)
-                                Text("通用设置").cx(15,.medium)
-                                Spacer()
-                                Text("语音、提醒与显示").cx(13).foregroundStyle(Color.muted)
-                                    .fixedSize(horizontal:false,vertical:true)
-                                Mark("ChevronRight",12,.muted)
-                            }.padding(.horizontal,14).frame(minHeight:48).contentShape(Rectangle())
-                        }.cxID("service.general")
-                        switch provider {
-                        case .local:
-                            AssistantSettingsCard("本机整理") {
-                                Text("在设备上拆分待办、整理文字和查询简报。").cx(15).cxID("service.local")
-                                Text("不联网。图片、文件和链接的内容分析需要选择联网服务。")
-                                    .cx(13).foregroundStyle(Color.muted)
-                            }
-                        case .plan: StudioSettings()
-                        case .compatible: compatible
+                    switch provider {
+                    case .local:
+                        AssistantSettingsCard("本机整理") {
+                            Text("在设备上拆分待办、整理文字和查询简报。").cx(15).cxID("service.local")
+                            Text("不联网。图片、文件和链接的内容分析需要选择联网服务。")
+                                .cx(13).foregroundStyle(Color.muted)
                         }
-                        if provider != .local {
-                            AssistantSettingsCard("对话") {
-                                PrefToggle("History",.optionSlate,"多轮上下文","仅追改时附当前服务的原卡，不发送历史和本机报告",Binding(
-                                    get:{ app.studioOptions.context },set:{ enabled in app.configureStudio { $0.context = enabled } }))
-                            }
+                    case .plan: StudioSettings()
+                    case .compatible: compatible
+                    }
+                    if provider != .local {
+                        AssistantSettingsCard("对话") {
+                            PrefToggle("History",.optionSlate,"多轮上下文","仅追改时附当前服务的原卡，不发送历史和本机报告",Binding(
+                                get:{ app.studioOptions.context },set:{ enabled in app.configureStudio { $0.context = enabled } }))
                         }
                     }
+                    AssistantGeneralSettings()
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.id(general ? "general" : provider.rawValue).scrollDismissesKeyboard(.interactively)
+            }.id(provider.rawValue).scrollDismissesKeyboard(.interactively)
         }.onAppear {
             if loaded { return }
             loaded = true
@@ -223,7 +205,7 @@ struct ServiceView: View {
         let profile = app.workspace.local.pairedID
         probe = Task { @MainActor in
             @MainActor func current() -> Bool {
-                !Task.isCancelled && provider == .compatible && !general && scope == app.studioOptions.audience &&
+                !Task.isCancelled && provider == .compatible && scope == app.studioOptions.audience &&
                     profile == app.workspace.local.pairedID && app.prefs.endpoint == saved.endpoint &&
                     app.prefs.chatModel == saved.chatModel && unchanged
             }

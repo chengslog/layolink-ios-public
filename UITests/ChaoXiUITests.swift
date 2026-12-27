@@ -982,8 +982,9 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.service")
         XCTAssertTrue(account.waitForExistence(timeout:4))
         XCTAssertEqual(auth.label,"已授权")
-        tap(app,"service.general")
+        XCTAssertFalse(app.buttons["service.general"].exists)
         let speech = find(app,"service.speech.help")
+        for _ in 0..<4 where !speech.isHittable { app.swipeUp(velocity:.slow) }
         XCTAssertTrue(speech.isHittable)
         XCTAssertTrue(find(app,"switch.每日简报提醒").exists)
         XCTAssertTrue(find(app,"service.permissions").exists)
@@ -995,7 +996,6 @@ final class ChaoXiUITests: XCTestCase {
         let dark = app.buttons["深色"].firstMatch
         XCTAssertTrue(dark.waitForExistence(timeout:4))
         dark.tap()
-        tap(app,"service.general.back")
         tap(app,"assistant.service.back")
         let input = find(app,"assistant.input")
         input.tap()

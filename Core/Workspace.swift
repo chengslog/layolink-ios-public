@@ -94,6 +94,7 @@ struct LocalEdits: Codable, Equatable {
     var metrics: [Study]?
     var fundsLog: [CashFlow]?
     var cashBaseline: CashBaseline?
+    var accountProfiles: [String:[String:String]]?
     var accountAnchors: [String:[String:AccountAnchor]]?
     var assistant: [AssistantMessage]?
     // Stored only in the recoverable file. In-memory copies use the joined representation.

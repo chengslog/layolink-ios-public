@@ -130,23 +130,28 @@ struct StudioSettings: View {
                 Button("仅清除此机的 ChatGPT 登录凭据") { confirmUnlink = true }
             } else {
                 account
-                if PlanSession.shared.usesLoopback {
-                    Text("本机回环登录，请在 5 分钟内完成。").cx(13).foregroundStyle(Color.muted).cxID("studio.local.registration")
+                let ready = status.hasSuffix(" · 已授权") || status.hasSuffix(" · 需刷新")
+                if ready {
+                    Button { run { _ = try await PlanSession.shared.token(force:true) } } label: {
+                        Label("刷新授权",systemImage:"arrow.clockwise").frame(maxWidth:.infinity,minHeight:32)
+                    }.buttonStyle(.borderedProminent).disabled(fixture).cxID("studio.refresh")
+                } else {
+                    Button { login() } label: {
+                        Text(PlanSession.shared.needsConsent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录")
+                            .frame(maxWidth:.infinity,minHeight:32)
+                    }.buttonStyle(.borderedProminent).cxID("studio.login").disabled(fixture)
+                    if PlanSession.shared.usesLoopback {
+                        Text("请在 5 分钟内完成本机回环登录。").cx(13).foregroundStyle(Color.muted).cxID("studio.local.registration")
+                    }
                 }
-                Button(PlanSession.shared.needsConsent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录") {
-                    login()
-                }.cxID("studio.login").disabled(fixture)
-                HStack {
-                    Button("刷新授权") {
-                        run { _ = try await PlanSession.shared.token(force:true) }
-                    }.disabled(fixture)
-                    Spacer()
-                    Button("连接测试") { run { try await fetchModels() } }.cxID("studio.probe")
-                }
+                Divider()
+                Button { run { try await fetchModels() } } label: {
+                    Label("连接测试",systemImage:"network").frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                }.foregroundStyle(Color.action).cxID("studio.probe").disabled(!ready)
                 if job != nil { ProgressView().cxID("studio.progress") }
                 if !feedback.isEmpty { Text(feedback).cx(13).cxID("studio.feedback") }
                 Divider()
-                Text("套餐模型").cx(13).foregroundStyle(Color.muted)
+                Label("套餐模型",systemImage:"cpu").font(.body)
                 Picker("套餐模型",selection:Binding(get:{ options.model },set:{ name in
                     if options.provider == .plan { app.configureStudio { $0.model = name } }
                 })) {
@@ -156,13 +161,17 @@ struct StudioSettings: View {
                     Text("自动 · 首个可用").tag("")
                     ForEach(models.indices,id:\.self) { i in Text(models[i].1).tag(models[i].0) }
                 }.labelsHidden().cxID("studio.model")
-                ViewThatFits(in:.horizontal) {
-                    HStack(spacing:20) { signOut; unlink }.fixedSize(horizontal:true,vertical:false)
-                    VStack(alignment:.leading,spacing:12) { signOut; unlink }
-                }.disabled(fixture)
-                Text("连接测试仅读取模型目录。仅解绑本机不会撤销远端授权。")
-                    .cx(13).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
-                    .cxID("studio.plan.help")
+                if status.contains(" · ") {
+                    DisclosureGroup("管理授权") {
+                        VStack(alignment:.leading,spacing:6) {
+                            signOut.foregroundStyle(Color.danger).frame(minHeight:44)
+                            Text("撤销远端授权，并清除此机凭据。").font(.footnote).foregroundStyle(.secondary)
+                            Divider()
+                            unlink.frame(minHeight:44)
+                            Text("只清除此机凭据，保留远端授权。").font(.footnote).foregroundStyle(.secondary)
+                        }.disabled(fixture).cxID("studio.plan.help")
+                    }.frame(minHeight:44)
+                }
             }
         }.cx(15).disabled(job != nil)
             .onAppear { refreshStatus() }

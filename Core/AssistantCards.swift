@@ -2,21 +2,31 @@ import Foundation
 
 struct AssistantCard: Codable, Equatable, Identifiable {
     enum Kind: String, CaseIterable, Codable {
+        case account = "账户", holding = "持仓", tracking = "跟踪", alias = "别名", shortcut = "常用指令"
         case project = "项目", area = "区域", company = "公司", etf = "ETF", idea = "想法"
         case task = "待办", edit = "修改", finish = "完成", delete = "删除"
         case removeTrade = "删除交易", trade = "交易", flow = "资金", note = "手记", review = "复盘", article = "文章"
         var taskAction: Bool { [.task,.edit,.finish,.delete].contains(self) }
-        var financial: Bool { self == .trade || self == .flow || self == .removeTrade }
+        var financial: Bool { self == .holding || self == .account || self == .trade || self == .flow || self == .removeTrade }
         var fields: [String] {
             switch self {
-            case .project, .area: return ["标题"]
-            case .company, .etf: return ["标题","代码"]
+            case .account: return ["标题","币种","账户类型"]
+            case .holding: return ["标的","数量","价格","账户","日期","市场","币种","汇率"]
+            case .tracking: return ["标题","标的","计划","关联待办"]
+            case .alias: return ["标题","项目"]
+            case .shortcut: return ["标题","指令内容"]
+            case .project: return ["标题","目标","区域","计划","阶段"]
+            case .area: return ["标题","图标","颜色","备注"]
+            case .review: return ["周期","正文","日期","标的","下一步","标题","跟踪待办"]
+            case .idea: return ["标题","正文","分类","项目","跟踪待办"]
+            case .article: return ["来源","标题","保存到","正文","跟踪待办"]
+            case .company, .etf: return ["标题","代码","归属","备注"]
             case .task, .edit: return (self == .edit ? ["原题"] : []) +
                 ["标题","备注","计划","截止","提醒","重复","清单","区域","项目","分组","标签"]
             case .finish, .delete: return ["原题"]
             case .trade, .removeTrade: return ["成交状态","方向","标的","市场","账户","成交编号","日期","币种","数量","价格","费用","汇率","理由"]
             case .flow: return ["类别","账户","标的","日期","币种","金额","对方账户","转入币种","转入金额","备注"]
-            default: return ["标题","正文","标的","来源","跟踪待办"]
+            default: return ["标题","正文","标的","日期","来源","跟踪待办"]
             }
         }
     }
@@ -105,7 +115,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             }
         }
     }
-    var securityCard: Bool { [.trade,.company,.etf].contains(kind) }
+    var securityCard: Bool { [.holding,.trade,.company,.etf].contains(kind) }
     private(set) var candidates: [Listing]?
     private(set) var chosen: Listing?
     private(set) var securityName: String?
@@ -120,7 +130,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         allowNewStock = nil
         selected = false
         reviewed = false
-        if kind != .trade {
+        if kind != .trade && kind != .holding {
             values["代码"] = nil
             values["标题"] = name.nonempty ?? code
         } else {
@@ -130,7 +140,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     private func accepts(_ listing: Listing) -> Bool {
         let m = listing.match
         guard securityCard, listing.valid, !searchTerm.isEmpty,
-              kind == .trade || (kind == .etf) == m.etf else { return false }
+              kind == .trade || kind == .holding || (kind == .etf) == m.etf else { return false }
         if let code = securityCode?.nonempty, m.code.uppercased() != code.uppercased() { return false }
         if let name = securityName?.nonempty {
             let term = Self.compact(name)
@@ -159,7 +169,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         guard candidates?.contains(item) == true, accepts(item) else { return }
         chosen = item
         allowNewStock = nil
-        if kind == .trade {
+        if kind == .trade || kind == .holding {
             self["标的"] = item.match.code
             self["市场"] = item.market
             self["币种"] = item.match.currency
@@ -172,7 +182,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     }
     var validSelection: Bool {
         guard let item = chosen, candidates?.contains(item) == true, accepts(item) else { return false }
-        if kind == .trade {
+        if kind == .trade || kind == .holding {
             return self["标的"] == item.match.code && self["市场"] == item.market && self["币种"] == item.match.currency
         }
         return self["标题"] == item.match.name && self["代码"] == item.match.code
@@ -183,10 +193,14 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         }
         let m = item.match
         try w.saveCompany(Company(id:UUID().uuidString,name:m.name,code:m.code,market:item.market,
-                                  currency:m.currency,status:"holding"))
+                                  currency:m.currency,status:"holding",assistantGroup:self["归属"].nonempty,assistantMemo:self["备注"].nonempty))
     }
     var question: String? {
         switch kind {
+        case .holding where self["价格"].nonempty == nil: return "实际每股成本是多少？"
+        case .holding where !validSelection || chosen?.localID == nil: return "请选择本机已有证券。"
+        case .shortcut where self["指令内容"].nonempty == nil: return "希望这句指令执行什么操作？"
+        case .alias where self["项目"].nonempty == nil: return "对应哪个项目？"
         case .trade where self["价格"].nonempty == nil: return "每股成交价是多少？只记账，不下单。"
         case .idea where self["正文"].nonempty == nil: return "具体想法是什么？可以接着说。"
         case .review where self["正文"].nonempty == nil: return "请继续说今天的操作和思考。"
@@ -212,6 +226,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         仅输出 JSON {"reply":"中文回答","cards":[{"类型":"待办","标题":"…"}]}。查询、总结、翻译、风险或问答仅回复，禁止声称已执行或下单。
         仅用户明确要求变更才返回完整草稿数组，修正时返回修正后的全数组，逐张原样带回“卡号”，新增不带卡号。明确清空已有待办字段时在“清空”列出字段名，用逗号分隔。所有值为字符串。字段 \(fields)。
         包含日期或时段和明确行动的日程陈述（如下午去取件、明天参加活动）、提醒、记得做某事均返回待办卡。计划填对应的日历日，时段保留在标题，无指定提醒时分不填提醒。回复不能声称已经创建或保存。创建项目和区域用各自独立类型。
+        期初持仓用持仓，价格只填用户提供的每股成本。创建账户填标题、币种和账户类型。跟踪的关联待办填生成待办或仅跟踪。别名标题填简称，常用指令标题填触发短语。入金用转入、出金用转出、换汇用兑换。多项请求每项单独出卡。
         添加证券区分公司与 ETF。公司只填原名及用户明示代码。ETF 标题用用户原文中的证券简称（含 ETF），代码、候选留空，客户端检索并让用户选择。
         已买卖只生成交易草稿，保留原始标的名称，不补代码和价格。缺成交价先问每股价格。用户要讲操作总结用复盘，灵感用想法，收藏用文章，优先使用分享内容。
         即使缺正文、链接或价格也返回相应部分卡，缺失字段留空并追问，不能用意向句充当正文。收到补充后保留原卡号和其余字段。信息够直接出卡。
@@ -245,7 +260,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     }
     static func ledgerIntent(_ input: String) -> Kind? {
         if ["手记","待办","观点","复盘","提醒","分析","计划","解释","总结","查询"].contains(where:input.contains) { return nil }
-        if ["分红","股息","转账","转入","转出","利息","兑换","出金","入金"].contains(where:input.contains) { return .flow }
+        if ["分红","股息","转账","转入","转出","利息","兑换","换汇","出金","入金","手续费"].contains(where:input.contains) { return .flow }
         if ["成交","买入","卖出","买了","卖了","交易记录"].contains(where:input.contains)
             || AssistantEngine.tradeSide(input) != nil { return .trade }
         return nil
@@ -355,10 +370,15 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         let write = has(["记录","记下","添加","创建","整理成","保存","录入","记账","识别","新增","新建","提取","拆解","写入","生成"])
         switch kind {
         case .trade: return (!has(["待办","手记","复盘","文章"]) || has(["记录交易","记录成交","录入交易","添加交易","记录已成交交易"])) && (write || ledgerIntent(text) == .trade) && has(["交易","成交","买入","卖出","买了","卖了"]) && !has(["提取待办","查询交易","查交易","总结交易","删除交易"])
-        case .flow: return (!has(["待办","手记","复盘","文章"]) || has(["记录资金","记录分红","记录转入","记录转出"])) && (write || ledgerIntent(text) == .flow) && has(["资金","分红","股息","转账","转入","转出","利息","费用","兑换","出金","入金"]) && !has(["提取待办","查询","总结","解释","分析"])
+        case .flow: return (!has(["待办","手记","复盘","文章"]) || has(["记录资金","记录分红","记录转入","记录转出"])) && (write || ledgerIntent(text) == .flow) && has(["资金","分红","股息","转账","转入","转出","利息","费用","兑换","换汇","出金","入金"]) && !has(["提取待办","查询","总结","解释","分析"])
         case .finish: return has(["完成"]) && !has(["查询","查看","总结","已完成"])
         case .delete: return has(["删除"]) && !has(["交易","查询","如何"])
         case .edit: return has(["改","调整","清空","更新"]) && !has(["查询","如何"])
+        case .holding: return write && has(["持仓"])
+        case .account: return write && has(["账户","账号"]) && !has(["交易","转账","持仓","利息","分红","费用","出金","入金"])
+        case .alias: return has(["别名","叫作","叫做","简称"])
+        case .shortcut: return has(["常用指令"]) && (write || has(["存成"]))
+        case .tracking: return has(["跟踪","追踪"]) && !has(["结束","取消"])
         case .area: return write && has(["区域","领域"])
         case .project: return write && has(["项目"])
         case .company, .etf: return write
@@ -504,6 +524,9 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 let explicit = !code.isEmpty && input.range(of:"(?<![A-Za-z0-9])" + escaped + "(?![A-Za-z0-9])",options:.regularExpression) != nil
                 card.prepareSecurity(name:input.contains(name) ? name : "",code:explicit ? code : "")
             }
+            if card.kind == .task, !card["项目"].isEmpty {
+                card["项目"] = try options.resolveAlias(card["项目"],key:"项目别名")
+            }
             if card.kind == .task && !unique && result.1.count == 1 && material.isEmpty && input.contains("明天") && !input.contains("后天") {
                 card["计划"] = DayBoundary.iso(DayBoundary.date(w.orderingDay.next))
                 if input.range(of:"[点时:：]",options:.regularExpression) == nil { card.values["提醒"] = nil }
@@ -540,14 +563,16 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 let evidence = rows.count == 1 ? rows[0] : candidates.count == 1 ? candidates[0] : ""
                 if prior == nil { card.original = evidence; card.external = !material.isEmpty }
                 else if !evidence.isEmpty && prior?.values != card.values { card.original += "\n追改 · " + evidence }
-                if card.kind == .flow, let category = card["类别"].nonempty, category != prior?["类别"],
+                let synonyms = ["转入":"入金","转出":"出金","兑换":"换汇"]
+                let synonym = synonyms[card["类别"]].map { input.contains($0) } ?? false
+                if card.kind == .flow, !synonym, let category = card["类别"].nonempty, category != prior?["类别"],
                    !input.contains(category) && !input.contains("资金") && !(category == "分红" && input.contains("股息")) {
                     throw ChaoXiError.invalid("资金类别与本轮指令不一致，请重新说明。")
                 }
                 for key in ["账户","对方账户","成交编号","币种","转入币种","标的","市场","日期","方向","成交状态","类别"] {
                     guard let value = card[key].nonempty, value != prior?[key] else { continue }
                     let inferredStatus = key == "成交状态" && value == "已成交" && ["买了","卖了"].contains(where:evidence.contains)
-                    let specified = key == "类别" && (input.contains(value) || (value == "分红" && input.contains("股息")))
+                    let specified = key == "类别" && (synonym || input.contains(value) || (value == "分红" && input.contains("股息")))
                     let isToken = ["账户","对方账户","成交编号","标的","市场"].contains(key)
                     let grounded = isToken ? mentions(value,in:evidence) : evidence.localizedCaseInsensitiveContains(value)
                     let side = key == "方向" && ((value == "买入" && evidence.contains("买了")) || (value == "卖出" && evidence.contains("卖了")))
@@ -601,7 +626,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                     }
                 }
             }
-            if card.kind == .trade && !unique {
+            if [.holding,.trade].contains(card.kind) && !unique {
                 let term = card["标的"]
                 card.prepareSecurity(name:term,code:"")
             }
@@ -779,8 +804,8 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 throw ChaoXiError.invalid("不能把未来日期记录为已发生。")
             }
             if let question = c.question { throw ChaoXiError.invalid(question) }
-            if c.kind == .project || c.kind == .area {
-                _ = try copy.addGroup(c.kind == .project ? .projects : .areas,name:try c["标题"].required("名称"))
+            if [.account,.alias,.shortcut,.holding,.project,.area].contains(c.kind) {
+                try c.saveEntry(in:&copy)
                 continue
             }
             if c.kind == .company || c.kind == .etf {
@@ -823,8 +848,24 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             var record = Record.new(c.kind == .review ? .reviews : c.kind == .article ? .articles : .ideas,company:owner)
             if c.kind == .article { record.publishedAt = day.iso } else { record.date = day.iso }
             record.layoAssistant = true
-            record.title = try c["标题"].required("标题")
+            if let stamp = c["日期"].nonempty {
+                _ = try DayBoundary(iso:stamp)
+                record.date = stamp
+            }
+            let fallback = c["正文"].nonempty ?? c["来源"]
+            record.title = try (c["标题"].nonempty ?? String(fallback.prefix(36))).required("标题")
             record.body = (c.keepOriginal ? c.originalLabel + "\n" + c.original + "\n\n" : "") + "助手整理\n" + c["正文"]
+            for key in ["周期","下一步","分类","项目","保存到","计划","关联待办"] {
+                if let value = c[key].nonempty { record.body = (record.body ?? "") + "\n" + key + " · " + value }
+            }
+            if c.kind == .tracking {
+                guard DayBoundary.stamp(c["计划"]) != nil, owner != nil, ["生成待办","仅跟踪"].contains(c["关联待办"]) else {
+                    throw ChaoXiError.invalid("请核对跟踪日期、标的及关联待办。")
+                }
+                if c["关联待办"] == "生成待办" {
+                    record.layoFollowUpID = try Self(kind:.task,values:["标题":c["标题"],"计划":c["计划"]]).saveTask(in:&copy,day:day)
+                }
+            }
             if let url = c["来源"].nonempty { record.url = try HTTPSClient.address(url,allowQuery:true).absoluteString }
             guard !copy.allRecords.contains(where: { $0.title == record.title && $0.body == record.body }) else {
                 throw ChaoXiError.invalid("这篇手记已存在。")
@@ -835,5 +876,74 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             try copy.saveRecord(record)
         }
         w = copy
+    }
+}
+
+extension AssistantCard {
+    private func saveEntry(in w: inout Workspace) throws {
+        if kind == .holding {
+            guard validSelection, let id = chosen?.localID, !w.allRecords.contains(where:{ $0.isTrade && $0.stockId == id && $0.tradingAccount == self["账户"] }) else {
+                throw ChaoXiError.invalid("请选择本机证券，已有交易的账户不能重复录入期初持仓。")
+            }
+            var opening = self
+            opening["方向"] = "买入"
+            opening["成交状态"] = "已成交"
+            opening["费用"] = "0"
+            var row = try opening.trade(in:w)
+            row.openingBalance = true
+            row.body = "期初持仓 · 含费成本，不扣现金"
+            try w.saveRecord(row)
+            return
+        }
+        let name = try self["标题"].required("名称")
+        switch kind {
+        case .account:
+            guard let key = try LedgerAccount.checked(name), !w.ledgerAccounts.contains(key),
+                  w.exchange(self["币种"]) != nil, ["证券","现金","基金"].contains(self["账户类型"]) else {
+                throw ChaoXiError.invalid("请确认账户名称不重复、类型及记账币种有效。")
+            }
+            var profiles = w.local.accountProfiles ?? [:]
+            profiles[key] = ["币种":self["币种"],"账户类型":self["账户类型"]]
+            w.local.accountProfiles = profiles
+        case .alias,.shortcut:
+            var options = w.local.optionsValue.studio ?? StudioOptions()
+            let alias = kind == .alias
+            let key = alias ? "项目别名" : "指令 · " + name
+            let value = try self[alias ? "项目" : "指令内容"].required("内容",limit:600)
+            if alias {
+                guard w.groups(.projects).filter({ $0.name == value }).count == 1,
+                      (name + value).rangeOfCharacter(from:CharacterSet(charactersIn:"=;；\n")) == nil,
+                      try options.resolveAlias(name,key:key) == name, name != value else {
+                    throw ChaoXiError.invalid("请选定唯一项目并使用未占用的别名。")
+                }
+                options.preferences[key] = [options.preferences[key],name + "=" + value].compactMap { $0 }.joined(separator:"；")
+            } else {
+                guard options.preferences[key] == nil, value != name else { throw ChaoXiError.invalid("请更换指令短语。") }
+                options.preferences[key] = value
+            }
+            w.local.optionsValue.studio = options
+        default:
+            let dir: Directory = kind == .area ? .areas : .projects
+            guard !w.groups(dir).contains(where:{ $0.name == name }) else { throw ChaoXiError.invalid("已有同名项目或区域。") }
+            let id = try w.addGroup(dir,name:name)
+            guard var group = w.group(dir,id:id) else { throw ChaoXiError.invalid("无法建立分组。") }
+            group.notes = self["备注"].nonempty
+            if kind == .area {
+                group.assistantGlyph = self["图标"].nonempty
+                group.color = ["雾蓝":"#567DC4","薄荷绿":"#309782","琥珀":"#C48A2D","紫罗兰":"#8D6BC6"][self["颜色"]]
+            } else {
+                if let area = self["区域"].nonempty, area != "未分类" {
+                    let hits = w.groups(.areas).filter { $0.name == area }
+                    guard hits.count == 1 else { throw ChaoXiError.invalid("请选择已有区域。") }
+                    group.areaId = hits[0].id
+                }
+                if let goal = self["目标"].nonempty { group.goal = .init(title:goal,stages:[]) }
+                if let plan = self["计划"].nonempty { group.deadline = try DayBoundary(iso:plan).start }
+            }
+            try w.saveGroup(dir,group)
+            for stage in self["阶段"].components(separatedBy:CharacterSet(charactersIn:"，、,")).compactMap({ $0.nonempty }) {
+                _ = try w.heading(id,name:stage)
+            }
+        }
     }
 }

@@ -47,7 +47,7 @@ struct AccountStatement {
 }
 extension Workspace {
     var ledgerAccounts: [String] {
-        Set(allRecords.filter(\.isTrade).map(\.tradingAccount) +
+        Set((local.accountProfiles ?? [:]).keys).union(allRecords.filter(\.isTrade).map(\.tradingAccount) +
             (local.fundsLog ?? []).map { $0.account?.nonempty ?? LedgerAccount.legacy }
             + (local.accountAnchors ?? [:]).keys.map { $0 }).sorted()
     }
@@ -64,7 +64,7 @@ extension Workspace {
             result.marketCNY = Position.sum(result.marketCNY,p.marketCNY)
             result.realizedCNY = Position.sum(result.realizedCNY,p.realizedCNY)
             result.costCNY = Position.sum(result.costCNY,p.costCNY)
-            for row in trades {
+            for row in trades where row.openingBalance != true {
                 let money = try row.amounts(currency:company.currency)
                 guard !row.isPending, let fee = row.fees else { result.pending += 1; continue }
                 let sign = row.type == "buy" ? -1.0 : 1.0
