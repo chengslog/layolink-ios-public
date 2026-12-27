@@ -37,7 +37,9 @@ struct StudioSettings: View {
     private func refreshStatus() {
         #if DEBUG && targetEnvironment(simulator)
         if fixture {
-            status = "sample-long-account-for-layout-checks@example.invalid · 已授权"
+            let args = ProcessInfo.processInfo.arguments
+            let suffix = args.contains("-ExpiredPlan") ? "需刷新" : args.contains("-ConsentPlan") ? "未授权套餐" : "已授权"
+            status = args.contains("-SignedOutPlan") ? "未登录" : "sample-long-account-for-layout-checks@example.invalid · " + suffix
             return
         }
         #endif
@@ -137,7 +139,7 @@ struct StudioSettings: View {
                     }.buttonStyle(.borderedProminent).disabled(fixture).cxID("studio.refresh")
                 } else {
                     Button { login() } label: {
-                        Text(PlanSession.shared.needsConsent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录")
+                        Text(status.hasSuffix(" · 未授权套餐") ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录")
                             .frame(maxWidth:.infinity,minHeight:32)
                     }.buttonStyle(.borderedProminent).cxID("studio.login").disabled(fixture)
                     if PlanSession.shared.usesLoopback {
@@ -258,10 +260,10 @@ struct AssistantGeneralSettings: View {
                     }
                 }
                 Picker("偏好",selection:$key) {
-                    ForEach(["账户别名","标的别名","项目","标签","提醒","费用","风格","自定义指令"],id:\.self) { Text($0).tag($0) }
+                    ForEach((["账户别名","标的别名","项目别名","项目","标签","提醒","费用","风格","自定义指令"] + options.preferences.keys.filter { $0.hasPrefix("指令 · ") }.sorted()),id:\.self) { Text($0).tag($0) }
                 }
                 if key.hasSuffix("别名") {
-                    Text("用 别名=账户名 或 别名=标的代码，多组用分号隔开。历史数据不会自动改名。").cx(13)
+                    Text("输入 别名=账户名、项目名或标的代码，多组用分号隔开。历史数据不会自动改名。").cx(13)
                 }
                 TextField("输入偏好，不填密钥或账户号码",text:$value,axis:.vertical)
                 Button("保存偏好") {

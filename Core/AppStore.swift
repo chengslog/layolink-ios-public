@@ -388,6 +388,7 @@ final class AppStore {
                 }
                 if args.contains("-ServiceFixture") {
                     configureStudio { $0.provider = .plan; $0.model = "sample-model" }
+                    if args.contains("-ShowServiceTest") { path = [.service] }
                     change { $0.endpoint = "https://example.invalid/v1"; $0.chatModel = "sample-compatible" }
                 }
                 if args.contains("-DailyFixture") {

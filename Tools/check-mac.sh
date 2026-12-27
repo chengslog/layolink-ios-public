@@ -176,6 +176,13 @@ for i,name in enumerate(cases):
     time.sleep(2.4)
     sim("io",sys.argv[1],"screenshot",str(folder/("%02d.png"%i)))
     sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
+for i,state in enumerate(["-SignedOutPlan","-ExpiredPlan","-ConsentPlan","-AuthorizedPlan"]):
+    args=["-ChaoXiScreens","-TestStorage",str(uuid.uuid4()),"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-ServiceFixture","-ShowServiceTest",state]
+    if i==3: args+=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
+    sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
+    time.sleep(2.4)
+    sim("io",sys.argv[1],"screenshot",str(folder/("service%d.png"%i)))
+    sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
 PY
 fi
 selection=(-parallel-testing-enabled NO)

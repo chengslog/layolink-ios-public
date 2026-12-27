@@ -36,6 +36,7 @@ struct AssistantDeck: View {
     @State private var lastSave: SavedEntries?
     @State private var reediting: AssistantCard?
     @State private var updating = false
+    @State private var articleTarget: UUID?
     @State private var file = false
     @State private var photo: PhotosPickerItem?
     @State private var edit: UUID?
@@ -243,8 +244,10 @@ struct AssistantDeck: View {
         .sheet(isPresented:$file) {
             AssistantDocumentPicker { url in
                 file = false
+                let target = articleTarget
+                articleTarget = nil
                 guard let url else { return }
-                load {
+                load(article:target) {
                     let properties = try url.resourceValues(forKeys:[.fileSizeKey,.contentTypeKey,.isRegularFileKey])
                     guard properties.isRegularFile == true, let size = properties.fileSize, size <= 10_000_000 else {
                         throw ChaoXiError.invalid("请选择不超过 10 MB 的文件。")
@@ -436,7 +439,7 @@ struct AssistantDeck: View {
         readID = nil
         working = false
     }
-    private func load(source:String = "", _ operation: @escaping @Sendable () async throws -> (String,Data?)) {
+    private func load(source:String = "", article:UUID? = nil, _ operation: @escaping @Sendable () async throws -> (String,Data?)) {
         guard !working, app.assistantOpen, !app.assistantBusy else { return }
         let generation = UUID()
         app.studioGeneration = generation
@@ -461,6 +464,17 @@ struct AssistantDeck: View {
                   app.assistantOpen, before == app.studio, !app.assistantBusy else { return }
             do {
                 let (text,image) = try result.get()
+                if let article {
+                    guard let index = app.studio.cards.firstIndex(where:{ $0.kind == .article && $0.id == article }) else { return }
+                    app.priorCards = app.studio.cards
+                    app.studio.cards[index]["正文"] = text
+                    app.studio.cards[index]["来源"] = ""
+                    app.studio.cards[index].external = true
+                    app.studio.cards[index].original = text
+                    app.studio.cards[index].keepOriginal = false
+                    if app.prefs.keepChat { app.stash(app.studio,key:"studio") }
+                    return
+                }
                 app.studio.parkCurrent()
                 app.studio = app.studio.remaining
                 app.remoteCardIDs = []
@@ -495,7 +509,7 @@ struct AssistantDeck: View {
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 attachment("拍照","camera","assistant.camera") { attachments = false; camera = true }
             }
-            attachment("文件","doc","assistant.document") { file = true }
+            attachment("文件","doc","assistant.document") { articleTarget = nil; file = true }
             attachment("链接","link","assistant.link") {
                 address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
                 link = true
@@ -632,7 +646,7 @@ struct AssistantDeck: View {
                     })
                 StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit,
                           disabled:working || !app.assistantInput.isEmpty || page > 0,
-                          cancel:{ clear = true },accept:{ confirmationCards = selected; confirm = true })
+                          cancel:{ clear = true },accept:{ confirmationCards = selected; confirm = true },attach:{ articleTarget = card.id; file = true })
             }
         }
     }
@@ -689,8 +703,11 @@ private struct StudioRow: View {
     let disabled: Bool
     let cancel: () -> Void
     let accept: () -> Void
+    var attach: (() -> Void)? = nil
     @FocusState private var taskFocus: TaskField?
     @State private var active = ""
+    @State private var dateKey = ""
+    @State private var chosenDate = Date()
     @Environment(\.dynamicTypeSize) private var size
     private var large: Bool { size.isAccessibilitySize }
     private var single: Bool { app.studio.cards.count <= 1 }
@@ -828,25 +845,74 @@ private struct StudioRow: View {
         if key == "正文" { return ["投资复盘":"复盘内容","文章收藏":"摘录","想法":"想法原文"][heading] ?? key }
         return key
     }
+    private func prompt(_ key:String) -> String {
+        if key == "来源" { return "粘贴文章链接" }
+        if key == "正文" {
+            switch card.kind {
+            case .review: return "记录今天的操作和判断…"
+            case .idea: return "写下刚刚的想法…"
+            case .article: return "添加摘录或批注…"
+            default: return "写下研究笔记…"
+            }
+        }
+        if key == "标题" && card.kind == .article { return "可以留空" }
+        if key == "提醒" { return "yyyy-MM-dd HH:mm" }
+        return choicesPrompt(key)
+    }
+    private func choicesPrompt(_ key:String) -> String {
+        if !options(key).isEmpty { return "请选择" }
+        return ["目标","备注","下一步","成交编号","理由","阶段","跟踪待办"].contains(key) ? "可选" : "请输入"
+    }
     private func number(_ key:String) -> some View {
         VStack(alignment:.leading,spacing:6) {
             Text(label(key)).font(.footnote).foregroundStyle(Color.muted)
-            TextField("待补充",text:value(key)).font(.body).keyboardType(.decimalPad).cxID("studio.field." + key)
+            HStack(spacing:4) {
+                TextField("待补充",text:value(key)).font(.body).keyboardType(.decimalPad).cxID("studio.field." + key)
+                Text(key == "数量" ? "股" : card["币种"]).font(.caption).foregroundStyle(Color.muted)
+            }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,8).thinLine()
     }
     @ViewBuilder private func field(_ key:String) -> some View {
         let choices = options(key)
-        let icon = ["来源":"paperclip","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"textformat","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
+        let icon = ["来源":"link","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"textformat","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
         let memo = ["正文","指令内容","目标"].contains(key)
         let layout = large || memo ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
         layout {
-            Label(label(key),systemImage:icon).font(.subheadline).foregroundStyle(Color.muted).fixedSize(horizontal:true,vertical:false)
+            if !(memo && key != "目标") {
+                HStack(alignment:.firstTextBaseline,spacing:9) {
+                    Image(systemName:icon).frame(width:19)
+                    Text(label(key))
+                }.font(.subheadline).foregroundStyle(Color.muted).fixedSize(horizontal:true,vertical:false)
+            }
             if card.kind == .removeTrade { Text(card[key]) }
             else if ["方向","成交状态","周期","关联待办"].contains(key) && !large {
                 Picker(label(key),selection:value(key)) {
                     if !choices.contains(card[key]) { Text("请选择").tag(card[key]) }
                     ForEach(choices,id:\.self) { Text($0).tag($0) }
                 }.pickerStyle(.segmented)
+            } else if key == "图标" {
+                HStack(spacing:4) {
+                    ForEach(choices.indices,id:\.self) { i in
+                        Button { card[key] = choices[i] } label: {
+                            Image(systemName:["house","briefcase","book","star"][i])
+                                .foregroundStyle(card[key] == choices[i] ? tone : Color.muted)
+                                .frame(width:34,height:36)
+                                .background(card[key] == choices[i] ? tone.opacity(0.12) : Color.clear,in:RoundedRectangle(cornerRadius:9))
+                        }.accessibilityLabel(choices[i])
+                    }
+                }
+            } else if ["日期","计划","截止"].contains(key) {
+                Button {
+                    chosenDate = DayBoundary.date(DayBoundary.stamp(card[key]) ?? app.day.start)
+                    dateKey = key
+                } label: {
+                    HStack {
+                        Spacer(minLength:0)
+                        Text(card[key] == app.day.iso ? "今天 · " + card[key] : (card[key].nonempty ?? "未设置"))
+                            .foregroundStyle(card[key].isEmpty ? Color.muted : Color.ink)
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(Color.muted)
+                    }.frame(minHeight:36)
+                }.cxID("studio.field." + key)
             } else if key == "颜色" {
                 HStack(spacing:8) {
                     ForEach(choices.indices,id:\.self) { i in
@@ -857,9 +923,13 @@ private struct StudioRow: View {
                     }
                 }
             } else {
-                TextField(["计划","日期","截止"].contains(key) ? "yyyy-MM-dd" : label(key),text:value(key),axis:.vertical)
-                    .font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo ? .leading : .trailing)
+                TextField(prompt(key),text:value(key),axis:.vertical)
+                    .accessibilityLabel(label(key)).font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo ? .leading : .trailing)
                     .cxID("studio.field." + key)
+                if key == "来源", card.kind == .article, let attach {
+                    Button(action:attach) { Image(systemName:"paperclip").foregroundStyle(Color.action).frame(width:38,height:40) }
+                        .accessibilityLabel("选择附件").cxID("studio.article.attach")
+                }
                 if !choices.isEmpty {
                     Menu { ForEach(choices,id:\.self) { option in Button(option) { value(key).wrappedValue = option } } }
                     label: { Image(systemName:"chevron.up.chevron.down").frame(width:28,height:36) }.accessibilityLabel("选择" + key)
@@ -990,7 +1060,23 @@ private struct StudioRow: View {
             if card.needsCheck {
                 Toggle("已核对这项" + card.kind.rawValue,isOn:$card.reviewed).cxID("studio.review." + card.kind.rawValue)
             }
-        }.padding(13).plate(16)
+        }.padding(.horizontal,card.kind == .task ? 3 : 14).padding(.vertical,10).plate(19)
+            .sheet(isPresented:Binding(get:{ !dateKey.isEmpty },set:{ if !$0 { dateKey = "" } })) {
+                NavigationStack {
+                    DatePicker(dateKey,selection:$chosenDate,displayedComponents:.date)
+                        .datePickerStyle(.graphical).environment(\.timeZone,DayBoundary.calendar.timeZone)
+                        .navigationTitle(dateKey).navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement:.cancellationAction) { Button("取消") { dateKey = "" } }
+                            ToolbarItem(placement:.confirmationAction) {
+                                Button("完成") { if !dateKey.isEmpty { card[dateKey] = DayBoundary.iso(chosenDate) }; dateKey = "" }
+                            }
+                            ToolbarItem(placement:.bottomBar) {
+                                Button("清除日期") { if !dateKey.isEmpty { card[dateKey] = "" }; dateKey = "" }
+                            }
+                        }
+                }.presentationDetents([.medium,.large])
+            }
     }
 }
 

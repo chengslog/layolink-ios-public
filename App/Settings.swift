@@ -354,7 +354,6 @@ struct PreferenceView: View {
             SettingLink("bag", .optionBlue, "公司管理", "结束或恢复跟踪") { app.go(.tracking) }
         }
     }
-    private var speechEnabled: Bool { app.prefs.useSpeech && VoiceInput.granted }
     var assistantSection: some View {
         OptionGroup("叠应助手") {
             SettingLink("ai", .optionViolet, "助手服务", "待办与投资共用会话") { app.go(.service) }.thinLine()
@@ -371,19 +370,6 @@ struct PreferenceView: View {
             SettingLink("gear", .optionSlate, "同步与数据", "连接 NAS 同步服务、离线文件与备份") { app.go(.transfer) }.thinLine()
             SettingLink("lock", .optionSlate, "验证方式", "面容 ID、设备密码与隐私遮罩") { app.go(.privacy) }.thinLine()
             SettingLink("History", .optionOrange, "最近删除", "恢复本机移除的待办和投资记录") { app.go(.recycle) }
-        }
-    }
-    func voice(_ on: Bool) {
-        if !on {
-            app.change { $0.useSpeech = false }
-            return
-        }
-        Task {
-            if await VoiceInput.authorize() {
-                app.change { $0.useSpeech = true }
-            } else {
-                app.message = "请在系统设置中开启语音识别和麦克风权限，并确认已下载本机普通话识别资源。"
-            }
         }
     }
     func setAlerts(_ on: Bool) {
