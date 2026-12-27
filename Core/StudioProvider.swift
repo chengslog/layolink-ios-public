@@ -60,10 +60,35 @@ enum StudioProvider {
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         if let token = key.nonempty { request.setValue("Bearer " + token,forHTTPHeaderField:"Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject:[
-            "model":try preferences.chatModel.required("模型"),
+            "model":try preferences.chatModel.required("模型"),"stream":true,
             "messages":[["role":"system","content":AssistantCard.instructions],["role":"user","content":prompt]]
         ] as [String:Any])
         return request
+    }
+    struct ChatStream {
+        private(set) var text = ""
+        private var size = 0
+        private var stopped = false
+        mutating func consume(_ line:String) throws -> String? {
+            size += line.utf8.count
+            guard size <= 2_000_000 else { throw ChaoXiError.invalid("模型回复过长。") }
+            guard line.hasPrefix("data:") else { return nil }
+            let payload = String(line.dropFirst(5)).trimmed
+            if payload == "[DONE]" {
+                guard stopped, let value = text.nonempty else { throw URLError(.networkConnectionLost) }
+                return value
+            }
+            guard let object = try JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:Any],
+                  let choices = object["choices"] as? [[String:Any]] else { throw URLError(.cannotParseResponse) }
+            guard let row = choices.first(where:{ ($0["index"] as? Int ?? 0) == 0 }) else { return nil }
+            guard !stopped else { throw URLError(.cannotParseResponse) }
+            if let delta = row["delta"] as? [String:Any], let content = delta["content"] as? String { text += content }
+            if let finish = row["finish_reason"] as? String {
+                guard finish == "stop" else { throw ChaoXiError.invalid("回复中断，请重试。") }
+                stopped = true
+            }
+            return nil
+        }
     }
     static func reply(_ response: HTTPResult) throws -> String {
         let root = try JSONSerialization.jsonObject(with:response.checked()) as? [String:Any]

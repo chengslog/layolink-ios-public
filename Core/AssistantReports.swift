@@ -279,6 +279,7 @@ extension AppStore {
         studioFailure = reason
     }
     func isolateStudio() {
+        failedText = ""
         studioGeneration = UUID()
         remoteCardIDs = []
         explicitRevision = false
@@ -349,12 +350,15 @@ extension AppStore {
             default: return "添加"
             }
         }
-        let receipts = selected.map { AssistantMessage(role:"receipt",text:"已" + action($0) + " · " + $0.confirmationText,context:$0.id.uuidString) }
+        let receipts = selected.map { card in
+            let detail = card.kind == .edit ? "待办 · " + (card["标题"].nonempty ?? card["原题"]) : card.confirmationText
+            return AssistantMessage(role:"receipt",text:"已" + action(card) + " · " + detail,context:card.id.uuidString)
+        }
         var history = Array((assistantSession + receipts).suffix(80))
         let keep = prefs.keepChat
         let summary = selected.map { $0.kind.rawValue }.joined(separator:"、")
         let operation = selected.count == 1 ? action(selected[0]) : "保存"
-        let result = selected.count == 1 ? "已" + operation + selected[0].kind.rawValue : "已保存 \(selected.count) 项"
+        let result = selected.count == 1 ? "已" + operation + (selected[0].kind.taskAction ? "待办" : selected[0].kind.rawValue) : "已保存 \(selected.count) 项"
         guard perform(result, { book in
             try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears,allowing:duplicates) { cardID, rowID in
                 if let index = history.lastIndex(where:{ $0.context == cardID.uuidString }) {

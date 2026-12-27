@@ -492,6 +492,27 @@ extension AppStore {
             precondition(!stream.visibleText.contains("{") && !stream.visibleText.contains("cards"))
         }
         precondition(stream.visibleText == "你好，图书馆")
+        var compatibleStream = StudioProvider.ChatStream()
+        _ = try compatibleStream.consume(#"data: {"choices":[{"delta":{"content":"你好"}}]}"#)
+        _ = try compatibleStream.consume(#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#)
+        let finalText = try compatibleStream.consume("data: [DONE]")
+        precondition(finalText == "你好")
+        var incomplete = StudioProvider.ChatStream()
+        do { _ = try incomplete.consume("data: [DONE]"); preconditionFailure("accepted incomplete response") } catch {}
+        let originalTask = probe.workspace.allTasks.first { $0.id == conflict.row.id }!
+        var edit = AssistantCard(kind:.edit,values:["原题":originalTask.title,"标题":"上午到阅览室"])
+        edit.selected = true
+        edit.reviewed = true
+        edit.target = originalTask
+        probe.studio.cards = [edit]
+        probe.acceptCards()
+        precondition(probe.workspace.task(originalTask.id)?.title == "上午到阅览室")
+        precondition(probe.assistantSession.last?.text.hasPrefix("已修改 · 待办") == true)
+        edit.id = UUID()
+        probe.studio.cards = [edit]
+        probe.acceptCards()
+        precondition(probe.message?.contains("修改失败") == true && probe.studio.cards == [edit])
+        print("PASS 47 chat completions SSE, saved edit identity, stale update failure")
         print("PASS 47 dates, periods, self, completion, duplicate override, retry, no reentry, editing during send, model and stream")
         let dailyPhrase = "今天下午去图书馆"
         let dailyCount = daily.workspace.allTasks.count

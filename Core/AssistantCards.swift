@@ -732,6 +732,13 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         }
         return [title,date ?? (item.someday == true ? "某天" : ""),period]
     }
+    static func match(for item:TodoItem,in workspace:Workspace) -> TaskMatch? {
+        guard !item.done, item.title.nonempty != nil else { return nil }
+        let key = scheduleKey(item)
+        return workspace.allTasks.first(where:{
+            $0.parentId == nil && !$0.done && $0.id != item.id && scheduleKey($0) == key
+        }).map { TaskMatch(row:$0) }
+    }
     func duplicate(in workspace:Workspace, day:DayBoundary) -> TaskMatch? {
         guard kind == .task || kind == .edit else { return nil }
         var snapshot = workspace
@@ -777,10 +784,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             d.item.reminder = DayBoundary.timestamp(date)
             d.item.someday = false
         }
-        let key = Self.scheduleKey(d.item)
-        if !d.item.done, let row = w.allTasks.first(where:{
-            $0.parentId == nil && !$0.done && $0.id != d.id && Self.scheduleKey($0) == key
-        }), row != allowedRow { throw TaskMatch(row:row) }
+        if let collision = Self.match(for:d.item,in:w), collision.row != allowedRow { throw collision }
         if let rule = self["重复"].nonempty {
             guard let key = Workspace.recurrenceNames.first(where: { $0.value == rule })?.key else {
                 throw ChaoXiError.invalid("请核对重复规则。")

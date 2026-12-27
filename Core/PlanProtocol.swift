@@ -31,8 +31,9 @@ enum PlanProtocol {
         private var finishedText = ""
         private var size = 0
         // Publish only a leading reply string, never the cards or an incomplete escape.
-        var visibleText: String {
-            let text = String((finishedText.isEmpty ? output : finishedText).prefix(12000)).trimmed
+        var visibleText: String { Self.visible(finishedText.isEmpty ? output : finishedText) }
+        static func visible(_ raw:String) -> String {
+            let text = String(raw.prefix(12000)).trimmed
             guard !text.isEmpty, !text.hasPrefix("\u{60}"), !text.hasPrefix("[") else { return "" }
             if !text.contains("{") { return text }
             guard let start = text.range(of:#"^\{\s*"reply"\s*:\s*""#,options:.regularExpression) else { return "" }

@@ -85,6 +85,10 @@ struct StudioSettings: View {
         let rows = try await PlanSession.shared.models()
         guard current(scope,profile) else { return }
         models = rows
+        if !options.model.isEmpty && !rows.contains(where:{ $0.0 == options.model }) {
+            feedback = "先前选择的模型当前不可用，请重新选择或切回自动。"
+            return
+        }
         feedback = "已读取 \(rows.count) 个可用模型"
     }
     private func login() {
@@ -94,7 +98,7 @@ struct StudioSettings: View {
             app.isolateStudio()
             try await PlanSession.shared.login()
             guard current(scope,profile) else { return }
-            app.configureStudio { $0.audience = UUID(); $0.model = "" }
+            app.configureStudio { $0.audience = UUID() }
             models = []
             refreshStatus()
             do { try await fetchModels() }

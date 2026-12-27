@@ -302,7 +302,7 @@ struct AssistantDeck: View {
         .onChange(of:cards.map(\.id)) { _,_ in page = 0; edit = nil }
         .alert("已有相同安排",isPresented:$showMatch) {
             Button("取消",role:.cancel) { matchingRows = [:] }
-            Button("仍然添加") {
+            Button(confirmationCards.first?.kind == .edit ? "仍然保存" : "仍然添加") {
                 guard selected == confirmationCards, !app.assistantBusy else { return }
                 saveCards(confirmedClears:cleared,allowing:matchingRows)
                 matchingRows = [:]
@@ -379,7 +379,7 @@ struct AssistantDeck: View {
     }
     private func undoBatch(_ saved:SavedEntries) {
         guard saved.after == app.workspace.local, !app.chatRequiresUnlock, !app.assistantBusy else { return }
-        if app.perform("已撤销本次添加",{ book in book.local = saved.before }) {
+        if app.perform(saved.entries.first?.kind == .edit ? "已撤销修改" : "已撤销本次添加",{ book in book.local = saved.before }) {
             app.assistantSession = saved.history
             lastSave = nil
             reediting = nil
@@ -389,7 +389,7 @@ struct AssistantDeck: View {
         guard let draft = reediting, var saved = lastSave,
               let index = saved.entries.firstIndex(where:{ $0.id == draft.id }),
               saved.date == app.day.iso, saved.after == app.workspace.local, !app.chatRequiresUnlock,
-              !app.assistantBusy, app.studio.cards.isEmpty else { app.message = "数据已变化，请从详情重新编辑。"; return }
+              !app.assistantBusy, app.studio.cards.isEmpty else { app.message = "修改失败，数据已变化，请从详情重新编辑。"; return }
         saved.entries[index] = draft
         var history = app.assistantSession
         guard let line = history.firstIndex(where:{ $0.context == draft.id.uuidString }) else { return }
@@ -419,7 +419,7 @@ struct AssistantDeck: View {
                 SavedTaskLine(row:row)
             } else if let draft = reediting, draft.id == entry?.id {
                 let binding = Binding(get:{ reediting ?? draft },set:{ reediting = $0 })
-                StudioRow(card:binding,old:entry,edit:$edit,disabled:!current,cancel:{ reediting = nil },accept:{ updating = true })
+                StudioRow(card:binding,old:entry,edit:$edit,disabled:!current,cancel:{ reediting = nil },accept:{ if draft.kind.financial { updating = true } else { updateEntry() } },isUpdate:true)
                     .confirmationDialog("保存对这条记录的更改？",isPresented:$updating,titleVisibility:.visible) {
                         Button("确认保存") { updateEntry() }
                     } message: { Text(draft.confirmationText) }
@@ -755,6 +755,7 @@ private struct StudioRow: View {
     let disabled: Bool
     let cancel: () -> Void
     let accept: () -> Void
+    var isUpdate = false
     var attach: (() -> Void)? = nil
     @FocusState private var taskFocus: TaskField?
     @State private var active = ""
@@ -794,6 +795,7 @@ private struct StudioRow: View {
         }
     }
     private var verb: String {
+        if isUpdate { return "保存" }
         if app.studio.cards.isEmpty { return "保存" }
         switch card.kind {
         case .trade: return "记账"
@@ -1239,9 +1241,15 @@ private struct SavedTaskLine: View {
         }
     }
     @FocusState private var focus: TaskField?
-    private func commit() {
-        guard let draft = editing, original == app.workspace.task(row.id), !app.chatRequiresUnlock else {
-            app.message = "待办已变化，请重新打开。"; return
+    @State private var duplicate: AssistantCard.TaskMatch?
+    private func commit() { saveEdit(allowing:nil) }
+    private func saveEdit(allowing row:TodoItem?) {
+        guard let draft = editing, original == app.workspace.task(row.id), !app.chatRequiresUnlock, !app.assistantBusy else {
+            app.message = "修改失败，待办已变化，请重新打开。"; return
+        }
+        if let conflict = AssistantCard.match(for:draft.item,in:app.workspace), conflict.row != row {
+            duplicate = conflict
+            return
         }
         let day = app.day
         if app.perform("已修改待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { collapse() }
@@ -1265,6 +1273,10 @@ private struct SavedTaskLine: View {
                     if let id = editing?.newCheck(after:nil) { focus = .check(id) }
                 }
             }.plate(18)
+                .alert("已有相同安排",isPresented:Binding(get:{ duplicate != nil },set:{ if !$0 { duplicate = nil } }),presenting:duplicate) { match in
+                    Button("取消",role:.cancel) {}
+                    Button("仍然保存") { saveEdit(allowing:match.row) }
+                } message: { match in Text(match.summary) }
                 .sheet(isPresented:Binding(get:{ panel != nil },set:{ if !$0 { close() } })) { board }
         } else {
             TaskLine(row:row,scope:.list(.inbox),simple:true,selecting:false,showStar:true,context:"",

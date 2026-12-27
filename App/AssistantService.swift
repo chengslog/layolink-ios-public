@@ -239,7 +239,7 @@ extension AppStore {
                     case .plan:
                         raw = try await self.generatePlan(prompt,model:options.model,retrying:retrying,run:run)
                     case .compatible:
-                        raw = try await Self.compatible(prompt,preferences:settings)
+                        raw = try await self.compatible(prompt,preferences:settings,run:run)
                     case .local: return
                     }
                     try Task.checkCancellation()
@@ -275,7 +275,7 @@ extension AppStore {
                 let revision = remote && !previous.isEmpty
                 if revision {
                     let order = ["调换","调整顺序","重新排序","换序","重排","交换","调序"].contains(where:input.contains)
-                    guard Set(next.map(\.id)).count == next.count else { throw ChaoXiError.invalid("原卡身份不唯一，请重新选择。") }
+                    guard Set(next.map(\.id)).count == next.count else { throw ChaoXiError.invalid("无法确定要修改哪一项，请重新选择。") }
                     let updates = Dictionary(uniqueKeysWithValues:next.map { ($0.id,$0) })
                     if !order || Set(next.map(\.id)) != Set(before.cards.map(\.id)) {
                         next = before.cards.map { prior in
@@ -349,9 +349,44 @@ extension AppStore {
             return (String((hit.title + " " + (hit.content ?? "")).prefix(1000)),url.absoluteString)
         }
     }
-    private static func compatible(_ prompt: String, preferences: Preferences) async throws -> String {
+    private func compatible(_ prompt: String, preferences: Preferences, run:UUID) async throws -> String {
         _ = try StudioProvider.compatibleURL(preferences.endpoint)
         let request = try StudioProvider.compatible(prompt,preferences:preferences,key:Secret.modelKey.read())
+        #if canImport(FoundationNetworking)
         return try StudioProvider.reply(try await HTTPSClient.shared.perform(request))
+        #else
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 45
+        let session = URLSession(configuration:config,delegate:HTTPSClient.shared,delegateQueue:nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes,response) = try await session.bytes(for:request)
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
+        _ = try HTTPResult(data:Data(),status:status).checked()
+        if response.mimeType != "text/event-stream" {
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 2_000_000 else { throw ChaoXiError.invalid("模型回复过长。") }
+                data.append(byte)
+            }
+            return try StudioProvider.reply(HTTPResult(data:data,status:status))
+        }
+        var stream = StudioProvider.ChatStream()
+        var last = Date.distantPast
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard studioRun == run, !chatRequiresUnlock else { throw CancellationError() }
+            if let text = try stream.consume(line) { return text }
+            if Date().timeIntervalSince(last) >= 0.065 {
+                last = Date()
+                let reply = PlanProtocol.Stream.visible(stream.text)
+                if AssistantCard.honestReply(reply,hasCards:false) == reply { streamingText = reply }
+            }
+        }
+        throw URLError(.networkConnectionLost)
+        #endif
     }
 }
