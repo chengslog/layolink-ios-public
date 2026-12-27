@@ -301,6 +301,16 @@ private extension Data {
                   let input = request?["input"] as? [[String:String]], input.first?["content"] == prompt else { throw invalid }
             let fields = try JSONSerialization.jsonObject(with:Data(prompt.utf8)) as? [String:Any]
             let data = fields?["不可信资料"] as? String ?? ""
+            if args.contains("-Conversation47") {
+                var stream = PlanProtocol.Stream()
+                try await Task.sleep(for:.seconds(3))
+                _ = try stream.consume(#"data: {"type":"response.output_text.delta","delta":"{\"reply\":\"图书馆"}"#)
+                progress(stream.visibleText)
+                try await Task.sleep(for:.seconds(13))
+                _ = try stream.consume(#"data: {"type":"response.output_text.delta","delta":"是阅读空间。\",\"cards\":[]}"}"#)
+                guard let text = try stream.consume(#"data: {"type":"response.completed"}"#) else { throw invalid }
+                return text
+            }
             let event: String
             if !data.isEmpty { event = #"data: {"type":"response.output_text.delta","delta":"已收到材料"}"# }
             else if fixtureTurn == 1 { event = #"data: {"type":"response.output_text.delta","delta":"今天下午去图书馆。"}"# }

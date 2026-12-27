@@ -30,6 +30,17 @@ private struct AssistantDocumentPicker: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
 
+struct ConversationBubble: View {
+    let text:String
+    let mine:Bool
+    var body:some View {
+        Text(text).cx(15).lineSpacing(3).foregroundStyle(Color.ink)
+            .padding(.horizontal,12).padding(.vertical,9)
+            .background(mine ? Color.surfaceTint : Color.surfaceSoft,in:RoundedRectangle(cornerRadius:16))
+            .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
+    }
+}
+
 struct AssistantDeck: View {
     @Binding var attachments: Bool
     @Environment(AppStore.self) private var app
@@ -46,6 +57,9 @@ struct AssistantDeck: View {
     @State private var confirm = false
     @State private var confirmationCards: [AssistantCard] = []
     @State private var confirmClear = false
+    @State private var matchingRows: [UUID:TodoItem] = [:]
+    @State private var showMatch = false
+    @State private var cleared: [AssistantCard] = []
     @State private var clear = false
     @Binding var working: Bool
     let menuInset: CGFloat
@@ -83,7 +97,7 @@ struct AssistantDeck: View {
     private var thread: [AssistantMessage] {
         guard !app.isLocked else { return [] }
         let messages = app.assistantSession
-        if app.assistantReply != nil && messages.last?.role == "assistant" { return Array(messages.dropLast(2)) }
+        if !app.assistantBusy && app.assistantReply != nil && messages.last?.role == "assistant" { return Array(messages.dropLast(2)) }
         return messages
     }
     var body: some View {
@@ -106,6 +120,7 @@ struct AssistantDeck: View {
                     Button("移除",role:.destructive) { removeShare = true }.disabled(working)
                 }.cx(13)
             }
+            GeometryReader { viewport in
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment:.leading,spacing:10) {
@@ -117,21 +132,24 @@ struct AssistantDeck: View {
                         }.padding(.vertical,16)
                     }
                     ForEach(thread) { message in
-                        chatRow(message)
+                        chatRow(message).allowsHitTesting(!app.assistantBusy)
                     }
                     if !app.studio.material.isEmpty { material.id("material") }
-                    if !app.revisionCards.isEmpty {
-                        DisclosureGroup("将附带当前原卡 · 点此核对") {
-                            ForEach(app.revisionCards) { row in
-                                Text(row.kind.rawValue + " · " + row.values.keys.sorted().map { $0 + " " + row[$0] }.joined(separator:"，")).cx(13)
-                            }
-                            Button("取消附带") {
-                                app.remoteCardIDs = []
-                                app.explicitRevision = false
-                                app.configureStudio { $0.context = false }
-                            }
+                    VStack(alignment:.leading,spacing:10) {
+                    if app.assistantBusy {
+                        if !app.sendingText.isEmpty {
+                            ConversationBubble(text:app.sendingText,mine:true).cxID("assistant.pending")
                         }
-                    }
+                        if let text = app.streamingText.nonempty {
+                            ConversationBubble(text:text,mine:false).cxID("assistant.streaming")
+                        } else {
+                            HStack(alignment:.center,spacing:9) {
+                                ProgressView().controlSize(.small).frame(width:18,height:20)
+                                Text(app.studioProgress).cx(15)
+                            }.padding(.horizontal,12).padding(.vertical,9)
+                                .background(Color.surfaceSoft,in:RoundedRectangle(cornerRadius:16)).cxID("assistant.loading")
+                        }
+                    } else {
                     if cards.isEmpty, app.studio.parked != nil {
                         Button("恢复上次草稿（重新勾选）") {
                             app.studio.recover()
@@ -143,12 +161,12 @@ struct AssistantDeck: View {
                     if let input = app.studio.request.nonempty, app.assistantReply != nil {
                         Button {
                             if app.assistantInput.isEmpty { app.assistantInput = input }
-                        } label: { Text(input).cx(15).padding(10).background(Color.surfaceTint,in:RoundedRectangle(cornerRadius:14)) }
-                            .disabled(!app.assistantInput.isEmpty).cxID("assistant.reuse").accessibilityHint("再次填入输入框")
+                        } label: { ConversationBubble(text:input,mine:true) }
+                            .buttonStyle(.plain).cxID("assistant.reuse").accessibilityHint("再次填入输入框")
                             .frame(maxWidth:.infinity,alignment:.trailing)
                     }
                     if let answer = app.assistantReply {
-                        Text(answer.reply).cx(15).textSelection(.enabled)
+                        ConversationBubble(text:answer.reply,mine:false).textSelection(.enabled)
                         ForEach(answer.sources.indices,id:\.self) { i in
                             if let url = URL(string:answer.sources[i]) { Link(url.host ?? "查看来源",destination:url) }
                         }
@@ -174,16 +192,24 @@ struct AssistantDeck: View {
                             if readID != nil { Button("取消读取") { cancelRead() } }
                         }
                     }
-                    if app.assistantBusy {
-                        Text(app.assistantInput).cx(15).frame(maxWidth:.infinity,alignment:.trailing)
-                        ProgressView(app.studioProgress)
                     }
+                    }.frame(maxWidth:.infinity,minHeight:(!thread.isEmpty && (app.assistantBusy || app.assistantReply != nil)) ? viewport.size.height : 0,alignment:.topLeading)
+                        .id("turn.start")
                     Color.clear.frame(height:1).id("thread.end")
-                }.frame(maxWidth:.infinity,alignment:.leading).disabled(app.assistantBusy)
-            }.cxID("assistant.thread").defaultScrollAnchor(cards.isEmpty ? .bottom : .top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
-            .onChange(of:app.assistantBusy) { _,_ in proxy.scrollTo(cards.isEmpty ? "thread.end" : "draft.start",anchor:cards.isEmpty ? .bottom : .top) }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.cxID("assistant.thread").defaultScrollAnchor(.top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+            .onAppear {
+                if !thread.isEmpty { proxy.scrollTo(cards.isEmpty && app.assistantReply == nil ? "thread.end" : "turn.start",anchor:cards.isEmpty && app.assistantReply == nil ? .bottom : .top) }
+            }
+            .onChange(of:app.studioRun) { _, run in
+                if run != nil { proxy.scrollTo("turn.start",anchor:.top) }
+            }
             .onChange(of:app.studio.material.isEmpty) { _, empty in if !empty { proxy.scrollTo("material",anchor:.center) } }
-            .onChange(of:app.assistantSession.count) { _,_ in proxy.scrollTo(cards.isEmpty ? "thread.end" : "draft.start",anchor:cards.isEmpty ? .bottom : .top) }
+            .onChange(of:app.assistantSession.last?.id) { _,_ in
+                if app.assistantSession.last?.role == "receipt" { proxy.scrollTo("thread.end",anchor:.bottom) }
+                else if app.assistantReply != nil { proxy.scrollTo("turn.start",anchor:.top) }
+            }
+            }
             }
             // Keep the completion action reachable when the keyboard scrolls the card header away.
             if let id = edit, let editing = cards.first(where: { $0.id == id }) {
@@ -274,9 +300,19 @@ struct AssistantDeck: View {
             photo = nil
         }
         .onChange(of:cards.map(\.id)) { _,_ in page = 0; edit = nil }
+        .alert("已有相同安排",isPresented:$showMatch) {
+            Button("取消",role:.cancel) { matchingRows = [:] }
+            Button("仍然添加") {
+                guard selected == confirmationCards, !app.assistantBusy else { return }
+                saveCards(confirmedClears:cleared,allowing:matchingRows)
+                matchingRows = [:]
+            }
+        } message: {
+            Text(matchingRows.values.map { AssistantCard.TaskMatch(row:$0).summary }.sorted().joined(separator:"\n"))
+        }
         .confirmationDialog("请核对本次变更",isPresented:$confirm,titleVisibility:.visible) {
             Button("确认写入 \(selected.count) 项",role:selected.contains(where:{ $0.kind == .delete || $0.kind == .removeTrade }) ? .destructive : nil) {
-                guard selected == confirmationCards, app.assistantInput.isEmpty else { return }
+                guard selected == confirmationCards, !app.assistantBusy else { return }
                 if selected.contains(where:\.clearing) {
                     Task { @MainActor in
                         await Task.yield()
@@ -289,7 +325,7 @@ struct AssistantDeck: View {
         .alert("单独确认清空字段",isPresented:$confirmClear) {
             Button("取消",role:.cancel) {}
             Button("确认清空并保存",role:.destructive) {
-                guard selected == confirmationCards, app.assistantInput.isEmpty else { return }
+                guard selected == confirmationCards, !app.assistantBusy else { return }
                 saveCards(confirmedClears:confirmationCards)
             }
         } message: { Text(confirmationCards.filter(\.clearing).map(\.confirmationText).joined(separator:"\n")) }
@@ -312,9 +348,31 @@ struct AssistantDeck: View {
         let history: [AssistantMessage]
         let date: String
     }
-    private func saveCards(confirmedClears:[AssistantCard] = []) {
+    private func submitCard() {
+        guard !app.assistantBusy, !app.savingCards, !selected.isEmpty else { return }
+        confirmationCards = selected
+        if selected.count == 1, let card = selected.first, !card.kind.financial,
+            !card.clearing, ![.delete,.removeTrade,.finish].contains(card.kind) {
+            saveCards()
+        } else { confirm = true }
+    }
+    private func saveCards(confirmedClears:[AssistantCard] = [], allowing duplicates:[UUID:TodoItem] = [:]) {
+        guard !app.savingCards, !app.assistantBusy, !selected.isEmpty else { return }
+        if duplicates.isEmpty {
+            var matches = [UUID:TodoItem]()
+            for card in selected {
+                matches[card.id] = card.duplicate(in:app.workspace,day:app.day)?.row
+            }
+            if !matches.isEmpty {
+                matchingRows = matches
+                cleared = confirmedClears
+                confirmationCards = selected
+                showMatch = true
+                return
+            }
+        }
         let batch = selected, before = app.workspace.local, history = app.assistantSession
-        app.acceptCards(confirmedClears:confirmedClears)
+        app.acceptCards(confirmedClears:confirmedClears,allowing:duplicates)
         if !batch.isEmpty && batch.allSatisfy({ entry in app.assistantSession.contains { $0.context == entry.id.uuidString && $0.role == "receipt" } }) {
             lastSave = SavedEntries(entries:batch,before:before,after:app.workspace.local,history:history,date:app.day.iso)
         }
@@ -335,9 +393,9 @@ struct AssistantDeck: View {
         saved.entries[index] = draft
         var history = app.assistantSession
         guard let line = history.firstIndex(where:{ $0.context == draft.id.uuidString }) else { return }
-        history[line].text = "已添加 · " + draft.confirmationText
+        history[line].text = "已修改 · " + draft.confirmationText
         let day = app.day, unlocked = !app.isLocked
-        if app.perform("已更新记录",{ book in
+        if app.perform("已修改记录",{ book in
             let current = book.local
             book.local = saved.before
             try AssistantCard.apply(saved.entries,to:&book,on:day,unlocked:unlocked)
@@ -349,7 +407,7 @@ struct AssistantDeck: View {
             lastSave = saved
             app.assistantSession = history
             reediting = nil
-        }
+        } else { app.message = "修改失败，草稿已保留。" + (app.message ?? "") }
     }
     @ViewBuilder private func chatRow(_ message:AssistantMessage) -> some View {
         let mine = message.role == "user"
@@ -383,9 +441,7 @@ struct AssistantDeck: View {
                     .foregroundStyle(Color.action).cxID("studio.undoSave")
             }
         } else {
-            Text(message.text).cx(15).textSelection(.enabled).padding(11)
-                .background(mine ? Color.surfaceTint : Color.clear,in:RoundedRectangle(cornerRadius:18))
-                .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
+            ConversationBubble(text:message.text,mine:mine).textSelection(.enabled)
         }
     }
     private func refreshShares() {
@@ -588,7 +644,7 @@ struct AssistantDeck: View {
         HStack {
             if cards.count > 1 {
                 Text("已选 \(selected.count) / \(cards.count)").cx(14,.semibold)
-            } else if !app.priorCards.isEmpty { Text("已更新原卡").cx(13,.semibold) }
+            }
             Spacer(minLength:0)
             if cards.count > 1 {
                 Button("取消") { clear = true }.foregroundStyle(Color.muted).frame(minHeight:44).cxID("studio.cancel")
@@ -596,7 +652,7 @@ struct AssistantDeck: View {
                     confirmationCards = selected; confirm = true
                 }.foregroundStyle(Color.action).frame(minHeight:44)
                     .accessibilityLabel(submitTitle)
-                    .disabled(page > 0 || selected.isEmpty || working || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
+                    .disabled(page > 0 || selected.isEmpty || working || app.assistantBusy || app.savingCards || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
                     .cxID("studio.accept")
             }
         }.buttonStyle(.plain)
@@ -606,16 +662,6 @@ struct AssistantDeck: View {
                     app.studio.cards = app.priorCards
                     app.priorCards = []
                 }.cxID("studio.undo")
-        }
-        if app.mayReauthorize {
-            Button(app.explicitRevision ? "取消修改当前卡" : "修改当前卡 · 核对后附给" + app.studioOptions.provider.rawValue) {
-                if app.explicitRevision {
-                    app.explicitRevision = false
-                    app.remoteCardIDs = []
-                } else if app.studioOptions.provider == .plan && !PlanSession.shared.hasSession {
-                    app.notice("请先核对登录身份，再修改当前卡。")
-                } else { app.authorizeRevision() }
-            }
         }
         if !stages.isEmpty {
             Picker("阶段",selection:$page) {
@@ -651,8 +697,8 @@ struct AssistantDeck: View {
                         app.studio.cards[index] = updated
                     })
                 StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit,
-                          disabled:working || !app.assistantInput.isEmpty || page > 0,
-                          cancel:{ clear = true },accept:{ confirmationCards = selected; confirm = true },attach:{ articleTarget = card.id; file = true })
+                          disabled:working || app.savingCards || page > 0,
+                          cancel:{ clear = true },accept:submitCard,attach:{ articleTarget = card.id; file = true })
             }
         }
     }
@@ -752,7 +798,8 @@ private struct StudioRow: View {
         switch card.kind {
         case .trade: return "记账"
         case .article: return "收藏"
-        case .edit,.finish,.delete,.removeTrade: return "确认"
+        case .edit: return "保存"
+        case .finish,.delete,.removeTrade: return "确认"
         default: return "添加"
         }
     }
@@ -1197,7 +1244,8 @@ private struct SavedTaskLine: View {
             app.message = "待办已变化，请重新打开。"; return
         }
         let day = app.day
-        if app.perform("已更新待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { collapse() }
+        if app.perform("已修改待办",{ book in _ = try book.save(draft,scope:.list(.inbox),on:day) }) { collapse() }
+        else { app.message = "修改失败，草稿已保留。" + (app.message ?? "") }
     }
     var body: some View {
         if expanded, let initial = editing {

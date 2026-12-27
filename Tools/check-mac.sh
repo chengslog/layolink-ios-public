@@ -187,11 +187,13 @@ PY
 fi
 selection=(-parallel-testing-enabled NO)
 if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
-  selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testDailyRepeat")
+  for test in testConversation47 testDuplicate47 testDailyRepeat; do
+    selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
+  done
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

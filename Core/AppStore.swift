@@ -398,7 +398,7 @@ final class AppStore {
                 if args.contains("-DailyFixture") {
                     configureStudio { $0.provider = .plan; $0.model = "gpt-6.3-astra" }
                     revealFigures()
-                    assistantInput = "今天下午去图书馆"
+                    assistantInput = args.contains("-Conversation47") ? "请介绍图书馆" : "今天下午去图书馆"
                 }
             }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") && args.contains("-CalendarFixture") {

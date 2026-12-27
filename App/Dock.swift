@@ -273,7 +273,6 @@ struct ActionDock: View {
         let service = app.studioOptions.provider == .compatible ? app.prefs.endpoint : "ChatGPT"
         return ([service,app.assistantInput] + lines).joined(separator:"\n\n")
     }
-    @State private var showService = false
     @State private var authorizing = false
     @State private var showHistory = false
     @State private var verifying = false
@@ -285,10 +284,7 @@ struct ActionDock: View {
     var body: some View {
         VStack(alignment:left ? .leading : .trailing,spacing:0) {
             if typingNow {
-                Group {
-                    if showService { ServiceView(onBack:{ showService = false }) }
-                    else { conversation }
-                }
+                conversation
                     .task {
                         await Task.yield()
                         if typingNow && app.studio.cards.isEmpty && !continuous && !recording && !app.assistantBusy { typing = true }
@@ -367,7 +363,6 @@ struct ActionDock: View {
             if phase == .inactive {
                 // An external close must not rearm the same finger before lift.
                 continuous = false
-                showService = false
                 attachments = false
                 abortTouch()
                 typing = false
@@ -540,6 +535,13 @@ struct ActionDock: View {
         }
         sendReviewedInput()
     }
+    private func swapFailedInput() {
+        let current = app.assistantInput
+        app.assistantInput = app.failedText
+        app.failedText = current
+        if !current.isEmpty { app.studioFailure = "已切换输入，另一条仍保留。" }
+        typing = true
+    }
     private func sendReviewedInput() {
         voiceReport = ""
         typing = false
@@ -638,10 +640,11 @@ struct ActionDock: View {
                 voiceReport = ""
                 withAnimation(reduceMotion ? nil : .snappy(duration:0.2)) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
-                TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { app.studioFailure = nil; app.assistantInput = $0 } }),axis:.vertical)
-                    .lineLimit(1...4).cx(17).focused($typing)
+                TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
+                    .textFieldStyle(.plain).lineLimit(1...5).cx(17).focused($typing)
+                    .fixedSize(horizontal:false,vertical:true).frame(minHeight:44,alignment:.center)
                     .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
-                    .disabled(app.assistantBusy || recording).opacity(recording ? 0 : 1).cxID("assistant.input")
+                    .disabled(recording).opacity(recording ? 0 : 1).cxID("assistant.input")
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
                     HStack(spacing:3) {
@@ -708,34 +711,11 @@ struct ActionDock: View {
         }.cxID("assistant.history")
     }
     @ViewBuilder private var conversation: some View {
-        let online = [.plan,.compatible].contains(app.studioOptions.provider)
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 control("chevron.left","返回") { interruptSpeech(); app.hideAssistant() }.cxID("assistant.close")
                 Text("叠应").cx(17,.semibold)
-                Button {
-                    typing = false
-                    attachments = false
-                    showService = true
-                } label: {
-                    Text(app.studioOptions.provider.rawValue).cx(13, .medium)
-                    .foregroundStyle(online ? Color.auxiliary : Color.muted)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(online ? Color.auxiliary.opacity(0.11) : Color.surfaceControl, in: Capsule())
-                }.frame(minHeight:44).cxID("assistant.service").disabled(importing || recording || app.assistantBusy)
-                Spacer(minLength: 0)
-                if app.assistantContext.selection?.nonempty != nil {
-                    Button { include.toggle() } label: {
-                        HStack(spacing: 4) {
-                            if include { Mark("check", 11, .sky) }
-                            Text(include ? "已引用" : "引用正文").cx(11, include ? .semibold : .medium)
-                                .foregroundStyle(include ? Color.sky : Color.muted)
-                        }
-                        .padding(.horizontal, 9).frame(minHeight: 26)
-                        .background(include ? Color.surfaceTint : Color.surfaceControl, in: Capsule())
-                        .hitArea(48, 38)
-                    }.disabled(app.assistantBusy || recording)
-                }
+                Spacer(minLength:0)
                 historyToggle.disabled(importing || recording || app.assistantBusy)
             }
             if !voiceReport.isEmpty {
@@ -783,18 +763,7 @@ struct ActionDock: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(app.assistantSession) { m in
-                            let isUser = m.role == "user"
-                            HStack(spacing: 0) {
-                                if isUser { Spacer(minLength: 36) }
-                                Text(m.text).cx(14).lineSpacing(3)
-                                    .foregroundStyle(isUser ? Color.action : Color.deep)
-                                    .textSelection(.enabled)
-                                    .padding(.horizontal, 12).padding(.vertical, 8)
-                                    .background(
-                                        isUser ? Color.surfaceTint : Color.surfaceSoft,
-                                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                if !isUser { Spacer(minLength: 24) }
-                            }
+                            ConversationBubble(text:m.text,mine:m.role == "user").textSelection(.enabled)
                         }
                         if app.assistantSession.isEmpty { NoRows(title: "暂无会话") }
                     }.flexStart()
@@ -806,8 +775,28 @@ struct ActionDock: View {
             if !attachments, let failure = app.studioFailure {
                 HStack {
                     Text(failure).cx(13).foregroundStyle(Color.warn).flexStart()
-                    Button("重试") { submit() }.foregroundStyle(Color.action)
-                        .disabled(app.assistantInput.nonempty == nil).cxID("assistant.retry")
+                    if !app.failedText.isEmpty {
+                        Button("恢复上条") {
+                            swapFailedInput()
+                        }.foregroundStyle(Color.action).cxID("assistant.restore")
+                    } else {
+                        Button("重试") { submit() }.foregroundStyle(Color.action)
+                            .disabled(app.assistantInput.nonempty == nil).cxID("assistant.retry")
+                    }
+                }
+            }
+            if !showHistory {
+                if app.assistantContext.selection?.nonempty != nil {
+                    Button { include.toggle() } label: {
+                        HStack(spacing: 4) {
+                            if include { Mark("check", 11, .sky) }
+                            Text(include ? "已引用" : "引用正文").cx(11, include ? .semibold : .medium)
+                                .foregroundStyle(include ? Color.sky : Color.muted)
+                        }
+                        .padding(.horizontal, 9).frame(minHeight: 26)
+                        .background(include ? Color.surfaceTint : Color.surfaceControl, in: Capsule())
+                        .hitArea(48, 38)
+                    }.disabled(app.assistantBusy || recording)
                 }
             }
             assistantEntry.disabled(importing)
