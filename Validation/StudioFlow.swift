@@ -429,7 +429,7 @@ extension AppStore {
         probe.testClock = now
         probe.assistantOpen = true
         probe.configureStudio { $0.provider = .plan; $0.model = "chosen-from-directory" }
-        let count = probe.workspace.allTasks.count
+        let baseTasks = probe.workspace.allTasks.count
         let calls = model.prompts.count
         probe.assistantInput = "明天下午到图书馆"
         probe.submitStudio(include:false)
@@ -437,12 +437,12 @@ extension AppStore {
         probe.assistantInput = "下一句"
         await probe.assistantJob?.value
         precondition(model.prompts.count == calls && probe.assistantInput == "下一句")
-        precondition(probe.workspace.allTasks.count == count && probe.studio.cards.first?.title == "下午到图书馆")
+        precondition(probe.workspace.allTasks.count == baseTasks && probe.studio.cards.first?.title == "下午到图书馆")
         let tomorrow = DayBoundary.iso(DayBoundary.date(probe.day.next))
         precondition(probe.studio.cards.first?["计划"] == tomorrow && probe.assistantReply?.reply != probe.studio.request)
         probe.acceptCards()
         probe.acceptCards()
-        precondition(probe.workspace.allTasks.count == count + 1 && probe.assistantInput == "下一句")
+        precondition(probe.workspace.allTasks.count == baseTasks + 1 && probe.assistantInput == "下一句")
         var duplicate = AssistantCard(kind:.task,values:["标题":"下午到图书馆","计划":tomorrow])
         duplicate.selected = true
         let conflict = duplicate.duplicate(in:probe.workspace,day:probe.day)!
@@ -462,7 +462,7 @@ extension AppStore {
         probe.acceptCards()
         precondition(probe.studio.cards == [duplicate] && probe.message?.contains("添加失败") == true)
         probe.acceptCards(allowing:[duplicate.id:conflict.row])
-        precondition(probe.workspace.allTasks.count == count + 2 && probe.studio.cards.isEmpty)
+        precondition(probe.workspace.allTasks.count == baseTasks + 2 && probe.studio.cards.isEmpty)
         probe.message = nil
         model.payload = "欢迎阅读。"
         probe.assistantInput = "图书馆怎么走？"
