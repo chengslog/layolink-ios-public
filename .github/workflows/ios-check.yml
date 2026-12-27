@@ -7,7 +7,7 @@ on:
         required: true
         type: choice
         default: quick
-        options: [quick, package, regression, full, targeted, entries, scenes]
+        options: [quick, package, regression, full, targeted, entries, scenes, upgrade]
       intel:
         description: Use the standard Intel runner only if the default Mac pool is unavailable
         type: boolean
@@ -56,6 +56,21 @@ jobs:
           xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -parse-as-library -D STUDIO_SIMULATION -num-threads 3 Core/*.swift App/AssistantService.swift Validation/StudioFlow.swift -o "$RUNNER_TEMP/StudioFlow"
           "$RUNNER_TEMP/StudioFlow"
 
+  upgrade:
+    if: inputs.mode == 'upgrade' && github.event.repository.visibility == 'public'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: cd3c1ce35262cc52b23920b0d75457819afe845f
+          path: Build/Previous
+      - run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
+
   scenes:
     if: inputs.mode == 'scenes' && github.event.repository.visibility == 'public'
     runs-on: macos-26
@@ -95,7 +110,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 92d79c4179da19de3cef566beff4415641adc2f2
+          ref: cd3c1ce35262cc52b23920b0d75457819afe845f
           path: Build/Previous
       - name: Require iOS 26 SDK
         run: |
@@ -136,7 +151,7 @@ jobs:
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
-      - name: Install build 41, upgrade to 42 in place and verify the reopened archive and keychain
+      - name: Install build 45, upgrade to 46 in place and verify the reopened archive and keychain
         if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         timeout-minutes: 25
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
