@@ -267,6 +267,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         let phrase = compact(text)
         if phrase.range(of:#"从账户[^，。\n]{1,64}转[0-9.]+元?到账户"#,options:.regularExpression) != nil { return "转账" }
         if phrase.range(of:#"(人民币|美元|港币|CNY|USD|HKD)换(人民币|美元|港币|CNY|USD|HKD)"#,options:[.regularExpression,.caseInsensitive]) != nil { return "兑换" }
+        if phrase.contains("利息支出") { return "费用" }
         return ["入金":"转入","出金":"转出","换汇":"兑换","手续费":"费用","股息":"分红"].first { text.contains($0.key) }?.value
     }
     static func ledgerIntent(_ input: String) -> Kind? {
@@ -410,7 +411,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         let number = #"(?<![0-9.,+\-])([0-9]+(?:\.[0-9]+)?)(?![0-9.,%年月日/\-])"#
         let labels = ["数量":"成交数量|成交量|数量|成交","价格":"成交价格|成交价|单价|价格|均价|每股成本|每股",
                       "费用":"费用|手续费|税费|佣金","汇率":"汇率","转入金额":"转入金额|兑换所得|到账金额|实际到账",
-                      "金额":dividend ? "税后已到账|税后到账|实际净额已到账|实收净额|税后实收|净到账|税后|实收|到账|净额" : "金额|转入|转出|利息|费用|转账|兑换|入金|出金"]
+                      "金额":dividend ? "税后已到账|税后到账|实际净额已到账|实收净额|税后实收|净到账|税后|实收|到账|净额" : "金额|转入|转出|利息收入|利息支出|手续费|利息|费用|转账|兑换|入金|出金"]
         let label = labels[field] ?? "金额"
         let leading = "(?:\(label))\\s*(?:金额)?\\s*[:：=]?\\s*(?:\(unit))?\\s*" + number
         var patterns = [leading]
@@ -582,6 +583,10 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                 let evidence = rows.count == 1 ? rows[0] : candidates.count == 1 ? candidates[0] : ""
                 if prior == nil { card.original = evidence; card.external = !material.isEmpty }
                 else if !evidence.isEmpty && prior?.values != card.values { card.original += "\n追改 · " + evidence }
+                if card.kind == .flow, let detail = ["利息支出","手续费","其他费用"].first(where:evidence.contains),
+                   ["利息","费用"].contains(card["类别"]), !evidence.contains("利息收入") {
+                    card.flowDetail = detail
+                }
                 let synonym = flowCategory(input) == card["类别"]
                 if card.kind == .flow, !synonym, let category = card["类别"].nonempty, category != prior?["类别"],
                    !input.contains(category) && !input.contains("资金") && !(category == "分红" && input.contains("股息")) {
@@ -773,6 +778,21 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             d.item.tags = try pieces("标签").map { try match(tags,$0) }
         }
         return try w.save(d,scope:.list(.inbox),on:day)
+    }
+    static let flowDetails = ["利息收入","利息支出","手续费","其他费用"]
+    // Keep the existing signed ledger categories and preserve the expense subtype in the memo.
+    var flowDetail: String {
+        get {
+            if self["类别"] == "利息" { return "利息收入" }
+            return Self.flowDetails.dropFirst().first { self["备注"].hasPrefix("【" + $0 + "】") } ?? "其他费用"
+        }
+        set {
+            guard Self.flowDetails.contains(newValue) else { return }
+            var memo = self["备注"]
+            for label in Self.flowDetails where memo.hasPrefix("【" + label + "】") { memo.removeFirst(label.count + 2) }
+            self["类别"] = newValue == "利息收入" ? "利息" : "费用"
+            self["备注"] = (newValue == "利息收入" ? "" : "【" + newValue + "】") + memo
+        }
     }
     func saveFlow(in w: inout Workspace) throws {
         let category = self["类别"]

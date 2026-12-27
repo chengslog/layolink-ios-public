@@ -719,7 +719,7 @@ private struct StudioRow: View {
     private var single: Bool { app.studio.cards.count <= 1 }
     private var heading: String {
         if card.kind == .flow {
-            return ["兑换":"换汇","转入":"入金","转出":"出金","转账":"资金转账"][card["类别"]] ?? card["类别"].nonempty ?? "资金"
+            return ["兑换":"换汇","转入":"出入金","转出":"出入金","利息":"利息费用","费用":"利息费用","转账":"资金转账"][card["类别"]] ?? card["类别"].nonempty ?? "资金"
         }
         return ["复盘":"投资复盘","文章":"文章收藏","手记":"投资手记"][card.kind.rawValue] ?? card.kind.rawValue
     }
@@ -801,12 +801,12 @@ private struct StudioRow: View {
         if card.kind == .trade { return ["方向","数量","账户","日期","成交状态","费用","汇率","成交编号","理由"] }
         if card.kind == .holding { return ["数量","账户","日期","汇率"] }
         if card.kind == .flow {
-            var fields = ["类别","账户"]
-            if card["类别"] == "分红" { fields.append("标的") }
-            if card["类别"] == "转账" { fields.append("对方账户") }
-            fields += ["金额","币种"]
-            if card["类别"] == "兑换" { fields += ["转入币种","转入金额"] }
-            return fields + ["日期","备注"]
+            switch card["类别"] {
+            case "分红": return ["标的","金额","账户","币种","日期","备注"]
+            case "转账": return ["账户","对方账户","金额","币种","日期","备注"]
+            case "兑换": return ["币种","金额","转入币种","转入金额","账户","日期","备注"]
+            default: return ["类别","金额","账户","币种","日期","备注"]
+            }
         }
         return card.kind.fields.filter { !(card.securityCard && ["标题","代码"].contains($0)) && ($0 != "跟踪待办" || !card[$0].isEmpty) }
     }
@@ -850,6 +850,7 @@ private struct StudioRow: View {
         if key == "归属" { return card.kind == .etf ? "分组" : "归属" }
         if key == "备注" && card.kind == .company { return "关注理由" }
         if card.kind == .flow {
+            if key == "类别" { return heading == "出入金" ? "方向" : "类型" }
             if card["类别"] == "兑换" { return ["金额":"付出金额","转入金额":"到账金额","币种":"付出币种","转入币种":"收到币种"][key] ?? key }
             if card["类别"] == "分红" && key == "金额" { return "净到账" }
             if card["类别"] == "转账" { return ["账户":"转出","对方账户":"转入"][key] ?? key }
@@ -898,7 +899,16 @@ private struct StudioRow: View {
                 }.font(.subheadline).foregroundStyle(Color.muted).fixedSize(horizontal:true,vertical:false)
             }
             if card.kind == .removeTrade { Text(card[key]) }
-            else if ["方向","成交状态","周期","关联待办"].contains(key) && !large {
+            else if key == "类别" && heading == "出入金" {
+                Picker("方向",selection:value(key)) {
+                    Text("入金").tag("转入")
+                    Text("出金").tag("转出")
+                }.pickerStyle(.segmented)
+            } else if key == "类别" && heading == "利息费用" {
+                Picker("类型",selection:Binding(get:{ card.flowDetail },set:{ card.flowDetail = $0 })) {
+                    ForEach(AssistantCard.flowDetails,id:\.self) { Text($0).tag($0) }
+                }.labelsHidden().pickerStyle(.menu)
+            } else if ["方向","成交状态","周期","关联待办"].contains(key) && !large {
                 Picker(label(key),selection:value(key)) {
                     if !choices.contains(card[key]) { Text("请选择").tag(card[key]) }
                     ForEach(choices,id:\.self) { Text($0).tag($0) }

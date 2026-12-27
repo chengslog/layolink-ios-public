@@ -524,6 +524,8 @@ extension StudioFlow {
         precondition(movement.first?["金额"] == "2000")
         let exchange = try parse("记录人民币换港币，付出 900 元",[["类型":"资金","类别":"兑换","金额":"900","转入金额":"888"]])
         precondition(exchange.first?["金额"] == "900" && exchange.first?["转入金额"] == "")
+        let charge = try parse("记录账户利息支出 12 元",[["类型":"资金","类别":"利息","金额":"12"]])
+        precondition(charge.first?["类别"] == "费用" && charge.first?.flowDetail == "利息支出")
         let starting = try parse("记录期初持仓，测试标的100股",[["类型":"持仓","标的":"测试标的","价格":"123","数量":"100"]])
         precondition(starting.first?["价格"] == "" && starting.first?["数量"] == "100")
         let follow = try parse("下周跟进测试标的年报",[["类型":"跟踪","标题":"阅读年报"]])
