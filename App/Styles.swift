@@ -12,29 +12,36 @@ extension Color {
     }
     // Resolve during each view's body evaluation so Observation can invalidate that view in place.
     private static var palette: AppTheme.Palette { Appearance.shared.theme.palette }
-    static var ink: Color { Color(cx: palette.ink) }
+    // The assistant can use a dark system background independently of the main workspace.
+    private static func adaptive(_ value: UInt32, dark: UIColor) -> Color {
+        let light = UIColor(red:CGFloat((value >> 16) & 255) / 255,
+                            green:CGFloat((value >> 8) & 255) / 255,
+                            blue:CGFloat(value & 255) / 255,alpha:1)
+        return Color(uiColor:UIColor { traits in traits.userInterfaceStyle == .dark ? dark.resolvedColor(with:traits) : light })
+    }
+    static var ink: Color { adaptive(palette.ink,dark:.label) }
     static var deep: Color { ink }
-    static var sky: Color { Color(cx: palette.action) }
+    static var sky: Color { adaptive(palette.action,dark:.systemTeal) }
     static var action: Color { sky }
     static var pressedAction: Color { Color(cx: palette.pressed) }
-    static var auxiliary: Color { Color(cx: palette.secondary) }
+    static var auxiliary: Color { adaptive(palette.secondary,dark:.systemTeal) }
     static var progressLead: Color { Color(cx: palette.accent) }
-    static var muted: Color { Color(cx: palette.muted) }
+    static var muted: Color { adaptive(palette.muted,dark:.secondaryLabel) }
     static var fog: Color { muted.opacity(0.88) }
     static var faint: Color { muted.opacity(0.76) }
     static var hair: Color { muted.opacity(0.17) }
     static var haze: Color { surfaceSoft }
-    static var surfaceCardTop: Color { Color(cx: palette.paper) }
-    static var surfaceCardBottom: Color { Color(cx: palette.paper) }
+    static var surfaceCardTop: Color { adaptive(palette.paper,dark:.secondarySystemBackground) }
+    static var surfaceCardBottom: Color { adaptive(palette.paper,dark:.secondarySystemBackground) }
     static var surfaceGroup: Color { surfaceCardTop.opacity(0.72) }
     static var surfaceInset: Color { surfaceSoft.opacity(0.72) }
-    static var surfaceSoft: Color { Color(cx: palette.soft) }
+    static var surfaceSoft: Color { adaptive(palette.soft,dark:.tertiarySystemBackground) }
     static var surfaceControl: Color { surfaceSoft }
-    static var surfaceTint: Color { Color(cx: palette.selected) }
+    static var surfaceTint: Color { adaptive(palette.selected,dark:.secondarySystemBackground) }
     static var surfaceMask: Color { ink.opacity(0.22) }
     static var borderHighlight: Color { surfaceCardTop.opacity(0.78) }
     static var borderAccent: Color { sky.opacity(0.22) }
-    static var shadowCool: Color { ink }
+    static var shadowCool: Color { adaptive(palette.ink,dark:.black) }
     static var bodyText: Color { ink }
     static var sectionHeader: Color { muted }
 

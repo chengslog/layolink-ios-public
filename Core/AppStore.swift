@@ -371,6 +371,14 @@ final class AppStore {
             if test { testClock = now }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") {
                 if args.contains("-AudioFixture") { change { $0.useSpeech = true } }
+                if args.contains("-ThreadFixture") {
+                    revealFigures()
+                    assistantSession = (1...24).map { AssistantMessage(role:$0.isMultiple(of:2) ? "assistant" : "user",text:"Sample message " + String($0)) }
+                }
+                if args.contains("-ServiceFixture") {
+                    configureStudio { $0.provider = .plan; $0.model = "sample-model" }
+                    change { $0.endpoint = "https://example.invalid/v1"; $0.chatModel = "sample-compatible" }
+                }
                 if args.contains("-DailyFixture") {
                     configureStudio { $0.provider = .plan; $0.model = "gpt-6.3-astra" }
                     revealFigures()

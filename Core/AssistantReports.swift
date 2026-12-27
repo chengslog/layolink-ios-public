@@ -15,6 +15,7 @@ struct StudioOptions: Codable, Equatable {
     var model = ""
     var immediate = false
     var context = false
+    var savedContexts: [String:Bool]?
     var proactive = false
     var preferences: [String:String] = [:]
     func resolveAlias(_ raw: String, key: String) throws -> String {
@@ -307,7 +308,15 @@ extension AppStore {
         var options = studioOptions
         let old = options.provider
         edit(&options)
-        if old != options.provider { isolateStudio(); options.context = false; options.audience = UUID() }
+        if old != options.provider {
+            isolateStudio()
+            var saved = options.savedContexts ?? [:]
+            if old != .local { saved[old.rawValue] = studioOptions.context }
+            options.savedContexts = saved
+            options.context = options.provider != .local && saved[options.provider.rawValue] == true
+            // Never reattach pre-switch cards, even when restoring the user's preference.
+            options.audience = UUID()
+        }
         if options.audience == nil { options.audience = UUID() }
         change { $0.studio = options }
     }

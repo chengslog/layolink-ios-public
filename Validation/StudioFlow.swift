@@ -443,6 +443,21 @@ extension AppStore {
         precondition(daily.assistantReply?.reply == "你好！" && daily.studio.cards.isEmpty)
         await request("后天上午提交报告",#"{"reply":"收到","cards":[]}"#)
         precondition(daily.studio.cards.first?.title == "上午提交报告" && daily.studio.cards.first?["计划"] == DayBoundary.iso(DayBoundary.date(daily.day.tomorrowEnd)))
+        let originalAudience = daily.studioOptions.audience
+        daily.configureStudio { $0.model = "task-model"; $0.context = true }
+        daily.change { $0.endpoint = "https://example.invalid/v1"; $0.chatModel = "text-model"; $0.useSearch = true }
+        daily.configureStudio { $0.provider = .compatible }
+        precondition(!daily.studioOptions.context && daily.studioOptions.model == "task-model")
+        daily.configureStudio { $0.provider = .local }
+        precondition(!daily.studioOptions.context && daily.revisionCards.isEmpty && daily.prefs.chatModel == "text-model")
+        daily.configureStudio { $0.provider = .plan }
+        precondition(daily.studioOptions.context && daily.studioOptions.audience != originalAudience && !daily.mayReauthorize)
+        let restored = try AppStore(sample:sample,archive:LocalArchive(file:root.appendingPathComponent("daily.json")),now:now)
+        precondition(restored.studioOptions.provider == .plan && restored.studioOptions.context &&
+            restored.studioOptions.model == "task-model" && restored.prefs.chatModel == "text-model" && restored.prefs.useSearch)
+        restored.configureStudio { $0.provider = .compatible }
+        precondition(!restored.studioOptions.context && restored.prefs.endpoint == "https://example.invalid/v1")
+        print("PASS   Service configuration survives switching and reopen, with fresh original-card consent")
         print("PASS   Daily raw reply, empty and incorrect cards, repeat edit, one receipt, non-actions and day boundaries")
         print("PASS   Offline listing retry, exact query, stale lookup and consent gate (simulated)")
         print("PASS   Plus simulated price and idea follow-up without business writes")

@@ -37,7 +37,7 @@ assert "blue ? voiceBlue : Color.clear" in files["Dock.swift"]
 assert 'control("waveform","连续语音",blue:true)' in files["Dock.swift"]
 assert 'control("xmark","取消本次听写")' in files["Dock.swift"]
 assert "Appearance.shared.select(option)" in files["Settings.swift"]
-assert ".preferredColorScheme(.light)" in files["ChaoXiApp.swift"]
+assert ".preferredColorScheme(app?.assistantOpen == true || app?.path.last == .service ? assistantAppearance.override : .light)" in files["ChaoXiApp.swift"]
 assert not re.search(r"\.id\([^)]*(theme|Appearance)", "\n".join(files.values()), re.I)
 print("PASS   Theme color inventory, retained financial, warning, voice and custom tag roles")
 
@@ -55,7 +55,7 @@ assert re.search(r"enum AppTheme:\s*String,[^{]+\{\s*case dawn, forest, sea, san
 assert "let theme = Appearance.shared.theme" in horizon and "let palette = theme.palette" in horizon
 assert re.search(r"if theme == \.dawn \{\s*morningLight.*?\} else \{\s*"
                  r'Image\("Scene-" \+ theme\.rawValue\)\.resizable\(\)', horizon, re.S), "Scene lookup changed"
-assert "static var sky: Color { Color(cx: palette.action) }" in files["Styles.swift"]
+assert "static var sky: Color { adaptive(palette.action,dark:.systemTeal) }" in files["Styles.swift"]
 assert "static var action: Color { sky }" in files["Styles.swift"]
 assert "static var palette: AppTheme.Palette { Appearance.shared.theme.palette }" in files["Styles.swift"]
 assert "case .dawn:" in appearance and 'Palette("晨光", 0x4059a7,' in appearance

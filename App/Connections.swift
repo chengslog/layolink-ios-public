@@ -90,21 +90,100 @@ struct ServiceView: View {
     @State private var browsing = false
     @State private var loaded = false
     @State private var remove = false
-    @State private var testingModels = false
+    @State private var probe: Task<Void,Never>?
+    @State private var general = false
     var unchanged: Bool { app.prefs.endpoint == endpoint.trimmed && !app.prefs.endpoint.isEmpty }
-    var body: some View {
-        SettingsShell("助手服务",onBack:onBack) {
-            StudioSettings()
-            OptionGroup("备用接口状态") {
-                SettingRow(
-                    "Sparkles", .optionViolet, "兼容接口",
-                    app.prefs.endpoint.isEmpty ? "可选，需自行配置" : app.prefs.chatModel
-                ) {
-                    StatusTag(
-                        text: app.prefs.endpoint.isEmpty ? "未配置" : "已配置",
-                        tint: app.prefs.endpoint.isEmpty ? .muted : .action,
-                        background: app.prefs.endpoint.isEmpty ? .surfaceControl : .surfaceTint)
+    private var provider: StudioOptions.Provider { app.studioOptions.provider }
+    private var chooser: some View {
+        Menu {
+            ForEach(StudioOptions.Provider.allCases,id:\.self) { service in
+                Button {
+                    guard provider != service else { return }
+                    cancelProbe()
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+                    app.configureStudio { $0.provider = service }
+                } label: {
+                    if provider == service { Label(service.rawValue,systemImage:"checkmark") }
+                    else { Text(service.rawValue) }
                 }
+            }
+        } label: {
+            HStack(spacing:5) {
+                Text(provider.rawValue).cx(15,.medium).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName:"chevron.up.chevron.down").font(.system(size:12,weight:.medium))
+            }.padding(.horizontal,9).frame(minHeight:44).contentShape(Rectangle())
+        }.accessibilityLabel("选择服务").accessibilityValue(provider.rawValue).cxID("service.provider")
+    }
+    var body: some View {
+        VStack(spacing:0) {
+            HStack(spacing:4) {
+                if general {
+                    IconTap("left","返回助手服务",size:23) { general = false }.cxID("service.general.back")
+                } else if let onBack {
+                    IconTap("left","返回对话",size:23) { onBack() }.cxID("assistant.service.back")
+                } else { Back() }
+                Text(general ? "通用设置" : "助手服务").cx(17,.semibold).lineLimit(1)
+                    .minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                Spacer(minLength:2)
+                if !general { chooser }
+            }.padding(.horizontal,6).frame(minHeight:44)
+            ResultScroll(empty:nil,tail:42) {
+                VStack(alignment:.leading,spacing:16) {
+                    if general { AssistantGeneralSettings() }
+                    else {
+                        Button {
+                            cancelProbe()
+                            general = true
+                        } label: {
+                            HStack(spacing:10) {
+                                Mark("gear",18,.action)
+                                Text("通用设置").cx(15,.medium)
+                                Spacer()
+                                Text("语音、提醒与显示").cx(13).foregroundStyle(Color.muted)
+                                    .fixedSize(horizontal:false,vertical:true)
+                                Mark("ChevronRight",12,.muted)
+                            }.padding(.horizontal,14).frame(minHeight:48).contentShape(Rectangle())
+                        }.cxID("service.general")
+                        switch provider {
+                        case .local:
+                            AssistantSettingsCard("本机整理") {
+                                Text("在设备上拆分待办、整理文字和查询简报。").cx(15).cxID("service.local")
+                                Text("不联网。图片、文件和链接的内容分析需要选择联网服务。")
+                                    .cx(13).foregroundStyle(Color.muted)
+                            }
+                        case .plan: StudioSettings()
+                        case .compatible: compatible
+                        }
+                        if provider != .local {
+                            AssistantSettingsCard("对话") {
+                                PrefToggle("History",.optionSlate,"多轮上下文","仅追改时附当前服务的原卡，不发送历史和本机报告",Binding(
+                                    get:{ app.studioOptions.context },set:{ enabled in app.configureStudio { $0.context = enabled } }))
+                            }
+                        }
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.id(general ? "general" : provider.rawValue).scrollDismissesKeyboard(.interactively)
+        }.onAppear {
+            if loaded { return }
+            loaded = true
+            endpoint = app.prefs.endpoint
+            model = app.prefs.chatModel
+            search = app.prefs.searchEndpoint
+            browsing = app.prefs.useSearch
+        }
+        .onDisappear { cancelProbe() }
+        .alert("移除这台设备的兼容接口与密钥？",isPresented:$remove) {
+            Button("取消",role:.cancel) {}
+            Button("移除",role:.destructive) { if provider == .compatible { save(clear:true) } }
+        }
+    }
+    @ViewBuilder private var compatible: some View {
+            AssistantSettingsCard("兼容接口") {
+                Text(app.prefs.endpoint.isEmpty ? "未配置" : "已配置").cx(15,.semibold).cxID("service.compatible")
+                if !app.prefs.endpoint.isEmpty {
+                    Text(app.prefs.chatModel).cx(15).fixedSize(horizontal:false,vertical:true)
+                }
+                Text("兼容 Chat Completions，费用由接口提供方收取。").cx(13).foregroundStyle(Color.muted)
             }
             OptionGroup("兼容 Chat Completions 的服务") {
                 VStack(spacing: 13) {
@@ -123,43 +202,45 @@ struct ServiceView: View {
                     }
                 }.padding(.vertical, 14)
             }
-            Footnote("保存后使用备用接口，可能产生独立费用。OpenAI API 仅通过自行管理的安全服务接入，不在手机保存 OpenAI API 密钥。地址变更请重新填写授权。")
+            Footnote("地址变更需重填授权。请勿在此保存 OpenAI API 密钥。")
             if unchanged {
-                PanelButton("测试已保存的接口 · 仅读取模型目录",primary:false) {
-                    let saved = app.prefs
-                    testingModels = true
-                    Task { @MainActor in
-                        defer { testingModels = false }
-                        do {
-                            guard app.prefs.endpoint == saved.endpoint else { return }
-                            let request = try StudioProvider.modelProbe(endpoint:saved.endpoint,key:Secret.modelKey.read())
-                            let result = try await HTTPSClient.shared.perform(request)
-                            let names = try StudioProvider.modelNames(result)
-                            guard app.prefs.endpoint == saved.endpoint else { return }
-                            app.notice(names.contains(saved.chatModel) ? "已找到保存的模型" : "目录未列出已保存的模型")
-                        } catch { app.message = error.localizedDescription }
-                    }
-                }.disabled(testingModels)
+                PanelButton(probe == nil ? "测试已保存接口" : "正在读取模型目录…",primary:false) {
+                    testSavedService()
+                }.disabled(probe != nil).cxID("service.probe")
             }
             PanelButton("保存并使用兼容接口") { save() }.cxID("service.save")
             if !app.prefs.endpoint.isEmpty {
-                PanelButton("移除兼容接口并改用本机整理", primary: false) { remove = true }
+                PanelButton("移除兼容接口并改用本机整理",primary:false) { remove = true }
             }
-        }
-        .onAppear {
-            if loaded { return }
-            loaded = true
-            endpoint = app.prefs.endpoint
-            model = app.prefs.chatModel
-            search = app.prefs.searchEndpoint
-            browsing = app.prefs.useSearch
-        }
-        .alert("移除这台设备的助手服务与密钥？", isPresented: $remove) {
-            Button("取消", role: .cancel) {}
-            Button("移除", role: .destructive) { save(clear: true) }
+    }
+    private func cancelProbe() {
+        probe?.cancel()
+        probe = nil
+    }
+    private func testSavedService() {
+        let saved = app.prefs
+        let scope = app.studioOptions.audience
+        let profile = app.workspace.local.pairedID
+        probe = Task { @MainActor in
+            func current() -> Bool {
+                !Task.isCancelled && provider == .compatible && !general && scope == app.studioOptions.audience &&
+                    profile == app.workspace.local.pairedID && app.prefs.endpoint == saved.endpoint &&
+                    app.prefs.chatModel == saved.chatModel && unchanged
+            }
+            defer { if !Task.isCancelled { probe = nil } }
+            do {
+                guard current() else { return }
+                let request = try StudioProvider.modelProbe(endpoint:saved.endpoint,key:Secret.modelKey.read())
+                let result = try await HTTPSClient.shared.perform(request)
+                let names = try StudioProvider.modelNames(result)
+                guard current() else { return }
+                app.notice(names.contains(saved.chatModel) ? "已找到保存的模型" : "目录未列出已保存的模型")
+            } catch { if current() { app.message = error.localizedDescription } }
         }
     }
     func save(clear: Bool = false) {
+        guard provider == .compatible else { return }
+        cancelProbe()
         do {
             if !clear {
                 _ = try StudioProvider.compatibleURL(endpoint)
@@ -171,7 +252,7 @@ struct ServiceView: View {
             try app.configure(auth) {
                 var studio = $0.studio ?? StudioOptions()
                 studio.provider = clear ? .local : .compatible
-                studio.context = false
+                if clear || !unchanged || !token.isEmpty { studio.context = false }
                 studio.audience = UUID()
                 $0.studio = studio
                 $0.endpoint = clear ? "" : endpoint.trimmed

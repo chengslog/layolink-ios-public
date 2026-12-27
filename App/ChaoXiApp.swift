@@ -8,14 +8,40 @@ struct ChaoXiApp: App {
         WindowGroup {
             StartView()
                 .tint(Color.action)
-                .preferredColorScheme(.light)
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .environment(\.timeZone, DayBoundary.calendar.timeZone)
         }
     }
 }
 
+enum AssistantAppearance: String, CaseIterable {
+    case light = "浅色", dark = "深色", system = "跟随系统"
+    var override: ColorScheme? {
+        switch self {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return nil
+        }
+    }
+    static var key: String {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-ChaoXiScreens"), let i = args.firstIndex(of:"-TestStorage"),
+           args.indices.contains(i+1), let id = UUID(uuidString:args[i+1]) { return "test.assistant." + id.uuidString }
+        #endif
+        return "layolink.assistant.appearance"
+    }
+}
+
 struct StartView: View {
+    @AppStorage(AssistantAppearance.key) private var assistantAppearance: AssistantAppearance = .light
+    private var previewWidth: CGFloat? {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-ChaoXiScreens"), args.contains("-TestStorage"), args.contains("-CompactFixture") { return 320 }
+        #endif
+        return nil
+    }
     @State private var updates = PhoneUpdates()
     @State private var app: AppStore?
     @State private var error: String?
@@ -23,7 +49,7 @@ struct StartView: View {
     var body: some View {
         Group {
             if let app {
-                RootView().environment(app).environment(updates).environment(\.cxLargerText, app.prefs.largerText)
+                RootView().frame(width:previewWidth).environment(app).environment(updates).environment(\.cxLargerText, app.prefs.largerText)
                     .sheet(isPresented: $updates.showing, onDismiss: updates.postpone) {
                         if let item = updates.release { UpdateSheet(item: item) }
                     }
@@ -52,6 +78,7 @@ struct StartView: View {
                 }.task { start() }
             }
         }
+        .preferredColorScheme(app?.assistantOpen == true || app?.path.last == .service ? assistantAppearance.override : .light)
         .onChange(of: phase) { _, phase in
             guard let app else { return }
             if phase == .active {
@@ -177,8 +204,14 @@ struct RootView: View {
                             if app.assistantOpen && (app.toast != nil || app.undo != nil) {
                                 NoticeBar()
                             }
-                            ActionDock(voice: voice, dock: dock, viewportHeight:g.size.height - dock.bottom).padding(.horizontal, DockLayout.sideInset)
-                        }.padding(.bottom, dock.bottom).zIndex(8)
+                            ActionDock(voice: voice, dock: dock, viewportHeight:g.size.height - dock.bottom, viewportWidth:g.size.width).padding(.horizontal, DockLayout.sideInset)
+                        }.padding(.bottom, dock.bottom)
+                            .background {
+                                // Paint behind the whole reserved gesture inset, outside the input's padding.
+                                if app.assistantOpen {
+                                    Color(uiColor:.systemBackground).ignoresSafeArea(.container).allowsHitTesting(false)
+                                }
+                            }.zIndex(8)
                     }
                     if let reveal = app.folderReveal {
                         FolderTray(reveal: reveal).zIndex(35)

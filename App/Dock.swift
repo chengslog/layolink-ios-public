@@ -206,11 +206,41 @@ private struct DockGlassGroup<Content: View>: View {
     }
 }
 
+private struct ComposerGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius:26,style:.continuous)
+        Group {
+            if opaque {
+                content.background(Color(uiColor:.secondarySystemBackground),in:shape)
+            } else {
+                #if compiler(>=6.2)
+                if #available(iOS 26.0, *) {
+                    content.glassEffect(.regular,in:shape)
+                } else {
+                    content.background(.ultraThinMaterial,in:shape)
+                }
+                #else
+                content.background(.ultraThinMaterial,in:shape)
+                #endif
+            }
+        }.overlay {
+            shape.strokeBorder(LinearGradient(colors:[
+                .white.opacity(scheme == .dark ? 0.32 : 0.9),
+                .primary.opacity(opaque ? 0.22 : 0.11)
+            ],startPoint:.top,endPoint:.bottom),lineWidth:0.7).allowsHitTesting(false)
+        }
+    }
+}
+
 struct ActionDock: View {
     @Environment(AppStore.self) var app
     let voice: VoiceInput
     let dock: DockLayout
     let viewportHeight: CGFloat
+    let viewportWidth: CGFloat
+    private var entryMargin: CGFloat { max(0,min(42,viewportWidth * 0.08) - 14) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionMotion
     @State private var waiting: Task<Void, Never>?
@@ -280,7 +310,7 @@ struct ActionDock: View {
                                 if !left { Spacer(minLength: 0) }
                             }
                         } else if !app.assistantReservesSpace && app.isRoot {
-                            tabs.padding(left ? .leading : .trailing, DockLayout.actionSpace + 54)
+                            tabs.padding(left ? .leading : .trailing, DockLayout.actionSpace + DockLayout.height + 8)
                                 .opacity(app.showMenu ? 0.55 : 1)
                                 .allowsHitTesting(!app.showMenu).accessibilityHidden(app.showMenu)
                                 .transition(.opacity)
@@ -293,10 +323,8 @@ struct ActionDock: View {
                                 Button {
                                     if !verifySharedChat() { activateKeyboard() }
                                 } label: {
-                                    Image(systemName:"sparkles").font(.system(size:21,weight:.medium))
-                                        .foregroundStyle(Color.action).frame(width:46,height:46)
-                                        .dockGlass(in:Circle()).contentShape(Circle())
-                                }.accessibilityLabel("打开助手").cxID("assistant.open")
+                                    actionCircle("Sparkles")
+                                }.buttonStyle(.plain).accessibilityLabel("打开助手").cxID("assistant.open")
                             }
                             if !left { plusButton.targetFrame("dock.plus") }
                         }
@@ -384,10 +412,13 @@ struct ActionDock: View {
         }.padding(4).dockGlass(in: Capsule())
             .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: app.tab)
     }
-    private var plusButton: some View {
-        Mark("plus",26,.action)
+    private func actionCircle(_ icon: String) -> some View {
+        Mark(icon,26,.action)
             .frame(width:DockLayout.height,height:DockLayout.height)
             .dockGlass(in:Circle()).contentShape(Circle())
+    }
+    private var plusButton: some View {
+        actionCircle("plus")
             .opacity(app.drag?.source == .insert ? 0.32 : 1)
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -496,6 +527,7 @@ struct ActionDock: View {
         typing = true
     }
     private func submit() {
+        attachments = false
         abandonResult()
         guard !importing, !app.assistantBusy, app.assistantInput.nonempty != nil else { return }
         let references = outboundReferences
@@ -586,16 +618,19 @@ struct ActionDock: View {
             Image(systemName:symbol).font(.system(size:18,weight:.medium))
                 .foregroundStyle(blue ? Color.white : Color.primary)
                 .frame(width:36,height:36).background(blue ? voiceBlue : Color.clear,in:Circle())
-                .frame(width:42,height:44).contentShape(Rectangle())
+                .frame(width:44,height:44).contentShape(Rectangle())
         }.accessibilityLabel(label)
     }
     private var assistantEntry: some View {
         HStack(spacing:0) {
             if recording { control("xmark","取消本次听写") { abandonResult(); typing = true }.cxID("speech.cancel") }
-            else { control("plus","添加附件") { showHistory = false; attachments.toggle() }.disabled(app.assistantBusy).cxID("assistant.attach") }
+            else { control("plus","添加附件") { showHistory = false
+                voiceReport = ""
+                withAnimation(reduceMotion ? nil : .snappy(duration:0.2)) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
-                TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { app.studioFailure = nil; app.assistantInput = $0 } }))
-                    .focused($typing).submitLabel(.send).onSubmit { if !recording { submit() } }
+                TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { app.studioFailure = nil; app.assistantInput = $0 } }),axis:.vertical)
+                    .lineLimit(1...4).cx(17).focused($typing)
+                    .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
                     .disabled(app.assistantBusy || recording).opacity(recording ? 0 : 1).cxID("assistant.input")
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
@@ -621,8 +656,10 @@ struct ActionDock: View {
                     control("arrow.up","发送",blue:true) { submit() }.cxID("assistant.send")
                 }
             }
-        }.padding(.horizontal,5).padding(.vertical,4)
-            .background(.regularMaterial,in:Capsule()).shadow(color:.black.opacity(0.09),radius:9,y:3)
+        }.padding(.horizontal,6).padding(.vertical,4)
+            .modifier(ComposerGlass())
+            .padding(.horizontal,entryMargin)
+            .layoutPriority(1)
     }
     private var livePanel: some View {
         VStack(spacing:22) {
@@ -657,6 +694,7 @@ struct ActionDock: View {
         IconTap("History", "会话记录", size: 19, color: showHistory ? .sky : .muted) {
             abandonResult()
             typing = false
+            attachments = false
             showHistory.toggle()
         }.cxID("assistant.history")
     }
@@ -767,10 +805,10 @@ struct ActionDock: View {
                     }.flexStart()
                 }.frame(maxHeight: .infinity).defaultScrollAnchor(.bottom)
             } else {
-                AssistantDeck(attachments:$attachments,working:$importing)
+                AssistantDeck(attachments:$attachments,working:$importing,menuInset:entryMargin + 6)
                     .disabled(recording)
             }
-            if let failure = app.studioFailure {
+            if !attachments, let failure = app.studioFailure {
                 HStack {
                     Text(failure).cx(13).foregroundStyle(Color.warn).flexStart()
                     Button("重试") { submit() }.foregroundStyle(Color.action)

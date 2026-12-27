@@ -17,6 +17,7 @@ struct AssistantDeck: View {
     @State private var confirmClear = false
     @State private var clear = false
     @Binding var working: Bool
+    let menuInset: CGFloat
     @State private var picking = false
     @State private var link = false
     @State private var address = ""
@@ -149,7 +150,7 @@ struct AssistantDeck: View {
                     }
                     Color.clear.frame(height:1).id("thread.end")
                 }.frame(maxWidth:.infinity,alignment:.leading).disabled(app.assistantBusy)
-            }.defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+            }.cxID("assistant.thread").defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
             .onChange(of:app.assistantBusy) { _,_ in proxy.scrollTo("thread.end",anchor:.bottom) }
             .onChange(of:app.studio.material.isEmpty) { _, empty in if !empty { proxy.scrollTo("material",anchor:.center) } }
             .onChange(of:app.assistantSession.count) { _,_ in proxy.scrollTo("thread.end",anchor:.bottom) }
@@ -172,8 +173,14 @@ struct AssistantDeck: View {
                 }.buttonStyle(CapsuleActionStyle()).disabled(selected.isEmpty || working || app.assistantBusy || !app.assistantInput.isEmpty || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
                     .cxID("studio.accept")
             }
-            if attachments { tools.fixedSize(horizontal:false,vertical:true) }
         }.cx(14).foregroundStyle(Color.ink)
+        .overlay(alignment:.bottomLeading) {
+            if attachments {
+                Color.clear.contentShape(Rectangle()).onTapGesture { attachments = false }
+                tools.padding(.leading,menuInset)
+                    .transition(.scale(scale:0.82,anchor:.bottomLeading).combined(with:.opacity))
+            }
+        }
         .onDisappear { cancelRead() }
         .photosPicker(isPresented:$picking,selection:$photo,matching:.images)
         .sheet(isPresented:$link) {
@@ -357,22 +364,31 @@ struct AssistantDeck: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
             action()
         } label: {
-            VStack(spacing:3) { Image(systemName:icon).font(.body); Text(label).cx(13) }
-                .frame(maxWidth:.infinity,minHeight:48).contentShape(Rectangle())
+            HStack(spacing:12) {
+                Image(systemName:icon).font(.system(size:17,weight:.medium)).frame(width:24)
+                Text(label).cx(16)
+                Spacer(minLength:0)
+            }.padding(.horizontal,14).frame(minHeight:44).contentShape(Rectangle())
         }.cxID(id)
     }
     private var tools: some View {
-        HStack(spacing:4) {
+        VStack(spacing:0) {
             attachment("图片","photo","assistant.photo") { picking = true }
             attachment("文件","doc","assistant.document") { file = true }
             attachment("链接","link","assistant.link") {
                 address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
                 link = true
             }
+            Divider().padding(.horizontal,12)
             Button { attachments = false } label: {
-                Text("完成").frame(minWidth:58,minHeight:48).contentShape(Rectangle())
+                Text("完成").cx(15,.medium).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
             }.cxID("assistant.attach.done")
-        }.buttonStyle(.plain).foregroundStyle(Color.action).disabled(working || app.assistantBusy)
+        }.buttonStyle(.plain).foregroundStyle(Color.primary)
+            .frame(width:152).fixedSize(horizontal:false,vertical:true)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:19,style:.continuous))
+            .overlay { RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(Color.primary.opacity(0.09)).allowsHitTesting(false) }
+            .shadow(color:.black.opacity(0.08),radius:7,y:2)
+            .disabled(working || app.assistantBusy)
     }
     private var material: some View {
         @Bindable var app = app

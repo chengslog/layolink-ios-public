@@ -1,125 +1,243 @@
 import SwiftUI
 
+struct AssistantSettingsCard<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+    var body: some View {
+        OptionGroup(title) {
+            VStack(alignment:.leading,spacing:12) { content }
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .padding(.vertical,14)
+        }
+    }
+}
+
+// Only mounted for the selected subscription service. A catalog request
+// cannot take ownership of the screen again after a switch or dismissal.
 struct StudioSettings: View {
     @Environment(AppStore.self) private var app
     @State private var status = ""
-    @Environment(\.scenePhase) private var phase
-    @State private var permissions = ""
-    @State private var busy = false
     @State private var models: [(String,String)] = []
-    @State private var key = "账户别名"
-    @State private var value = ""
-    @State private var clear = false
+    @State private var job: Task<Void,Never>?
     @State private var confirmUnlink = false
+    @State private var revoke = false
+    @State private var feedback = ""
     private var options: StudioOptions { app.studioOptions }
-    private func binding<T>(_ path: WritableKeyPath<StudioOptions,T>) -> Binding<T> {
-        Binding(get:{ options[keyPath:path] },set:{ value in app.configureStudio { $0[keyPath:path] = value } })
+    private var fixture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        return app.testClock != nil && ProcessInfo.processInfo.arguments.contains("-ServiceFixture")
+        #else
+        return false
+        #endif
+    }
+    private func refreshStatus() {
+        #if DEBUG && targetEnvironment(simulator)
+        if fixture {
+            status = "sample-long-account-for-layout-checks@example.invalid · 已授权"
+            return
+        }
+        #endif
+        status = PlanSession.shared.status
     }
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
-        busy = true
-        Task { @MainActor in
-            defer { busy = false; status = PlanSession.shared.configured ? PlanSession.shared.status : "" }
-            do { try await operation() } catch { app.message = error.localizedDescription }
+        guard job == nil, options.provider == .plan else { return }
+        feedback = ""
+        let scope = options.audience
+        let profile = app.workspace.local.pairedID
+        job = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    job = nil
+                    if options.provider == .plan && profile == app.workspace.local.pairedID { refreshStatus() }
+                }
+            }
+            guard !Task.isCancelled, options.provider == .plan, options.audience == scope else { return }
+            do { try await operation() }
+            catch {
+                if !Task.isCancelled && options.provider == .plan && profile == app.workspace.local.pairedID {
+                    app.message = error.localizedDescription
+                }
+            }
+        }
+    }
+    private func current(_ scope: UUID?, _ profile: String?) -> Bool {
+        !Task.isCancelled && options.provider == .plan && options.audience == scope && app.workspace.local.pairedID == profile
+    }
+    private func fetchModels() async throws {
+        let scope = options.audience
+        let profile = app.workspace.local.pairedID
+        #if DEBUG && targetEnvironment(simulator)
+        if fixture {
+            try? await Task.sleep(for:.seconds(6))
+            guard current(scope,profile) else { return }
+            models = [("sample-model","Example")]
+            feedback = "已读取 1 个可用模型"
+            return
+        }
+        #endif
+        let rows = try await PlanSession.shared.models()
+        guard current(scope,profile) else { return }
+        models = rows
+        feedback = "已读取 \(rows.count) 个可用模型"
+    }
+    private func login() {
+        let scope = options.audience
+        let profile = app.workspace.local.pairedID
+        run {
+            app.isolateStudio()
+            try await PlanSession.shared.login()
+            guard current(scope,profile) else { return }
+            app.configureStudio { $0.audience = UUID() }
+            refreshStatus()
+            do { try await fetchModels() }
+            catch {
+                if !Task.isCancelled && options.provider == .plan {
+                    feedback = "登录成功，读取模型失败。" + error.localizedDescription
+                }
+            }
+        }
+    }
+    private func logout(local: Bool) {
+        let scope = options.audience
+        let profile = app.workspace.local.pairedID
+        run {
+            app.isolateStudio()
+            try await PlanSession.shared.logout(localOnly:local)
+            guard current(scope,profile) else { return }
+            models = []
+            app.configureStudio { $0.model = ""; $0.context = false; $0.audience = UUID() }
+        }
+    }
+    @ViewBuilder private var account: some View {
+        let parts = status.components(separatedBy:" · ")
+        if parts.count > 1 {
+            Text(parts.dropLast().joined(separator:" · ")).cx(15,.medium)
+                .fixedSize(horizontal:false,vertical:true).privacySensitive().cxID("studio.account")
+            Text(parts.last ?? "").cx(14).foregroundStyle(Color.muted).cxID("studio.authorization")
+        } else {
+            Text("ChatGPT · " + status).cx(15,.medium).fixedSize(horizontal:false,vertical:true).cxID("studio.authorization")
         }
     }
     var body: some View {
-        OptionGroup("叠应助手") {
-            SettingRow("Sparkles",.optionViolet,"助手服务","本机整理不联网，其他服务仅按选择使用") {
-                Picker("服务",selection:binding(\.provider)) {
-                    ForEach(StudioOptions.Provider.allCases,id:\.self) { item in
-                        if item != .plan || PlanSession.shared.configured {
-                            Text(item.rawValue).tag(item)
-                        } else if options.provider == .plan {
-                            Text("ChatGPT（不可用）").tag(item).disabled(true)
-                        }
-                    }
-                }.labelsHidden()
-            }
+        AssistantSettingsCard("ChatGPT 套餐") {
             if !PlanSession.shared.configured {
-                VStack(alignment:.leading,spacing:8) {
-                    Text("ChatGPT 暂不可用").cx(17,.semibold).cxID("studio.plan.unavailable")
-                    Text("需要 iOS 17.4 及已配置客户端与关联域名的版本。可使用本机整理；不会自动切换到其他服务。").cx(13)
-                    if options.provider == .plan {
-                        Button("改用本机整理") { app.configureStudio { $0.provider = .local } }
-                    }
-                    Button("仅清除此机的 ChatGPT 登录凭据") { confirmUnlink = true }.disabled(busy)
-                        .confirmationDialog("仅解绑本机，不撤销远端授权？",isPresented:$confirmUnlink,titleVisibility:.visible) {
-                            Button("仅解绑本机",role:.destructive) { logout(true) }
-                        }
-                }.padding(.vertical,12)
+                Text("ChatGPT 暂不可用").cx(17,.semibold).cxID("studio.plan.unavailable")
+                Text("此版本未配置登录方式，可切换至本机整理。").cx(13)
+                Button("仅清除此机的 ChatGPT 登录凭据") { confirmUnlink = true }
             } else {
-                VStack(alignment:.leading,spacing:12) {
-                    Text("ChatGPT · " + status).cx(17,.semibold)
-                    if PlanSession.shared.usesLoopback {
-                        Text("本机回环登录，请在 5 分钟内完成。")
-                            .cx(13).cxID("studio.local.registration")
+                account
+                if PlanSession.shared.usesLoopback {
+                    Text("本机回环登录，请在 5 分钟内完成。").cx(13).foregroundStyle(Color.muted).cxID("studio.local.registration")
+                }
+                Button(PlanSession.shared.needsConsent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录") {
+                    login()
+                }.cxID("studio.login").disabled(fixture)
+                HStack {
+                    Button("刷新授权") {
+                        run { _ = try await PlanSession.shared.token(force:true) }
+                    }.disabled(fixture)
+                    Spacer()
+                    Button("连接测试") { run { try await fetchModels() } }.cxID("studio.probe")
+                }
+                if job != nil { ProgressView().cxID("studio.progress") }
+                if !feedback.isEmpty { Text(feedback).cx(13).cxID("studio.feedback") }
+                Divider()
+                Text("套餐模型").cx(13).foregroundStyle(Color.muted)
+                Picker("套餐模型",selection:Binding(get:{ options.model },set:{ name in
+                    if options.provider == .plan { app.configureStudio { $0.model = name } }
+                })) {
+                    if !options.model.isEmpty && !models.contains(where:{ $0.0 == options.model }) {
+                        Text(options.model).tag(options.model)
                     }
-                    Button(PlanSession.shared.needsConsent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录") {
-                        run {
-                            app.isolateStudio()
-                            try await PlanSession.shared.login()
-                            app.configureStudio { $0.provider = .plan; $0.model = ""; $0.audience = UUID() }
-                            status = PlanSession.shared.status
-                            do {
-                                models = try await PlanSession.shared.models()
-                            } catch {
-                                app.message = "ChatGPT 登录已成功，但获取模型列表失败：" + error.localizedDescription
-                            }
-                        }
-                    }.cxID("studio.login")
-                    HStack {
-                        Button("刷新授权") { run { _ = try await PlanSession.shared.token(force:true) } }
-                        Spacer()
-                        Button("连接测试") {
-                            run {
-                                models = try await PlanSession.shared.models()
-                                app.notice("已读取 \(models.count) 个可用模型")
-                            }
-                        }
-                    }
-                    Picker("套餐模型",selection:binding(\.model)) {
-                        if !options.model.isEmpty && !models.contains(where:{ $0.0 == options.model }) {
-                            Text(options.model).tag(options.model)
-                        }
-                        Text("自动 · 首个可用").tag("")
-                        ForEach(models.indices,id:\.self) { i in Text(models[i].1).tag(models[i].0) }
-                    }
-                    HStack {
-                        Button("退出并撤销授权") { logout(false) }
-                        Spacer()
-                        Button("仅解绑本机") { logout(true) }
-                    }
-                    if busy { ProgressView() }
-                }.padding(.vertical,12).disabled(busy).onAppear { status = PlanSession.shared.status }
+                    Text("自动 · 首个可用").tag("")
+                    ForEach(models.indices,id:\.self) { i in Text(models[i].1).tag(models[i].0) }
+                }.labelsHidden().cxID("studio.model")
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:20) { signOut; unlink }.fixedSize(horizontal:true,vertical:false)
+                    VStack(alignment:.leading,spacing:12) { signOut; unlink }
+                }.disabled(fixture)
+                Text("连接测试仅读取模型目录。仅解绑本机不会撤销远端授权。")
+                    .cx(13).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+                    .cxID("studio.plan.help")
             }
-            if (try? ShareInbox.shared()) == nil {
-                Text("系统分享不可用。可在助手内粘贴文字、选择照片或导入文件。").cx(13)
+        }.cx(15).disabled(job != nil)
+            .onAppear { refreshStatus() }
+            .onDisappear { job?.cancel(); job = nil }
+            .confirmationDialog("仅解绑本机，不撤销远端授权？",isPresented:$confirmUnlink,titleVisibility:.visible) {
+                Button("仅解绑本机",role:.destructive) { logout(local:true) }
             }
+            .confirmationDialog("退出并撤销 ChatGPT 套餐授权？",isPresented:$revoke,titleVisibility:.visible) {
+                Button("退出并撤销授权",role:.destructive) { logout(local:false) }
+            }
+    }
+    private var signOut: some View { Button("退出并撤销授权") { revoke = true } }
+    private var unlink: some View { Button("仅解绑本机") { confirmUnlink = true } }
+}
+
+struct AssistantGeneralSettings: View {
+    @Environment(AppStore.self) private var app
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(AssistantAppearance.key) private var appearance: AssistantAppearance = .light
+    @State private var permissions = ""
+    @State private var saving = false
+    @State private var key = "账户别名"
+    @State private var value = ""
+    @State private var clear = false
+    private var options: StudioOptions { app.studioOptions }
+    private func setSpeech(_ enabled: Bool) {
+        if !enabled { app.change { $0.useSpeech = false }; return }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false; permissions = VoiceInput.permissionStatus }
+            if await VoiceInput.authorize() { app.change { $0.useSpeech = true } }
+            else { app.message = "请在系统设置中允许麦克风与语音识别。" }
         }
-        Footnote("套餐授权和额度由 ChatGPT 决定。连接测试仅读取模型列表。仅解绑本机不会撤销远端授权。")
-        OptionGroup("权限与操作") {
-            Footnote("麦克风听写后可编辑。连续语音停顿后发送文字，草稿需确认。")
-            PrefToggle("History",.optionSlate,"多轮上下文","仅追改时附当前服务生成的原卡，不外发历史和本机报告",binding(\.context))
-            PrefToggle("ai",.optionSlate,"每日简报提醒","每天 08:00 提醒，打开后本机查询",Binding(
-                get:{ options.proactive },set:{ enabled in
-                    run {
-                        if enabled {
-                            guard try await PhoneAlerts.shared.request() else { throw ChaoXiError.invalid("请先开启通知权限。") }
-                        }
-                        app.configureStudio { $0.proactive = enabled }
-                        await PhoneAlerts.shared.refresh(app.workspace)
-                    }
-                }))
-            Text(permissions).cx(13).foregroundStyle(Color.muted)
+    }
+    private func setReminder(_ enabled: Bool) {
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                if enabled {
+                    guard try await PhoneAlerts.shared.request() else { throw ChaoXiError.invalid("请先开启通知权限。") }
+                }
+                app.configureStudio { $0.proactive = enabled }
+                await PhoneAlerts.shared.refresh(app.workspace)
+            } catch { app.message = error.localizedDescription }
+        }
+    }
+    var body: some View {
+        AssistantSettingsCard("权限与提醒") {
+            Text("听写后可以编辑。连续语音在停顿后发送文字，草稿需确认。")
+                .cx(14).fixedSize(horizontal:false,vertical:true).cxID("service.speech.help")
+            PrefToggle("Mic",.action,"本机语音输入","本机识别普通话",Binding(
+                get:{ app.prefs.useSpeech && VoiceInput.granted },set:setSpeech))
+            Text(permissions).cx(13).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
                 .onChange(of:phase,initial:true) { _, state in
                     if state == .active { permissions = VoiceInput.permissionStatus }
                 }
             Button("打开系统权限设置") {
                 if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-            }.padding(.vertical,10)
+            }.cxID("service.permissions")
+            Divider()
+            PrefToggle("ai",.optionSlate,"每日简报提醒","每天 08:00 提醒，打开后本机查询",Binding(
+                get:{ options.proactive },set:setReminder))
+        }.disabled(saving)
+        AssistantSettingsCard("显示与导入") {
+            Picker("助手外观",selection:$appearance) {
+                ForEach(AssistantAppearance.allCases,id:\.self) { mode in Text(mode.rawValue).tag(mode) }
+            }.pickerStyle(.segmented).cxID("service.appearance")
+            if app.testClock != nil || (try? ShareInbox.shared()) == nil {
+                Text("系统分享不可用。可在助手内粘贴文字、选择图片或导入文件。").cx(13)
+                    .fixedSize(horizontal:false,vertical:true).cxID("service.share.help")
+            }
         }
-        Footnote("本机查询不联网。其他输入和附件文字可发给所选模型及检索服务。交易和资金需逐项核对，助手不能下单。凭证原图留在本机，换机前请加密导出。")
-        OptionGroup("显式偏好") {
+        Footnote("本机查询不联网。发送前可核对附件文字。交易和资金需逐项确认，助手不能下单。")
+        AssistantSettingsCard("显式偏好") {
             VStack(alignment:.leading,spacing:10) {
                 ForEach(options.preferences.keys.sorted(),id:\.self) { name in
                     HStack {
@@ -141,25 +259,17 @@ struct StudioSettings: View {
                     app.configureStudio { $0.preferences[key] = String(value.prefix(600)) }
                     value = ""
                 }.disabled(value.nonempty == nil)
-            }.padding(.vertical,12)
+            }
         }
         Footnote("使用模型时会附带偏好，账户和标的别名仅本机解析。费用偏好不能代替真实成交凭证。")
-        OptionGroup("使用记录") {
+        AssistantSettingsCard("使用记录") {
             DisclosureGroup("最近 80 次操作") {
                 let rows = app.workspace.local.assistantLog ?? []
                 ForEach(rows.indices,id:\.self) { i in Text(rows[i]).cx(13) }
-            }.padding(.vertical,10)
-            Button("清除会话、草稿和使用记录",role:.destructive) { clear = true }.padding(.vertical,10)
+            }
+            Button("清除会话、草稿和使用记录",role:.destructive) { clear = true }
         }.confirmationDialog("清除后无法恢复，已保存的业务记录不受影响。",isPresented:$clear,titleVisibility:.visible) {
             Button("清除",role:.destructive) { app.clearStudio() }
-        }
-    }
-    private func logout(_ local: Bool) {
-        run {
-            app.isolateStudio()
-            try await PlanSession.shared.logout(localOnly:local)
-            models = []
-            app.configureStudio { $0.model = ""; $0.context = false; $0.audience = UUID() }
         }
     }
 }

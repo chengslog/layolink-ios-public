@@ -796,6 +796,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot(extraArguments:["-LocalAuthorizationFixture"])
         tap(app,"settings")
         tap(app,"settings.助手服务")
+        selectService(app,"ChatGPT")
         XCTAssertTrue(find(app,"studio.local.registration").label.contains("本机回环"))
         XCTAssertEqual(find(app,"studio.login").label,"使用 ChatGPT 登录")
         tap(app,"studio.login")
@@ -817,6 +818,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot(extraArguments:["-NoLoginConfiguration"])
         tap(app, "settings")
         tap(app, "settings.助手服务")
+        selectService(app,"ChatGPT")
         XCTAssertTrue(find(app,"studio.plan.unavailable").label.contains("暂不可用"))
         XCTAssertFalse(app.buttons["使用 ChatGPT 登录"].exists)
         XCTAssertFalse(app.buttons["刷新授权"].exists)
@@ -829,6 +831,178 @@ final class ChaoXiUITests: XCTestCase {
         input.typeText(text)
         tap(app,"assistant.send")
         _ = find(app,"studio.accept")
+    }
+
+    // Screenshots stay on the disposable simulator. Record numeric measurements only.
+    private struct Pixels {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        @MainActor init(_ app:XCUIApplication) {
+            let image = XCUIScreen.main.screenshot().image.cgImage!
+            let w = Int(app.frame.width), h = Int(app.frame.height)
+            var data = [UInt8](repeating:0,count:w*h*4)
+            data.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
+                                        space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.interpolationQuality = .high
+                context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+            }
+            bytes = data
+            width = w
+            height = h
+        }
+        func rgb(_ x:CGFloat,_ y:CGFloat) -> [Int] {
+            let i = 4 * (min(height-1,max(0,Int(y))) * width + min(width-1,max(0,Int(x))))
+            return (0..<3).map { Int(bytes[i+$0]) }
+        }
+        func rim(_ frame:CGRect) -> (Int,Int) {
+            var best = 0, peak = 0
+            for radius in 20...34 {
+                var score = 0
+                for i in 0..<64 {
+                    let angle = CGFloat(i) * .pi / 32
+                    func sample(_ delta:Int) -> [Int] {
+                        let r = CGFloat(radius + delta)
+                        return rgb(frame.midX + r*cos(angle),frame.midY + r*sin(angle))
+                    }
+                    let a = sample(-1), b = sample(1)
+                    for channel in 0...2 { score += abs(a[channel]-b[channel]) }
+                }
+                if score > peak { best = radius; peak = score }
+            }
+            return (2*best,peak)
+        }
+    }
+    @MainActor private func inspectEntry(_ app:XCUIApplication,width:CGFloat,dark:Bool,keyboard:Bool) {
+        let add = find(app,"assistant.attach").frame
+        let voice = find(app,"assistant.live").frame
+        let mic = find(app,"assistant.mic").frame
+        let edge = (app.frame.width-width)/2
+        let margin = add.minX - edge - 6
+        let last = app.staticTexts["Sample message 24"].firstMatch
+        XCTAssertEqual(margin,width * 0.08,accuracy:1)
+        XCTAssertEqual(app.frame.width-edge-voice.maxX-6,margin,accuracy:1)
+        XCTAssertTrue(voice.width >= 44 && mic.width >= 44 && add.width >= 44 && mic.maxX <= voice.minX + 1)
+        XCTAssertTrue(last.waitForExistence(timeout:4))
+        XCTAssertTrue(last.isHittable)
+        XCTAssertLessThan(last.frame.maxY,add.minY - 4)
+        let shot = Pixels(app)
+        let side = edge+4
+        let background = shot.rgb(side,add.midY)
+        let expected = dark ? 0 : 255
+        let band = (0...75).flatMap { shot.rgb(side,app.frame.maxY-1-CGFloat($0)) }
+        let deviation = band.map { abs($0-expected) }.max() ?? 255
+        print("ENTRY width \(width) dark \(dark) keyboard \(keyboard) margin \(margin) add \(add) mic \(mic) live \(voice) last \(last.frame.maxY) rgb \(background) bottomDeviation \(deviation)")
+        XCTAssertTrue(background.allSatisfy { abs($0-expected) < 22 })
+        if keyboard {
+            XCTAssertTrue(app.keyboards.firstMatch.exists)
+            XCTAssertLessThanOrEqual(voice.maxY+4,app.keyboards.firstMatch.frame.minY+1)
+        } else {
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
+            XCTAssertLessThanOrEqual(voice.maxY+4,app.frame.height-12)
+            XCTAssertLessThan(deviation,18)
+        }
+    }
+    @MainActor func testDailyLayout() {
+        let app = boot(extraArguments:["-ThreadFixture"])
+        let ai = find(app,"assistant.open")
+        let add = find(app,"add")
+        let circles = Pixels(app)
+        let lhs = circles.rim(ai.frame), rhs = circles.rim(add.frame)
+        print("CIRCLES ai \(ai.frame), plus \(add.frame), screen diameters and edge contrast \(lhs) \(rhs)")
+        XCTAssertTrue(add.isHittable && ai.isHittable)
+        XCTAssertEqual(ai.frame.size,add.frame.size)
+        XCTAssertEqual(ai.frame.midY,add.frame.midY,accuracy:0.5)
+        XCTAssertEqual(ai.frame.width,58,accuracy:1)
+        XCTAssertEqual(lhs.0,rhs.0,accuracy:4)
+        XCTAssertTrue((52...64).contains(lhs.0) && (52...64).contains(rhs.0))
+        tap(app,"add")
+        dismissCard(app)
+        tap(app,"assistant.open")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        inspectEntry(app,width:app.frame.width,dark:false,keyboard:true)
+        tap(app,"assistant.history")
+        tap(app,"assistant.history")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
+        let thread = find(app,"assistant.thread")
+        thread.swipeDown()
+        thread.swipeUp()
+        thread.swipeUp()
+        inspectEntry(app,width:app.frame.width,dark:false,keyboard:false)
+        let field = find(app,"assistant.input")
+        field.tap()
+        let before = field.frame.height
+        field.typeText("Synthetic agenda for next week in the library and another meeting afterwards")
+        print("MULTILINE \(before) -> \(field.frame.height)")
+        XCTAssertGreaterThan(field.frame.height,before)
+        XCTAssertTrue(find(app,"assistant.send").isHittable)
+    }
+    @MainActor private func selectService(_ app:XCUIApplication,_ name:String) {
+        tap(app,"service.provider")
+        let option = app.buttons.matching(NSPredicate(format:"label == %@",name)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout:5))
+        option.tap()
+    }
+    @MainActor func testDailyServices() {
+        let app = boot(extraArguments:["-ServiceFixture","-CompactFixture","-ThreadFixture",
+                                       "-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"])
+        tap(app,"assistant.open")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        tray(app)
+        tap(app,"assistant.attach.done")
+        tap(app,"assistant.service")
+        let account = find(app,"studio.account")
+        let auth = find(app,"studio.authorization")
+        let bound = (app.frame.width - 320)/2
+        let shot = Pixels(app)
+        print("SETTINGS account \(account.frame) authorization \(auth.frame) background \(shot.rgb(bound + 5,account.frame.midY))")
+        XCTAssertGreaterThan(account.frame.height,32)
+        XCTAssertTrue(account.frame.minX >= bound+14 && account.frame.maxX <= bound+306)
+        XCTAssertGreaterThanOrEqual(auth.frame.minY-account.frame.maxY,8)
+        XCTAssertEqual(auth.label,"已授权")
+        tap(app,"studio.probe")
+        selectService(app,"本机整理")
+        XCTAssertTrue(find(app,"service.local").isHittable)
+        XCTAssertFalse(account.exists || app.buttons["studio.login"].exists || app.textFields["service.address"].exists)
+        selectService(app,"兼容接口")
+        XCTAssertTrue(find(app,"service.compatible").exists)
+        XCTAssertEqual(find(app,"service.address").value as? String,"https://example.invalid/v1")
+        XCTAssertEqual(find(app,"service.model").value as? String,"sample-compatible")
+        XCTAssertFalse(app.staticTexts["studio.feedback"].exists || account.exists || app.staticTexts["service.local"].exists)
+        selectService(app,"ChatGPT")
+        XCTAssertTrue(account.waitForExistence(timeout:4))
+        XCTAssertFalse(app.staticTexts["studio.feedback"].exists || app.textFields["service.address"].exists)
+        XCTAssertTrue(find(app,"studio.model").exists)
+        tap(app,"assistant.service.back")
+        tap(app,"assistant.service")
+        XCTAssertTrue(account.waitForExistence(timeout:4))
+        XCTAssertEqual(auth.label,"已授权")
+        tap(app,"service.general")
+        let speech = find(app,"service.speech.help")
+        XCTAssertTrue(speech.isHittable)
+        XCTAssertTrue(find(app,"switch.每日简报提醒").exists)
+        XCTAssertTrue(find(app,"service.permissions").exists)
+        let share = find(app,"service.share.help")
+        for _ in 0..<3 where !share.isHittable { app.swipeUp() }
+        let general = Pixels(app)
+        print("GENERAL speech \(speech.frame) share \(share.frame) shade \(general.rgb(bound+6,share.frame.midY))")
+        XCTAssertTrue(share.isHittable)
+        let dark = app.buttons["深色"].firstMatch
+        XCTAssertTrue(dark.waitForExistence(timeout:4))
+        dark.tap()
+        tap(app,"service.general.back")
+        tap(app,"assistant.service.back")
+        let input = find(app,"assistant.input")
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        inspectEntry(app,width:320,dark:true,keyboard:true)
+        tap(app,"assistant.history")
+        tap(app,"assistant.history")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
+        inspectEntry(app,width:320,dark:true,keyboard:false)
+        tray(app)
+        tap(app,"assistant.attach.done")
     }
 
     @MainActor func testDailyRepeat() {
@@ -849,12 +1023,18 @@ final class ChaoXiUITests: XCTestCase {
 
     @MainActor private func tray(_ app:XCUIApplication) {
         tap(app,"assistant.attach")
-        let add = find(app,"assistant.attach")
-        for id in ["assistant.photo","assistant.document","assistant.link","assistant.attach.done"] {
+        let add = find(app,"assistant.attach").frame
+        var edge = add.minY
+        for id in ["assistant.attach.done","assistant.link","assistant.document","assistant.photo"] {
             let item = find(app,id)
+            let rect = item.frame
             XCTAssertTrue(item.isHittable && item.isEnabled)
-            XCTAssertLessThan(abs(item.frame.midY - add.frame.midY),90)
-            print("TRAY \(id) \(item.frame) keyboard \(app.keyboards.count)")
+            XCTAssertEqual(rect.minX,add.minX,accuracy:1)
+            XCTAssertGreaterThanOrEqual(rect.height,43.5)
+            XCTAssertLessThanOrEqual(rect.maxY,edge + 1)
+            XCTAssertLessThanOrEqual(edge - rect.maxY,id == "assistant.attach.done" ? 15 : 2)
+            print("TRAY \(id) \(rect) anchor \(add)")
+            edge = rect.minY
         }
     }
     @MainActor func testDailyAudio() {
@@ -963,7 +1143,13 @@ final class ChaoXiUITests: XCTestCase {
             print("FILES \(app.debugDescription.suffix(14500))")
         }
         XCTAssertTrue(item.waitForExistence(timeout:3))
-        item.tap()
+        item.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.26)).tap()
+        if !item.waitForNonExistence(timeout:4) {
+            let open = app.buttons.matching(NSPredicate(format:"label IN %@",["打开","Open"])).firstMatch
+            if open.exists && open.isHittable { open.tap() }
+            else if item.isHittable { item.tap() }
+        }
+        if !app.buttons["丢弃材料"].waitForExistence(timeout:5) { print("IMPORT \(app.debugDescription.suffix(7500))") }
         sendAttachment(app)
     }
 
