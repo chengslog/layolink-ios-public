@@ -370,6 +370,17 @@ final class AppStore {
             try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
             if test { testClock = now }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") {
+                if let n = args.firstIndex(of:"-CardLayoutTest"), args.indices.contains(n+1) {
+                    revealFigures()
+                    let rows = try AssistantCard.decode(args[n+1],in:workspace,original:"").1
+                    studio.cards = rows.map { row in
+                        var value = row
+                        value.selected = !value.needsCheck
+                        return value
+                    }
+                    assistantOpen = true
+                    voicePhase = .typing
+                }
                 if args.contains("-AudioFixture") { change { $0.useSpeech = true } }
                 if args.contains("-ThreadFixture") {
                     revealFigures()

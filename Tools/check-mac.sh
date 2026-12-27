@@ -155,6 +155,29 @@ if [[ -d "$app" ]] && xcrun simctl install "$device" "$app" && \
   sleep 2
   xcrun simctl io "$device" screenshot "$out/evidence/HomeScreen.png" || true
 fi
+if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
+  python3 - "$device" "$out/evidence/cards" <<'PY'
+import json,subprocess,sys,uuid,time,pathlib
+folder=pathlib.Path(sys.argv[2])
+folder.mkdir()
+def sim(*args): subprocess.run(["xcrun","simctl",*args],check=True)
+cases=["待办","项目","区域","公司","ETF","交易","复盘","想法","文章","账户","持仓","分红","转账","兑换","转入","利息","手记","跟踪","多项","批量","别名","常用指令"]
+for i,name in enumerate(cases):
+    row={"类型":name,"标题":"核对资料","正文":"记录本周进展与下一步安排。","日期":"2026-01-12","周期":"周复盘","方向":"买入","数量":"12","账户":"测试账户","币种":"CNY","成交状态":"已成交","图标":"星星","颜色":"薄荷绿","账户类型":"现金","关联待办":"仅跟踪"}
+    if i==0: row["标题"]="整理本月项目材料并检查每一项任务的截止日期"
+    if 11<=i<=15: row.update(类型="资金",类别=name,金额="30")
+    rows=[row]
+    if i in [18,19]: rows=[{"类型":kind,"标题":"工作安排 "+str(j)} for j,kind in enumerate(["待办","项目","想法"] if i==18 else ["待办"]*3)]
+    store=str(uuid.uuid4())
+    args=["-ChaoXiScreens","-TestStorage",store,"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-CardLayoutTest",json.dumps({"reply":"核对","cards":rows},ensure_ascii=False)]
+    if i%2: args+=["-test.assistant."+store,"深色"]
+    if i%4==0: args+=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
+    sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
+    time.sleep(2.4)
+    sim("io",sys.argv[1],"screenshot",str(folder/("%02d.png"%i)))
+    sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
+PY
+fi
 selection=(-parallel-testing-enabled NO)
 if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
   for test in testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do

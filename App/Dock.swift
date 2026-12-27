@@ -290,6 +290,9 @@ struct ActionDock: View {
                 }
                     .task {
                         await Task.yield()
+                        #if DEBUG && targetEnvironment(simulator)
+                        if app.testClock != nil && ProcessInfo.processInfo.arguments.contains("-CardLayoutTest") { return }
+                        #endif
                         if typingNow && !continuous && !recording && !app.assistantBusy { typing = true }
                     }
                     .accessibilityHidden(continuous).allowsHitTesting(!continuous)

@@ -106,3 +106,12 @@ jobs:
         if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         timeout-minutes: 95
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/ui" ui
+
+      - name: Synthetic card screenshots only
+        if: ${{ always() && inputs.mode == 'targeted' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: card-layout
+          path: ${{ runner.temp }}/check/evidence/cards/*.png
+          if-no-files-found: warn
+          retention-days: 1
