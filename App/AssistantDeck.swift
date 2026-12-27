@@ -1132,6 +1132,57 @@ private struct SavedTaskLine: View {
     let row: TodoItem
     @State private var editing: TaskDraft?
     @State private var original: TodoItem?
+    @State private var panel: TaskPanel?
+    private func open(_ next:TaskPanel) { focus = nil; panel = next }
+    private func close() { panel = nil }
+    private func owner(_ project:String?, _ area:String?) {
+        editing?.item.projectId = project
+        editing?.item.areaId = area
+        editing?.item.headingId = nil
+        editing?.item.goalStageId = nil
+        close()
+    }
+    @ViewBuilder private var board: some View {
+        switch panel {
+        case .time:
+            ScheduleBoard(item:editing?.item,dismiss:close) { timing in
+                if var draft = editing { timing.apply(&draft.item); editing = draft }
+                close()
+            }
+        case .deadline:
+            DeadlineBoard(current:editing?.item.deadline,dismiss:close) { editing?.item.deadline = $0; close() }
+        case .tags:
+            TagBoard(initial:Set(editing?.item.tags ?? []),batch:false,dismiss:close) { tags in
+                editing?.item.tags = app.workspace.groups(.tags).map(\.id).filter(tags.contains)
+                close()
+            }
+        case .owner:
+            Floating("归属",icon:"move18",dismiss:close) {
+                Choice("无归属") { owner(nil,nil) }
+                ForEach(app.workspace.groups(.projects)) { group in
+                    Choice(group.name,icon:"project13",checked:editing?.item.projectId == group.id) { owner(group.id,nil) }
+                }
+                ForEach(app.workspace.groups(.areas)) { group in
+                    Choice(group.name,icon:"folder",checked:editing?.item.areaId == group.id) { owner(nil,group.id) }
+                }
+            }
+        case .repeatRule:
+            Floating("重复",icon:"repeat19",dismiss:close) {
+                Choice("不重复") { editing?.item.repeatRule = nil; close() }
+                ForEach(["daily","weekdays","weekly","monthly","yearly"],id:\.self) { key in
+                    Choice(Workspace.recurrenceNames[key] ?? key,checked:editing?.item.repeatRule == key) {
+                        editing?.item.repeatRule = key; close()
+                    }
+                }
+            }
+        case .check(let key):
+            Floating("检查清单",icon:"list13",dismiss:close) {
+                Choice("在下方插入") { let id = editing?.newCheck(after:key); close(); if let id { focus = .check(id) } }
+                Choice("移除这一项",color:.danger) { editing?.checks.removeAll { $0.id == key }; close() }
+            }
+        default: EmptyView()
+        }
+    }
     @FocusState private var focus: TaskField?
     private func commit() {
         guard let draft = editing, original == app.workspace.task(row.id), !app.chatRequiresUnlock else {
@@ -1142,12 +1193,17 @@ private struct SavedTaskLine: View {
     }
     var body: some View {
         if let draft = Binding($editing) {
-            TaskCard(draft:draft,focus:$focus,extra:false,show:{ _ in focus = .notes },save:commit,
+            VStack(spacing:0) {
+                TaskCard(draft:draft,focus:$focus,extra:false,show:open,save:commit,
                      assistantActions:AnyView(HStack {
-                         Button("取消") { editing = nil }.foregroundStyle(Color.muted)
+                         Button("取消") { editing = nil }.foregroundStyle(Color.muted).frame(minHeight:40).cxID("studio.saved.cancel")
                          Button("保存",action:commit).foregroundStyle(Color.action)
                      }.buttonStyle(.plain).fixedSize()))
-                .plate(18)
+                TaskActionRow(draft:draft.wrappedValue,show:open) {
+                    if let id = editing?.newCheck(after:nil) { focus = .check(id) }
+                }
+            }.plate(18)
+                .sheet(isPresented:Binding(get:{ panel != nil },set:{ if !$0 { close() } })) { board }
         } else {
             TaskLine(row:row,scope:.list(.inbox),simple:true,selecting:false,showStar:true,context:"",
                      onEdit:{ original = row; editing = app.workspace.draft(for:row.id) },onSchedule:{},onSelect:{})

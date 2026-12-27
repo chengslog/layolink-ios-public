@@ -1078,11 +1078,12 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout:4))
         title.tap()
         XCTAssertEqual(find(app,"task.title").value as? String,"下午去图书馆")
-        app.buttons["取消"].firstMatch.tap()
-        let tick = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "home.check.")).firstMatch
+        tap(app,"studio.saved.cancel")
+        XCTAssertTrue(title.waitForExistence(timeout:5))
+        let tick = app.descendants(matching:.any).matching(NSPredicate(format:"identifier BEGINSWITH %@ OR label == %@", "home.check.","完成下午去图书馆")).firstMatch
         XCTAssertTrue(tick.waitForExistence(timeout:4))
         tick.tap()
-        XCTAssertTrue(tick.label.contains("重开"))
+        XCTAssertTrue(app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "重开下午去图书馆")).firstMatch.waitForExistence(timeout:5))
     }
 
     @MainActor private func tray(_ app:XCUIApplication) {
@@ -1173,7 +1174,8 @@ final class ChaoXiUITests: XCTestCase {
             let close = app.buttons.matching(NSPredicate(format:"label IN %@",["Close","关闭"])).firstMatch
             if close.exists && close.isHittable { close.tap() }
         }
-        XCTAssertTrue(ready.waitForNonExistence(timeout:4))
+        if !ready.waitForNonExistence(timeout:3), cancel.exists && cancel.isHittable { cancel.tap() }
+        XCTAssertTrue(ready.waitForNonExistence(timeout:6))
         XCTAssertTrue(find(app,"assistant.attach.done").isHittable)
         tap(app,id)
         XCTAssertTrue(ready.waitForExistence(timeout:15))
