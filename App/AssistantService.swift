@@ -109,6 +109,11 @@ extension AppStore {
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }
         let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") && !$0.key.hasPrefix("指令 · ") }
+        // The prior receipt remains in the thread. Dismiss its temporary banner
+        // before laying out the next turn so expiration cannot move a tap target.
+        if assistantSession.last?.role == "receipt", toast != nil {
+            toast = nil
+        }
         let run = UUID()
         studioRun = run
         let retrying = studioFailure != nil

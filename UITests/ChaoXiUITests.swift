@@ -889,6 +889,7 @@ final class ChaoXiUITests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(mic.maxX,voice.minX + 0.34)
         XCTAssertTrue(last.waitForExistence(timeout:4))
+        print("HISTORY last \(last.frame) entry \(add)")
         XCTAssertTrue(last.isHittable)
         XCTAssertLessThan(last.frame.maxY,add.minY - 4)
         let shot = Pixels(app)
@@ -1099,7 +1100,11 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.send")
         tap(app,"studio.accept")
         let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout:4))
+        if !alert.waitForExistence(timeout:4) {
+            print("DUPLICATE missing " + String(app.debugDescription.suffix(10000)))
+            XCTFail("Expected matching task")
+            return
+        }
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "下午去图书馆")).firstMatch.exists)
         alert.buttons["取消"].tap()
         XCTAssertTrue(find(app,"task.title").exists)
@@ -1112,7 +1117,10 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.send")
         XCTAssertEqual(find(app,"task.title").value as? String,"下午到图书馆")
         tap(app,"studio.accept")
-        XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout:5))
+        if !app.buttons["studio.accept"].waitForNonExistence(timeout:5) {
+            print("DUPLICATE extra " + String(app.debugDescription.suffix(10000)))
+            XCTFail("Expected direct next-day save")
+        }
         XCTAssertFalse(alert.exists)
     }
 

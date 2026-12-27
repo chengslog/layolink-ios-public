@@ -197,9 +197,14 @@ struct AssistantDeck: View {
                         .id("turn.start")
                     Color.clear.frame(height:1).id("thread.end")
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.cxID("assistant.thread").defaultScrollAnchor(.top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+            }.cxID("assistant.thread").defaultScrollAnchor(cards.isEmpty && !app.assistantBusy && app.assistantReply == nil ? .bottom : .top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
             .onAppear {
                 if !thread.isEmpty { proxy.scrollTo(cards.isEmpty && app.assistantReply == nil ? "thread.end" : "turn.start",anchor:cards.isEmpty && app.assistantReply == nil ? .bottom : .top) }
+            }
+            .onChange(of:viewport.size.height) { old,height in
+                if height < old && cards.isEmpty && !app.assistantBusy && app.assistantReply == nil {
+                    proxy.scrollTo("thread.end",anchor:.bottom)
+                }
             }
             .onChange(of:app.studioRun) { _, run in
                 if run != nil { proxy.scrollTo("turn.start",anchor:.top) }
@@ -808,9 +813,13 @@ private struct StudioRow: View {
     @ViewBuilder private var actions: some View {
         if single {
             HStack(spacing:6) {
-                Button("取消",action:cancel).foregroundStyle(Color.muted).frame(minWidth:40,minHeight:40).cxID("studio.cancel")
-                Button(verb,action:accept).foregroundStyle(Color.action).fontWeight(.semibold)
-                    .frame(minWidth:40,minHeight:40).cxID("studio.accept")
+                Button(action:cancel) {
+                    Text("取消").foregroundStyle(Color.muted).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                }.cxID("studio.cancel")
+                Button(action:accept) {
+                    Text(verb).foregroundStyle(Color.action).fontWeight(.semibold)
+                        .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                }.cxID("studio.accept")
                     .disabled(disabled || !card.selected || card.question != nil || (card.needsCheck && !card.reviewed))
             }.font(.subheadline).buttonStyle(.plain).fixedSize(horizontal:true,vertical:false)
         } else if edit != card.id {
