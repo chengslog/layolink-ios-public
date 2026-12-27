@@ -7,7 +7,7 @@ on:
         required: true
         type: choice
         default: quick
-        options: [quick, package, regression, full, targeted, entries, scenes, upgrade, controls, receipt]
+        options: [quick, package, regression, full, targeted, entries, scenes, upgrade, controls, receipt, core]
       intel:
         description: Use the standard Intel runner only if the default Mac pool is unavailable
         type: boolean
@@ -98,7 +98,7 @@ jobs:
           retention-days: 1
 
   verify:
-    if: ${{ contains(fromJSON('["package","regression","full","targeted"]'), inputs.mode) && github.event.repository.visibility == 'public' }}
+    if: ${{ contains(fromJSON('["package","regression","full","targeted","core"]'), inputs.mode) && github.event.repository.visibility == 'public' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
     runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: ${{ inputs.mode == 'package' && 12 || inputs.mode == 'targeted' && 25 || 150 }}
@@ -130,7 +130,7 @@ jobs:
       - name: Verify the selected iPhone build or regression prerequisites
         timeout-minutes: ${{ inputs.mode == 'package' && 10 || inputs.mode == 'targeted' && 23 || 30 }}
         env:
-          CHAOXI_SKIP_PACKAGE: ${{ (inputs.mode == 'regression' || inputs.mode == 'targeted') && 'true' || 'false' }}
+          CHAOXI_SKIP_PACKAGE: ${{ (inputs.mode == 'regression' || inputs.mode == 'targeted' || inputs.mode == 'core') && 'true' || 'false' }}
           CHAOXI_DEVICE_ONLY: ${{ inputs.mode == 'package' && 'true' || 'false' }}
           CHAOXI_UPDATE_REGRESSION: ${{ inputs.mode == 'targeted' && 'true' || 'false' }}
         run: |
@@ -153,7 +153,7 @@ jobs:
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
-      - name: Install build 45, upgrade to 46 in place and verify the reopened archive and keychain
+      - name: Install build 46, upgrade to 47 in place and verify the reopened archive and keychain
         if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         timeout-minutes: 25
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
