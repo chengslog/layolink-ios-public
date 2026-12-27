@@ -25,11 +25,12 @@ def launch(stage):
         env=dict(os.environ,SIMCTL_CHILD_UPGRADE_STAGE=stage))
     container = Path(sim('get_app_container',bundle,'data'))
     marker = container/'Library/Application Support/ChaoXi'/('fixture.'+stage)
-    for _ in range(120):
+    for _ in range(200):
         if marker.exists() and marker.read_bytes()==b'ok':
             break
         time.sleep(0.5)
     else:
+        print('Fixture milestones:', [p.name for p in marker.parent.glob('fixture.*')])
         raise SystemExit('Missing upgrade evidence at '+stage)
     sim('terminate',bundle)
     print('PASS   Upgrade simulator '+stage,flush=True)

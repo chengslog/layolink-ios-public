@@ -34,7 +34,8 @@ import CryptoKit
         try archive.fallback.save(local)
         try archive.linkRecovery.save(local)
         try bytes.write(to:archive.stagedTransfer)
-        try fm.copyItem(at:archive.file,to:prior)
+        // Compare joined state, including private drafts, against the seeded model.
+        try JSONEncoder().encode(local).write(to:prior,options:.atomic)
         try fm.createDirectory(at:cache,withIntermediateDirectories:true)
         try png.write(to:image)
         try Secret.pairing.save("synthetic-pair")
