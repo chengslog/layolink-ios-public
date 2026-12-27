@@ -14,7 +14,8 @@ allowed = {
     "Dock.swift": {"3666ef"},  # fixed microphone / send blue across all themes
     "Styles.swift": {
         "6c83a8",  # invalid custom tag
-        "ffbf24", "d33a45", "2263cd", "db334d", "b66518", "ffecf0", "df873a", "727986",  # semantics
+        "ffbf24", "d33a45", "2263cd", "1b8a5a", "38d69d", "db334d", "ff6278", "b66518", "f5a54a", "ffecf0", "df873a", "727986",  # light/dark semantics
+        "ffffff", "000000",  # dark/light border highlight and shadow
         "c9dcef", "fff3df", "fbf6ec", "fff9eb", "8caacc",  # dawn sky only
     },
     "Tasks.swift": {"f55656", "9a6119"},  # calendar, on hold
@@ -29,15 +30,22 @@ for name, text in files.items():
     if name != "TaskActions.swift":  # custom tag presets
         assert not re.search(r"#[0-9a-fA-F]{6}\b", text), name
 
-for key, value in {"rise": "d33a45", "fall": "2263cd", "danger": "db334d", "warn": "b66518"}.items():
+for key, value in {"rise": "d33a45", "fall": "2263cd"}.items():
     assert f"static let {key} = Color(cx: 0x{value})" in files["Styles.swift"]
+for key, light, dark in [
+    ("success", "1b8a5a", "38d69d"),
+    ("danger", "db334d", "ff6278"),
+    ("warn", "b66518", "f5a54a"),
+]:
+    assert f"static var {key}: Color {{ adaptive(0x{light}, dark: 0x{dark}) }}" in files["Styles.swift"], key
 assert "buy ? Color.rise : Color.fall" in files["JournalForms.swift"]
 assert "Color(tag: tag.color)" in files["TaskCard.swift"]
 assert "blue ? voiceBlue : Color.clear" in files["Dock.swift"]
 assert 'control("waveform","连续语音",blue:true)' in files["Dock.swift"]
 assert 'control("xmark","取消本次听写")' in files["Dock.swift"]
 assert "Appearance.shared.select(option)" in files["Settings.swift"]
-assert ".preferredColorScheme(app?.assistantOpen == true || app?.path.last == .service ? assistantAppearance.override : .light)" in files["ChaoXiApp.swift"]
+assert "app?.path.last?.isSettingsScreen == true" in files["ChaoXiApp.swift"]
+assert ".preferredColorScheme(usesPreferredAppearance ? assistantAppearance.override : .light)" in files["ChaoXiApp.swift"]
 assert not re.search(r"\.id\([^)]*(theme|Appearance)", "\n".join(files.values()), re.I)
 print("PASS   Theme color inventory, retained financial, warning, voice and custom tag roles")
 
@@ -52,13 +60,18 @@ approved = {
 appearance = (root/"Core/Appearance.swift").read_text(encoding="utf8")
 horizon = files["Styles.swift"].split("struct Horizon: View {", 1)[1].split("private var morningLight", 1)[0]
 assert re.search(r"enum AppTheme:\s*String,[^{]+\{\s*case dawn, forest, sea, sand, dusk\s+var id:", appearance)
-assert "let theme = Appearance.shared.theme" in horizon and "let palette = theme.palette" in horizon
+assert "let theme = Appearance.shared.theme" in horizon and "theme.darkPalette : theme.palette" in horizon
+assert "if colorScheme != .dark {" in horizon
 assert re.search(r"if theme == \.dawn \{\s*morningLight.*?\} else \{\s*"
                  r'Image\("Scene-" \+ theme\.rawValue\)\.resizable\(\)', horizon, re.S), "Scene lookup changed"
-assert "static var sky: Color { adaptive(palette.action,dark:.systemTeal) }" in files["Styles.swift"]
+assert "static var sky: Color { adaptive(palette.action, dark: darkPalette.action) }" in files["Styles.swift"]
 assert "static var action: Color { sky }" in files["Styles.swift"]
 assert "static var palette: AppTheme.Palette { Appearance.shared.theme.palette }" in files["Styles.swift"]
+assert "static var darkPalette: AppTheme.Palette { Appearance.shared.theme.darkPalette }" in files["Styles.swift"]
+assert ".systemTeal" not in files["Styles.swift"]
 assert "case .dawn:" in appearance and 'Palette("晨光", 0x4059a7,' in appearance
+for key, dark_action in {"dawn": "7b9df8", "forest": "42cba8", "sea": "4bc0ee", "sand": "e69966", "dusk": "bd93f0"}.items():
+    assert f"0x{dark_action}" in appearance, (key, dark_action)
 assert {d.name for d in assets.glob("Scene-*.imageset")} == {f"Scene-{k}.imageset" for k in approved}
 mismatches = []
 for key, (name, button, digest) in approved.items():

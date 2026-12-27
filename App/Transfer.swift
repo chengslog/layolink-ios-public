@@ -20,6 +20,7 @@ struct TransferView: View {
     @State private var export = false
     @State private var document: LocalDocument?
     @State private var command: Command?
+
     enum Command: String, Identifiable {
         case linkRecovery = "恢复上次自动同步删除前的副本并断开自动同步？"
         case restore = "切回上一次替换前的备份？"
@@ -36,34 +37,20 @@ struct TransferView: View {
             }
         }
     }
+
     private var book: Workspace { app.workspace }
     private var paired: Bool { book.local.origin != nil }
     private var waiting: Bool { app.hasUnconfirmedExchange }
     private var busy: Bool { app.inTransfer || app.quoteBusy || app.linkBusy }
+    private var linkLocked: Bool { book.local.link?.enabled == true || book.local.link?.pending != nil }
+
     var body: some View {
         SettingsShell("同步与数据") {
             LinkSettings()
             current
-            Footnote("待办、交易、待传批次和恢复副本可随设备备份。原图、助手草稿和会话仅在本机，换机前请另行导出原图。手工备份及同步删除副本各保留最近一次，离线封存长期保留。")
             ReceiptTransfer().disabled(busy)
             localFiles.disabled(linkLocked || busy)
-            if !waiting && !linkLocked {
-                OptionGroup("资料与备份") {
-                    SettingLink("house", .optionBlue, "从空白开始", "只在这台 iPhone 上建立独立资料") { command = .empty }
-                        .disabled(busy)
-                    if app.disk.hasLinkRecovery {
-                        SettingLink("History", .optionViolet, "恢复自动删除前的副本", "自动同步保持关闭，当前资料另存为备份") { command = .linkRecovery }
-                            .thinLine(true).disabled(busy)
-                    }
-                    if app.disk.hasBackup {
-                        SettingLink("History", .optionViolet, "恢复上次备份", "切换前保留当前资料") { command = .restore }
-                            .thinLine(true)
-                            .disabled(busy)
-                    }
-                }
-            } else {
-                Footnote(waiting ? "请先核对旧版待传批次。已收到电脑回执可在离线文件中导入。" : "暂停 NAS 同步并完成待传批次后，才能使用离线交换或切换资料。")
-            }
+            recoveryAndResetSection
         }
         .allowsHitTesting(preview == nil)
         .accessibilityHidden(preview != nil)
@@ -99,73 +86,152 @@ struct TransferView: View {
             document = nil
         }
     }
+
+    private var batchBadge: String? {
+        if let state = book.local.link {
+            return state.waitingForFirst ? (state.pending == nil ? "NAS · 等待资料" : "NAS · 首次同步中") : "NAS · 第 \(state.rev) 批"
+        }
+        if let base = book.local.origin {
+            return "第 \(base.seq) 批"
+        }
+        return nil
+    }
+
     var current: some View {
         let last = app.prefs.lastSync.map {
             DayBoundary.display(DayBoundary.timestamp($0), clock: true, full: true)
         }
         let status = app.isPreview ? "示例资料" : book.local.link != nil ? "本机资料" : paired ? "已关联离线文件" : "本机独立资料"
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Mark("layers13", 24, .sky)
-                Text(status).cx(18, .semibold)
-                Spacer()
-                if busy {
-                    ProgressView()
-                } else if let state = book.local.link {
-                    Text(state.waitingForFirst ? (state.pending == nil ? "NAS · 等待资料" : "NAS · 首次同步中") : "NAS · 第 \(state.rev) 批").cx(12).foregroundStyle(Color.muted)
-                } else if let base = book.local.origin {
-                    Text("第 \(base.seq) 批").cx(12).foregroundStyle(Color.muted)
+        let stats: [(String, Int)] = [
+            ("待办", book.allTasks.count),
+            ("项目", book.groups(.projects).count),
+            ("标的", book.allCompanies.filter { $0.hidden != true }.count),
+            ("记录", book.allRecords.count),
+        ]
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        return OptionGroup(
+            "本机资料概览",
+            badge: batchBadge,
+            footer: "待办、交易、待传批次和恢复副本可随设备备份。原图、助手草稿和会话仅在本机，换机前请另行导出原图。手工备份及同步删除副本各保留最近一次，离线封存长期保留。"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Mark("layers13", 18, .action).frame(width: 22, height: 22)
+                    Text(status).cx(14.5, .semibold).foregroundStyle(Color.ink)
+                    Spacer(minLength: 4)
+                    if busy { ProgressView().controlSize(.small).tint(.action) }
+                }
+
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(stats, id: \.0) { label, count in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(label).cx(12.5).foregroundStyle(Color.muted)
+                            Spacer(minLength: 4)
+                            Text("\(count)").cx(15.5, .semibold).monospacedDigit().foregroundStyle(Color.ink)
+                        }
+                        .padding(.horizontal, 11).padding(.vertical, 9)
+                        .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                    }
+                }
+
+                if book.local.link == nil, let last {
+                    Text("上次导入 · " + last).cx(12.5).foregroundStyle(Color.muted)
+                }
+                if book.local.link == nil && paired && !waiting && book.hasUnsyncedChanges {
+                    Text("有本机修改待回传").cx(12.5, .medium).foregroundStyle(Color.action)
                 }
             }
-            HStack {
-                StatNumber("待办", String(book.allTasks.count))
-                StatNumber("项目", String(book.groups(.projects).count))
-                StatNumber("标的", String(book.allCompanies.filter { $0.hidden != true }.count))
-                StatNumber("记录", String(book.allRecords.count), align: .trailing)
-            }.padding(.top, 10).thinLine(true)
-            if book.local.link == nil, let last {
-                Text("上次导入 · " + last).cx(13).foregroundStyle(Color.muted)
-            }
-            if book.local.link == nil && paired && !waiting && book.hasUnsyncedChanges {
-                Text("有本机修改待回传").cx(13, .medium).foregroundStyle(Color.action)
-            }
-        }.padding(16).plate()
+            .padding(.vertical, 12)
+        }
     }
-    private var linkLocked: Bool { book.local.link?.enabled == true || book.local.link?.pending != nil }
+
     private var localFiles: some View {
-        OptionGroup("离线文件", badge: linkLocked ? "NAS 同步中已暂停" : nil) {
+        OptionGroup("离线文件交换", badge: linkLocked ? "NAS 同步中已暂停" : nil) {
             Button {
-                showFiles.toggle()
+                withAnimation(.snappy(duration: 0.18)) { showFiles.toggle() }
             } label: {
-                SettingRow("lock", .optionSlate, "加密文件交换", waiting ? "有旧版待确认批次" : "可选，仅用于手工导入和导出") {
-                    Mark(showFiles ? "ChevronDown" : "ChevronRight", 14, .fog)
+                SettingRow("keys13", .muted, "加密文件交换（.cx）", waiting ? "有旧版待确认批次" : "可选，用于手工导入和导出") {
+                    HStack(spacing: 5) {
+                        Text(linkLocked ? "已暂停" : (showFiles ? "收起" : "展开")).cx(13).foregroundStyle(Color.muted)
+                        Mark("ChevronDown", 12, .fog).rotationEffect(.degrees(showFiles ? 180 : 0))
+                    }
                 }
-            }.cxID("sync.files")
+            }
+            .cxID("sync.files")
+
             if showFiles {
+                SettingsDivider(inset: false)
                 VStack(alignment: .leading, spacing: 12) {
                     PasswordEntry("电脑生成的离线密钥", $fileKey, "64 位十六进制，已保存可留空")
-                    HStack {
-                        PanelButton("保存密钥", primary: false) { saveKey() }.disabled(fileKey.trimmed.isEmpty)
-                        Button("移除密钥") { command = .forget }.cx(13).foregroundStyle(Color.danger).hitArea()
+                    AdaptiveButtonPair {
+                        SettingsButton(title: "保存密钥", role: .secondary) { saveKey() }
+                            .disabled(fileKey.trimmed.isEmpty)
+                    } second: {
+                        SettingsButton(title: "移除密钥", role: .danger) { command = .forget }
                     }
-                    SettingLink("import18", .optionBlue, "导入电脑文件", "选择电脑导出的加密 .cx 文件") { file = true }
-                    if paired && (!waiting || app.disk.outboxExists) {
-                        SettingLink("share19", .optionViolet, waiting ? "导出旧版待传文件" : "导出手机修改",
-                                    "保存为 phone.cx，仍需电脑端核对") { exportFile() }
-                    }
-                    if waiting {
-                        Button("核对后封存旧版待传批次") { command = .archive }
-                            .cx(14, .medium).foregroundStyle(Color.action).hitArea()
-                    }
-                }.padding(.bottom, 14)
+                }
+                .padding(.vertical, 12)
+
+                SettingsDivider(inset: false)
+                SettingLink("import18", .action, "导入电脑文件", "选择电脑导出的加密 .cx 文件") { file = true }
+
+                if paired && (!waiting || app.disk.outboxExists) {
+                    SettingsDivider()
+                    SettingLink(
+                        "share19", .action,
+                        waiting ? "导出旧版待传文件" : "导出手机修改",
+                        "保存为 phone.cx，仍需电脑端核对"
+                    ) { exportFile() }
+                }
+                if waiting {
+                    SettingsDivider(inset: false)
+                    SettingsButton(title: "核对后封存旧版待传批次", role: .secondary) { command = .archive }
+                        .padding(.vertical, 10)
+                }
             }
         }
     }
+
+    @ViewBuilder private var recoveryAndResetSection: some View {
+        if !waiting && !linkLocked {
+            VStack(alignment: .leading, spacing: 10) {
+                if app.disk.hasBackup || app.disk.hasLinkRecovery {
+                    OptionGroup("恢复与备份") {
+                        if app.disk.hasBackup {
+                            SettingLink("History", .action, "恢复上次备份", "切换前保留当前资料") { command = .restore }
+                                .disabled(busy)
+                        }
+                        if app.disk.hasBackup && app.disk.hasLinkRecovery {
+                            SettingsDivider()
+                        }
+                        if app.disk.hasLinkRecovery {
+                            SettingLink("History", .action, "恢复自动删除前的副本", "自动同步保持关闭，当前资料另存为备份") { command = .linkRecovery }
+                                .disabled(busy)
+                        }
+                    }
+                }
+
+                OptionGroup(
+                    app.disk.hasBackup || app.disk.hasLinkRecovery ? "" : "资料重置",
+                    footer: "「从空白开始」仅切换这台 iPhone 为空白独立资料，不清除 NAS；当前资料会先保存为备份。"
+                ) {
+                    SettingLink("info18", .danger, "从空白开始", "只在这台 iPhone 上建立独立资料", destructive: true) {
+                        command = .empty
+                    }
+                    .disabled(busy)
+                }
+            }
+        } else {
+            Footnote(waiting ? "请先核对旧版待传批次。已收到电脑回执可在离线文件中导入。" : "暂停 NAS 同步并完成待传批次后，才能使用离线交换或切换资料。")
+        }
+    }
+
     private func keyOnly() throws -> Pairing {
         let key = fileKey.trimmed.isEmpty ? try Secret.pairing.read() : fileKey
         _ = try Pairing.material(key)
         return Pairing(key: key)
     }
+
     private func saveKey() {
         do {
             let key = try keyOnly().key
@@ -174,6 +240,7 @@ struct TransferView: View {
             app.notice("离线密钥已保存到本机")
         } catch { app.message = error.localizedDescription }
     }
+
     private func exportFile() {
         do {
             guard !linkLocked && !busy else { return }
@@ -185,10 +252,12 @@ struct TransferView: View {
             export = true
         } catch { app.message = error.localizedDescription }
     }
+
     func dismiss() {
         preview = nil
         app.activePanel = false
     }
+
     func proceed(_ choices: [String: Reconcile.Choice]) {
         guard let preview, !busy, !linkLocked else { return }
         do {
@@ -198,6 +267,7 @@ struct TransferView: View {
             dismiss()
         } catch { app.message = error.localizedDescription }
     }
+
     func execute(_ action: Command) {
         guard !busy && !linkLocked else { return }
         guard !waiting || action == .archive || action == .forget else { return }
@@ -328,10 +398,12 @@ struct TransferDialog: View {
                 }.padding(.horizontal, 4)
             },
             footer: {
-                HStack {
-                    PanelButton("取消", primary: false) { dismiss() }.disabled(app.inTransfer)
-                    PanelButton(label) { submit(choices) }
-                        .disabled(app.inTransfer || hiddenTradeConflict || choices.count != proposal.conflicts.count).cxID("sync.confirm")
+                AdaptiveButtonPair {
+                    SettingsButton(title: "取消", role: .secondary) { dismiss() }.disabled(app.inTransfer)
+                } second: {
+                    SettingsButton(title: label, role: .primary) { submit(choices) }
+                        .disabled(app.inTransfer || hiddenTradeConflict || choices.count != proposal.conflicts.count)
+                        .cxID("sync.confirm")
                 }
             })
     }
@@ -377,73 +449,132 @@ private struct ReceiptTransfer: View {
     @State private var purge = false
     @State private var pending: ReceiptPackage?
     @State private var previewingImages = false
+
     var body: some View {
-        OptionGroup("凭证与恢复范围") {
-            VStack(alignment:.leading,spacing:12) {
-                Button("复核业务备份资格") {
+        VStack(alignment: .leading, spacing: 10) {
+            OptionGroup(
+                "凭证与恢复范围",
+                footer: "请把独立密钥与导出文件分开保管。密钥丢失将无法还原原图。"
+            ) {
+                if app.isLocked {
+                    SettingLink("lock", .action, "解锁后管理成交凭证") {
+                        app.requestTransferAccess()
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 8) {
+                            Text("成交凭证独立密钥（64 位）").cx(12.5, .medium).foregroundStyle(Color.muted)
+                            Spacer(minLength: 4)
+                            Button {
+                                generated = SymmetricKey(size: .bits256).withUnsafeBytes { raw in
+                                    raw.map { String(format: "%02x", $0) }.joined()
+                                }
+                                key = generated
+                            } label: {
+                                Text("生成密钥")
+                                    .cx(13, .semibold)
+                                    .foregroundStyle(Color.action)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 32)
+                                    .background(Color.surfaceTint, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                        }
+
+                        if !generated.isEmpty {
+                            Text(generated)
+                                .cx(12)
+                                .monospacedDigit()
+                                .foregroundStyle(Color.muted)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                        }
+
+                        SecureField("64 位独立密钥", text: $key)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                            .fieldStyle()
+                    }
+                    .padding(.vertical, 10)
+
+                    SettingsDivider(inset: false)
+
+                    SettingLink("share19", .action, "加密导出当前凭证", key.isEmpty || key != generated ? "请先生成独立密钥" : "") {
+                        do {
+                            let pack = try ReceiptPackage(app.workspace.local)
+                            let sealed = try pack.seal(key)
+                            guard try ReceiptPackage.read(sealed, key: key) == pack else {
+                                throw ChaoXiError.invalid("加密复核失败。")
+                            }
+                            output = LocalDocument(sealed)
+                            exporting = true
+                        } catch { app.message = error.localizedDescription }
+                    }
+                    .disabled(key.isEmpty || key != generated)
+                    .opacity(key.isEmpty || key != generated ? 0.48 : 1)
+
+                    SettingsDivider()
+
+                    SettingLink("import18", .action, "验证并导入凭证", key.isEmpty ? "请先输入 64 位独立密钥" : "") {
+                        importing = true
+                    }
+                    .disabled(key.isEmpty)
+                    .opacity(key.isEmpty ? 0.48 : 1)
+                }
+
+                SettingsDivider()
+
+                SettingLink("CircleCheck", .muted, "复核业务备份资格") {
                     do {
                         try app.disk.migrate()
                         app.notice("分离及备份标记已复核，系统备份进度请在设备设置中查看")
                     } catch { app.message = "未能完成分离或标记复核，资料仍保留。请释放空间后再试。" }
                 }
-                if app.isLocked {
-                    Button("解锁后管理成交凭证") { app.requestTransferAccess() }
-                } else {
-                    Text("请把独立密钥与导出文件分开保管。密钥丢失将无法还原。").cx(12)
-                    Button("生成独立导出密钥") {
-                        generated = SymmetricKey(size:.bits256).withUnsafeBytes { raw in
-                            raw.map { String(format:"%02x",$0) }.joined()
-                        }
-                        key = generated
+            }
+
+            if !app.isLocked {
+                OptionGroup {
+                    SettingLink("Trash2", .danger, "清除恢复副本中的已保存原图", destructive: true) {
+                        purge = true
                     }
-                    if !generated.isEmpty { Text(generated).cx(12).textSelection(.enabled) }
-                    SecureField("64 位独立密钥",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("加密导出当前凭证") {
-                        do {
-                            let pack = try ReceiptPackage(app.workspace.local)
-                            let sealed = try pack.seal(key)
-                            guard try ReceiptPackage.read(sealed,key:key) == pack else { throw ChaoXiError.invalid("加密复核失败。") }
-                            output = LocalDocument(sealed)
-                            exporting = true
-                        } catch { app.message = error.localizedDescription }
-                    }.disabled(key.isEmpty || key != generated)
-                    Button("验证并导入凭证") { importing = true }.disabled(key.isEmpty)
-                    Button("清除恢复副本中的已保存原图",role:.destructive) { purge = true }
                 }
-            }.padding(.vertical,12)
+            }
         }
         .onDisappear { key = ""; generated = ""; pending = nil; output = nil }
-        .onChange(of:app.isLocked) { _, locked in
+        .onChange(of: app.isLocked) { _, locked in
             if locked { key = ""; generated = ""; pending = nil; output = nil }
         }
-        .fileExporter(isPresented:$exporting,document:output,contentType:.data,defaultFilename:"receipts.cxmedia") { result in
+        .fileExporter(isPresented: $exporting, document: output, contentType: .data, defaultFilename: "receipts.cxmedia") { result in
             output = nil
             if case .failure(let error) = result { app.message = error.localizedDescription }
             else { app.notice("已导出，请单独保管密钥") }
         }
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             do {
                 guard !app.isLocked else { return }
-                let bytes = try LocalDocument.read(try result.get(),limit:ReceiptPackage.limit)
-                let pack = try ReceiptPackage.read(bytes,key:key)
+                let bytes = try LocalDocument.read(try result.get(), limit: ReceiptPackage.limit)
+                let pack = try ReceiptPackage.read(bytes, key: key)
                 var copy = app.workspace.local
-                try pack.restore(into:&copy)
+                try pack.restore(into: &copy)
                 pending = pack
                 previewingImages = true
             } catch { app.message = "密钥、文件或对应交易不匹配，未导入。" }
         }
-        .alert("已验证 \(pending?.bindings.count ?? 0) 笔成交，导入原图？",
-               isPresented:$previewingImages) {
-            Button("取消",role:.cancel) { pending = nil }
+        .alert("已验证 \(pending?.bindings.count ?? 0) 笔成交，导入原图？", isPresented: $previewingImages) {
+            Button("取消", role: .cancel) { pending = nil }
             Button("确认导入") {
                 guard !app.isLocked, let pack = pending else { return }
-                _ = app.perform("已导入凭证") { try pack.restore(into:&$0.local) }
+                _ = app.perform("已导入凭证") { try pack.restore(into: &$0.local) }
                 pending = nil
             }
         }
-        .alert("移除手工、自动和离线恢复副本中的成交图片？",isPresented:$purge) {
-            Button("取消",role:.cancel) {}
-            Button("清除副本图片",role:.destructive) {
+        .alert("移除手工、自动和离线恢复副本中的成交图片？", isPresented: $purge) {
+            Button("取消", role: .cancel) {}
+            Button("清除副本图片", role: .destructive) {
                 guard !app.isLocked else { return }
                 do { try app.disk.clearRecoveryImages(); app.notice("已处理恢复副本，当前账本未改动") }
                 catch { app.message = "部分副本未能处理，请检查本机存储后重试。" }

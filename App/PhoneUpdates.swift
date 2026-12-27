@@ -79,40 +79,105 @@ struct UpdateSheet: View {
     @State private var copied = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("更新说明") {
-                    Text(verbatim: item.notes.isEmpty ? "此版本未提供说明。" : item.notes)
-                }
-                Section {
-                    Button("立即更新") { open(.install) }
-                        .buttonStyle(.borderedProminent).cxID("updates.install")
-                    Button("添加到 SideStore 源") { open(.source) }
-                } footer: {
-                    Text("请先备份并连接 LocalDevVPN，再在 SideStore 确认安装。请勿卸载旧版。")
-                }
-                Section("无法跳转？") {
-                    if unavailable {
-                        Text("未能打开 SideStore。请先安装并完成配对，或手动导入安装包。")
-                        Link("SideStore 安装指南", destination: URL(string: "https://docs.sidestore.io/docs/installation/install")!)
+        ZStack {
+            LinearGradient(
+                colors: [Color.canvasEdge, Color.canvasCenter, Color.canvasEdge],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                ZStack {
+                    Text("叠应 \(item.version)（\(item.build)）")
+                        .cx(16, .semibold)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 78)
+                        .accessibilityAddTraits(.isHeader)
+
+                    HStack {
+                        Button { dismiss() } label: {
+                            Text("稍后")
+                                .cx(13.5, .medium)
+                                .foregroundStyle(Color.action)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(Color.glassPillFill, in: Capsule())
+                                .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
+                                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .cxID("updates.later")
+                        Spacer()
                     }
-                    Button(copied ? "已复制，请在 Sources 中添加" : "复制源地址") {
-                        UIPasteboard.general.setItems([["public.utf8-plain-text": item.sourceURL.absoluteString]],
-                                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
-                        copied = true
+                    .padding(.horizontal, 14)
+                }
+                .frame(minHeight: 52)
+                .background(Color.glassBarFill)
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        OptionGroup("更新说明") {
+                            Text(verbatim: item.notes.isEmpty ? "此版本未提供说明。" : item.notes)
+                                .cx(14.5)
+                                .foregroundStyle(Color.ink)
+                                .lineSpacing(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.vertical, 12)
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            SettingsButton(title: "立即更新", role: .primary) { open(.install) }
+                                .cxID("updates.install")
+                            SettingsButton(title: "添加到 SideStore 源", role: .secondary) { open(.source) }
+                            Footnote("请先备份并连接 LocalDevVPN，再在 SideStore 确认安装。请勿卸载旧版。")
+                        }
+
+                        OptionGroup("无法跳转？") {
+                            if unavailable {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("未能打开 SideStore。请先安装并完成配对，或手动导入安装包。")
+                                        .cx(13).foregroundStyle(Color.warn)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Link(destination: URL(string: "https://docs.sidestore.io/docs/installation/install")!) {
+                                        SettingRow("", .action, "SideStore 安装指南") {
+                                            Mark("ChevronRight", CXIcon.chevron, .fog)
+                                        }
+                                    }
+                                }
+                                .padding(.top, 10)
+                                SettingsDivider(inset: false)
+                            }
+                            Button {
+                                UIPasteboard.general.setItems(
+                                    [["public.utf8-plain-text": item.sourceURL.absoluteString]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
+                                )
+                                copied = true
+                            } label: {
+                                SettingRow("copy18", .action, copied ? "已复制，请在 Sources 中添加" : "复制源地址") {
+                                    Mark("ChevronRight", CXIcon.chevron, .fog)
+                                }
+                            }
+                            SettingsDivider()
+                            Link(destination: item.downloadURL) {
+                                SettingRow("import18", .action, "下载 IPA，在 My Apps 点 + 导入") {
+                                    Mark("ChevronRight", CXIcon.chevron, .fog)
+                                }
+                            }
+                        }
                     }
-                    Link("下载 IPA，在 My Apps 点 + 导入", destination: item.downloadURL)
+                    .pageMargins()
+                    .padding(.vertical, 16)
                 }
-            }
-            .navigationTitle("叠应 \(item.version)（\(item.build)）")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("稍后") { dismiss() }.cxID("updates.later")
-                }
+                .scrollIndicators(.hidden)
             }
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.ink)
     }
+
     private func open(_ route: PhoneRelease.Route) {
         guard let url = item.destination(route), UIApplication.shared.canOpenURL(url) else {
             unavailable = true

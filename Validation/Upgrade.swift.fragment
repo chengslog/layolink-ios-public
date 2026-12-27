@@ -7,7 +7,7 @@ import CryptoKit
     let parent = archive.file.deletingLastPathComponent()
     let stage = ProcessInfo.processInfo.environment["UPGRADE_STAGE"]!
     let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
-    precondition(build == (stage == "seed" ? "46" : "47"))
+    precondition(build == (stage == "seed" ? "47" : "48"))
     precondition(archive.file.lastPathComponent.hasPrefix("ui-") && sample.source == "preview-only")
     let day = DayBoundary(now)
     let bytes = Data([31,41,59,26])

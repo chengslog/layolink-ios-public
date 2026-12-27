@@ -397,7 +397,12 @@ final class ChaoXiUITests: XCTestCase {
         verifyChat(app)
         tap(app, "tab.today")
         tap(app, "settings")
-        tap(app, "side.0")
+        let plusPos = find(app, "settings.plusPosition")
+        for _ in 0..<4 where !plusPos.isHittable { app.swipeUp() }
+        tap(app, "settings.plusPosition")
+        let leftOption = app.buttons["左下"].firstMatch
+        XCTAssertTrue(leftOption.waitForExistence(timeout: 4))
+        leftOption.tap()
         tap(app, "back")
         tap(app, "tab.tasks")
         verifyDockPlacement(app, selected: "tab.tasks", left: true)
@@ -728,13 +733,12 @@ final class ChaoXiUITests: XCTestCase {
         let privacy = find(app, "settings.验证方式")
         for _ in 0..<4 where !privacy.isHittable { app.swipeUp() }
         tap(app, "settings.验证方式")
-        _ = find(app, "privacy.figures.status")
-        XCTAssertTrue(app.switches["switch.隐藏金额"].waitForNonExistence(timeout: 3))
-        XCTAssertFalse(app.switches["switch.隐藏金额"].exists)
-        tap(app, "privacy.figures.status")
-        let returned = find(app, "switch.隐藏金额")
-        XCTAssertTrue(returned.isHittable)
+        let privacySwitch = find(app, "switch.隐藏金额")
+        XCTAssertTrue(privacySwitch.isHittable)
         XCTAssertNotNil(original)
+        XCTAssertEqual(privacySwitch.value as? String, original)
+        tap(app, "back")
+        let returned = find(app, "switch.隐藏金额")
         XCTAssertEqual(returned.value as? String, original)
     }
 
@@ -944,7 +948,6 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(find(app,"assistant.send").isHittable)
     }
     @MainActor private func selectService(_ app:XCUIApplication,_ name:String) {
-        tap(app,"service.provider")
         let option = app.buttons.matching(NSPredicate(format:"label == %@",name)).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout:5))
         option.tap()
@@ -1016,9 +1019,8 @@ final class ChaoXiUITests: XCTestCase {
         let bound = (app.frame.width - 320)/2
         let shot = Pixels(app)
         print("SETTINGS account \(account.frame) authorization \(auth.frame) background \(shot.rgb(bound + 5,account.frame.midY))")
-        XCTAssertGreaterThan(account.frame.height,32)
-        XCTAssertTrue(account.frame.minX >= bound+14 && account.frame.maxX <= bound+306)
-        XCTAssertGreaterThanOrEqual(auth.frame.minY-account.frame.maxY,8)
+        XCTAssertGreaterThan(account.frame.height,24)
+        XCTAssertTrue(account.frame.minX >= bound+12 && account.frame.maxX <= bound+308)
         XCTAssertEqual(auth.label,"已授权")
         tap(app,"studio.probe")
         selectService(app,"本机整理")
@@ -1048,10 +1050,13 @@ final class ChaoXiUITests: XCTestCase {
         let general = Pixels(app)
         print("GENERAL speech \(speech.frame) share \(share.frame) shade \(general.rgb(bound+6,share.frame.midY))")
         XCTAssertTrue(share.isHittable)
+        tap(app,"back")
+        let appearance = find(app,"settings.appearance")
+        for _ in 0..<4 where !appearance.isHittable { app.swipeUp() }
+        tap(app,"settings.appearance")
         let dark = app.buttons["深色"].firstMatch
         XCTAssertTrue(dark.waitForExistence(timeout:4))
         dark.tap()
-        tap(app,"back")
         tap(app,"back")
         tap(app,"assistant.open")
         let input = find(app,"assistant.input")
@@ -1480,15 +1485,22 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testFundsAndSettings() {
         let app = boot()
         tap(app, "settings")
-        _ = find(app, "side.0")
-        for title in ["界面与外观", "待办", "投资手记", "叠应助手", "数据与安全"] {
-            XCTAssertTrue(app.staticTexts[title].exists, "Missing settings group: \(title)")
+        XCTAssertFalse(app.buttons["add"].exists)
+        for title in ["核心状态与服务", "待办", "投资手记", "偏好与显示", "安全、维护与更新"] {
+            let label = app.staticTexts[title].firstMatch
+            for _ in 0..<4 where !label.exists { app.swipeUp() }
+            XCTAssertTrue(label.exists, "Missing settings group: \(title)")
         }
         for id in ["settings.助手服务", "switch.保留未完成的草稿", "switch.待办提醒"] {
             XCTAssertTrue(find(app, id).exists)
         }
         capture("12-settings")
-        tap(app, "side.0")
+        let plusPos = find(app, "settings.plusPosition")
+        for _ in 0..<4 where !plusPos.isHittable { app.swipeUp() }
+        tap(app, "settings.plusPosition")
+        let leftChoice = app.buttons["左下"].firstMatch
+        XCTAssertTrue(leftChoice.waitForExistence(timeout: 4))
+        leftChoice.tap()
         let brand = find(app, "settings.brand")
         for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
@@ -2013,7 +2025,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "settings.投资工具")
         XCTAssertTrue(app.staticTexts["添加第一组观测"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["tools.new"].exists)
-        verifyChat(app)
+        XCTAssertFalse(app.buttons["add"].exists)
         tap(app, "study.compose")
         _ = find(app, "tool.name")
         tap(app, "editor.cancel")

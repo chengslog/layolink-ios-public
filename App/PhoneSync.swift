@@ -259,131 +259,171 @@ struct LinkSettings: View {
     var body: some View {
         let enabled = state?.enabled == true
         let hasPending = state?.dirty == true || state?.pending != nil
+        let hasConflict = !app.linkConflicts.isEmpty || state?.unresolved == true
         let isIssue = app.linkIssue
-        OptionGroup("叠应 NAS 同步") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(enabled ? (hasPending ? Color.warn : Color.sky) : Color.faint)
-                        .frame(width: 8, height: 8)
-                    Text(enabled ? "已启用" : "未启用或已暂停").cx(15, .semibold).foregroundStyle(Color.ink)
-                    if let device = state?.device.nonempty {
-                        StatusTag(text: device, tint: .action, background: .surfaceTint)
-                    }
-                    Spacer(minLength: 4)
-                    if hasPending {
-                        StatusTag(text: "待传", tint: .warn, background: .surfaceWarn)
-                    }
-                }
-                if enabled, let link = state {
-                    LinkProgressView(link: link, progress: app.linkProgress, transport: app.linkTransport)
-                }
-                if let last = state?.success {
-                    Text("最近成功 · " + last.formatted()).cx(12).monospacedDigit().foregroundStyle(Color.muted)
-                }
-                if app.isPreview {
-                    Text("示例不会上传。仅有示例时可在「资料与备份」选择「从空白开始」。已有自己的内容请先核对备份。")
-                        .cx(12).foregroundStyle(Color.muted).lineSpacing(3)
-                        .padding(.horizontal, 12).padding(.vertical, 9).flexStart()
-                        .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                }
-                if !enabled {
-                    Text("使用这台 iPhone 的编辑令牌（editor）。手机或电脑都能先配对，已有资料会合并。")
-                        .cx(13).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-                    if app.hasUnconfirmedExchange {
-                        Text("有旧版待确认批次，请在下方导入电脑回执或核对后封存。").cx(13).foregroundStyle(Color.warn)
-                    }
-                    EntryText("HTTPS 服务根地址", field($address), "https://域名:端口", key: "link.address")
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    if state?.restored == true {
-                        Text("设备还原后已暂停同步。请核对工作区和未确认批次，重新输入本机令牌。若旧批次状态不明，请封存后重新配对。").cx(13).foregroundStyle(Color.warn)
-                    }
-                    PasswordEntry("本机令牌", field($token), state?.restored == true ? "请重新输入" : "已保存可留空")
-                    HStack(spacing: 10) {
-                        PanelButton("仅测试连接", primary: false) { connect(false) }.cxID("link.test")
-                        PanelButton("配对并启用") {
-                            if let reason = app.pairingBlocker { showIssue(reason) }
-                            else { confirm = true }
-                        }.cxID("link.enable")
-                    }
-                    if state != nil {
-                        PanelButton("封存并断开本机连接", primary: false, danger: true) { archive = true }
-                    }
-                } else {
-                    HStack(spacing: 10) {
-                        PanelButton("立即重试") { Task { await app.syncLink(userInitiated: true) } }
-                        PanelButton("暂停并保留待传资料", primary: false) {
-                            app.update { $0.local.link?.enabled = false }
-                            if state?.enabled == false { app.reportLink("已暂停，待传资料保留在本机。") }
-                        }
-                    }
-                }
-                if testing || app.linkBusy || app.inTransfer {
+        let pill: (String, StatusTone) = !enabled
+            ? (state == nil ? ("未启用", .neutral) : ("已暂停", .neutral))
+            : hasConflict ? ("待处理冲突", .warn)
+            : isIssue ? ("同步异常", .warn)
+            : hasPending ? ("待传", .warn)
+            : ("已同步", .success)
+        let footerText = enabled
+            ? "暂停后会保留未上传修改，重新启用时自动合并。"
+            : "使用这台 iPhone 的编辑令牌（editor）。手机或电脑都能先配对，已有资料会合并。"
+
+        VStack(alignment: .leading, spacing: 10) {
+            OptionGroup("云端与 NAS 同步", footer: footerText) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        ProgressView()
-                        Text(app.linkBusy ? "正在同步…" : testing ? "正在连接 NAS…" : "正在处理离线文件…")
-                            .cx(13).foregroundStyle(Color.muted)
-                    }
-                } else if !app.linkMessage.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Mark("info18", 15, isIssue ? .warn : .action)
-                        Text(app.linkMessage).cx(13).foregroundStyle(isIssue ? Color.warn : Color.deep)
-                            .fixedSize(horizontal: false, vertical: true).flexStart().cxID("link.feedback")
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(
-                        isIssue ? Color.surfaceWarn : Color.surfaceSoft,
-                        in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                }
-                if app.isLocked && app.linkConflicts.contains(where: { $0.containsTrade }) {
-                    PanelButton("显示金额并核对交易冲突", primary: false) { app.requestTransferAccess() }
-                }
-                ForEach(app.linkConflicts.filter { !app.isLocked || !$0.containsTrade }) { row in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            StatusTag(text: row.group, tint: .action, background: .surfaceTint)
-                            Text(row.title).cx(14, .semibold).foregroundStyle(Color.ink).lineLimit(3)
+                        Text("叠应 NAS 同步").cx(14.5, .semibold).foregroundStyle(Color.ink)
+                        if let device = state?.device.nonempty {
+                            StatusPill(text: device, tone: .accent, dot: false)
                         }
-                        if row.group == "成交复核" {
-                            Text("请核对成交单。保留两笔会新增本机这笔，不会替换 NAS 记录。").cx(12).foregroundStyle(Color.muted)
-                            linkChoice(row, .local, "确为多笔，全部保留", row.local)
-                            linkChoice(row, .remote, "重复，只留 NAS 成交", row.remote)
-                        } else if row.group == "来账复核" {
-                            linkChoice(row, .remote, "确为多笔，保留来账", row.remote)
-                            linkChoice(row, .local, "重复，从 NAS 删除来账", row.remote)
-                        } else if row.group == "重复" {
-                            Text("服务端仅接受一个后继。本机分支将保留在备份，按需另建待办。")
-                                .cx(12).foregroundStyle(Color.muted).lineSpacing(3)
-                            Text("本机 · " + row.local).cx(13).foregroundStyle(Color.deep)
-                        } else if row.localAllowed {
-                            linkChoice(row, .local, row.localLabel, row.local)
-                        } else {
-                            Text("本机 · " + row.local).cx(13).foregroundStyle(Color.deep)
-                            Text("关联项不能直接复活。可暂留核对，或备份后接受删除。").cx(12).foregroundStyle(Color.muted)
+                        Spacer(minLength: 4)
+                        StatusPill(text: pill.0, tone: pill.1)
+                    }
+                    if enabled, let link = state {
+                        LinkProgressView(link: link, progress: app.linkProgress, transport: app.linkTransport)
+                    }
+                    if let last = state?.success {
+                        Text("最近成功 · " + last.formatted()).cx(12.5).monospacedDigit().foregroundStyle(Color.muted)
+                    }
+                    if app.isPreview {
+                        Text("示例不会上传。仅有示例时可在下方选择「从空白开始」。已有自己的内容请先核对备份。")
+                            .cx(12.5).foregroundStyle(Color.muted).lineSpacing(3)
+                            .padding(.horizontal, 11).padding(.vertical, 9).flexStart()
+                            .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                    }
+                    if !enabled {
+                        if app.hasUnconfirmedExchange {
+                            Text("有旧版待确认批次，请在下方导入电脑回执或核对后封存。").cx(13).foregroundStyle(Color.warn)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        if row.group != "成交复核" && row.group != "来账复核" {
-                            linkChoice(row, .remote, "服务端", row.remote)
+                        EntryText("HTTPS 服务根地址", field($address), "https://域名:端口", key: "link.address")
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        if state?.restored == true {
+                            Text("设备还原后已暂停同步。请核对工作区和未确认批次，重新输入本机令牌。若旧批次状态不明，请封存后重新配对。")
+                                .cx(13).foregroundStyle(Color.warn)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        PasswordEntry("本机令牌", field($token), state?.restored == true ? "请重新输入" : "已保存可留空")
+                        AdaptiveButtonPair {
+                            SettingsButton(title: "配对并启用", role: .primary) {
+                                if let reason = app.pairingBlocker { showIssue(reason) }
+                                else { confirm = true }
+                            }
+                            .cxID("link.enable")
+                        } second: {
+                            SettingsButton(
+                                title: testing ? "测试中…" : "测试连接",
+                                role: .secondary,
+                                loading: testing
+                            ) {
+                                connect(false)
+                            }
+                            .cxID("link.test")
+                        }
+                    } else {
+                        AdaptiveButtonPair {
+                            SettingsButton(
+                                title: app.linkBusy ? "同步中…" : "立即同步",
+                                role: .primary,
+                                loading: app.linkBusy
+                            ) {
+                                Task { await app.syncLink(userInitiated: true) }
+                            }
+                        } second: {
+                            SettingsButton(title: "暂停同步", role: .secondary) {
+                                app.update { $0.local.link?.enabled = false }
+                                if state?.enabled == false { app.reportLink("已暂停，待传资料保留在本机。") }
+                            }
                         }
                     }
-                    .padding(12).flexStart()
-                    .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-                            .stroke(Color.hair, lineWidth: 0.7)
+                    if testing || app.linkBusy || app.inTransfer {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(.action)
+                            Text(app.linkBusy ? "正在同步…" : testing ? "正在连接 NAS…" : "正在处理离线文件…")
+                                .cx(13).foregroundStyle(Color.muted)
+                        }
+                    } else if !app.linkMessage.isEmpty {
+                        HStack(alignment: .top, spacing: 8) {
+                            Mark(isIssue ? "info18" : "CircleCheck", 14, isIssue ? .warn : .success)
+                                .padding(.top, 1.5)
+                            Text(app.linkMessage)
+                                .cx(12.5)
+                                .foregroundStyle(isIssue ? Color.warn : Color.success)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .flexStart()
+                                .cxID("link.feedback")
+                        }
+                        .padding(.horizontal, 11).padding(.vertical, 8)
+                        .background(
+                            isIssue ? Color.surfaceWarn : Color.surfaceSuccess,
+                            in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                    }
+                    if app.isLocked && app.linkConflicts.contains(where: { $0.containsTrade }) {
+                        SettingsButton(title: "显示金额并核对交易冲突", role: .secondary) {
+                            app.requestTransferAccess()
+                        }
+                    }
+                    ForEach(app.linkConflicts.filter { !app.isLocked || !$0.containsTrade }) { row in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                StatusPill(text: row.group, tone: .accent, dot: false)
+                                Text(row.title).cx(14, .semibold).foregroundStyle(Color.ink).lineLimit(3)
+                            }
+                            if row.group == "成交复核" {
+                                Text("请核对成交单。保留两笔会新增本机这笔，不会替换 NAS 记录。").cx(12).foregroundStyle(Color.muted)
+                                linkChoice(row, .local, "确为多笔，全部保留", row.local)
+                                linkChoice(row, .remote, "重复，只留 NAS 成交", row.remote)
+                            } else if row.group == "来账复核" {
+                                linkChoice(row, .remote, "确为多笔，保留来账", row.remote)
+                                linkChoice(row, .local, "重复，从 NAS 删除来账", row.remote)
+                            } else if row.group == "重复" {
+                                Text("服务端仅接受一个后继。本机分支将保留在备份，按需另建待办。")
+                                    .cx(12).foregroundStyle(Color.muted).lineSpacing(3)
+                                Text("本机 · " + row.local).cx(13).foregroundStyle(Color.ink)
+                            } else if row.localAllowed {
+                                linkChoice(row, .local, row.localLabel, row.local)
+                            } else {
+                                Text("本机 · " + row.local).cx(13).foregroundStyle(Color.ink)
+                                Text("关联项不能直接复活。可暂留核对，或备份后接受删除。").cx(12).foregroundStyle(Color.muted)
+                            }
+                            if row.group != "成交复核" && row.group != "来账复核" {
+                                linkChoice(row, .remote, "服务端", row.remote)
+                            }
+                        }
+                        .padding(12).flexStart()
+                        .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                                .stroke(Color.hair, lineWidth: 0.5)
+                        }
+                    }
+                    if !app.linkConflicts.isEmpty {
+                        Text("可先处理已选项，其余保留待核对。请核对成交单后再处理相似交易。")
+                            .cx(12).foregroundStyle(Color.muted)
+                        SettingsButton(title: "备份并应用已选项（替换上次备份）", role: .primary) {
+                            let allowed = app.linkConflicts.filter { !app.isLocked || !$0.containsTrade }.map(\.id)
+                            let choices = decisions.filter { allowed.contains($0.key) }
+                            decisions = [:]
+                            Task { await app.syncLink(choices, userInitiated: true) }
+                        }
+                        .disabled(!app.linkConflicts.contains(where: { decisions[$0.id] != nil && (!app.isLocked || !$0.containsTrade) }))
                     }
                 }
-                if !app.linkConflicts.isEmpty {
-                    Text("可先处理已选项，其余保留待核对。请核对成交单后再处理相似交易。")
-                        .cx(12).foregroundStyle(Color.muted)
-                    PanelButton("备份并应用已选项（替换上次备份）") {
-                        let allowed = app.linkConflicts.filter { !app.isLocked || !$0.containsTrade }.map(\.id)
-                        let choices = decisions.filter { allowed.contains($0.key) }
-                        decisions = [:]
-                        Task { await app.syncLink(choices, userInitiated: true) }
-                    }.disabled(!app.linkConflicts.contains(where: { decisions[$0.id] != nil && (!app.isLocked || !$0.containsTrade) }))
-                }
-            }.padding(.vertical, 14)
+                .padding(.vertical, 12)
                 .disabled(testing || app.linkBusy || app.inTransfer)
+            }
+
+            if !enabled && state != nil {
+                OptionGroup {
+                    SettingLink("Trash2", .danger, "封存并断开本机连接", destructive: true) {
+                        archive = true
+                    }
+                    .disabled(testing || app.linkBusy || app.inTransfer)
+                }
+            }
         }
         .onAppear { address = LinkAPI.initialAddress(state, tested: testedAddress) }
         .onChange(of: app.linkConflicts) { _, _ in decisions = [:] }

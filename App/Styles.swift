@@ -12,36 +12,45 @@ extension Color {
     }
     // Resolve during each view's body evaluation so Observation can invalidate that view in place.
     private static var palette: AppTheme.Palette { Appearance.shared.theme.palette }
-    // The assistant can use a dark system background independently of the main workspace.
-    private static func adaptive(_ value: UInt32, dark: UIColor) -> Color {
-        let light = UIColor(red:CGFloat((value >> 16) & 255) / 255,
-                            green:CGFloat((value >> 8) & 255) / 255,
-                            blue:CGFloat(value & 255) / 255,alpha:1)
-        return Color(uiColor:UIColor { traits in traits.userInterfaceStyle == .dark ? dark.resolvedColor(with:traits) : light })
+    private static var darkPalette: AppTheme.Palette { Appearance.shared.theme.darkPalette }
+    private static func adaptive(_ light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
+        let lightColor = UIColor(
+            red: CGFloat((light >> 16) & 255) / 255,
+            green: CGFloat((light >> 8) & 255) / 255,
+            blue: CGFloat(light & 255) / 255, alpha: lightAlpha)
+        let darkColor = UIColor(
+            red: CGFloat((dark >> 16) & 255) / 255,
+            green: CGFloat((dark >> 8) & 255) / 255,
+            blue: CGFloat(dark & 255) / 255, alpha: darkAlpha)
+        return Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? darkColor : lightColor })
     }
-    static var ink: Color { adaptive(palette.ink,dark:.label) }
+    static var ink: Color { adaptive(palette.ink, dark: darkPalette.ink) }
     static var deep: Color { ink }
-    static var sky: Color { adaptive(palette.action,dark:.systemTeal) }
+    static var sky: Color { adaptive(palette.action, dark: darkPalette.action) }
     static var action: Color { sky }
-    static var pressedAction: Color { Color(cx: palette.pressed) }
-    static var auxiliary: Color { adaptive(palette.secondary,dark:.systemTeal) }
-    static var progressLead: Color { Color(cx: palette.accent) }
-    static var muted: Color { adaptive(palette.muted,dark:.secondaryLabel) }
+    static var pressedAction: Color { adaptive(palette.pressed, dark: darkPalette.pressed) }
+    static var auxiliary: Color { adaptive(palette.secondary, dark: darkPalette.secondary) }
+    static var progressLead: Color { adaptive(palette.accent, dark: darkPalette.accent) }
+    static var muted: Color { adaptive(palette.muted, dark: darkPalette.muted) }
     static var fog: Color { muted.opacity(0.88) }
     static var faint: Color { muted.opacity(0.76) }
     static var hair: Color { muted.opacity(0.17) }
     static var haze: Color { surfaceSoft }
-    static var surfaceCardTop: Color { adaptive(palette.paper,dark:.secondarySystemBackground) }
-    static var surfaceCardBottom: Color { adaptive(palette.paper,dark:.secondarySystemBackground) }
+    static var canvasEdge: Color { adaptive(palette.edge, dark: darkPalette.edge) }
+    static var canvasCenter: Color { adaptive(palette.center, dark: darkPalette.center) }
+    static var surfaceCardTop: Color { adaptive(palette.paper, dark: darkPalette.paper) }
+    static var surfaceCardBottom: Color { adaptive(palette.paper, dark: darkPalette.paper) }
     static var surfaceGroup: Color { surfaceCardTop.opacity(0.72) }
-    static var surfaceInset: Color { surfaceSoft.opacity(0.72) }
-    static var surfaceSoft: Color { adaptive(palette.soft,dark:.tertiarySystemBackground) }
+    static var surfaceInset: Color { adaptive(palette.soft, dark: darkPalette.soft, lightAlpha: 0.72, darkAlpha: 0.92) }
+    static var surfaceSoft: Color { adaptive(palette.soft, dark: darkPalette.soft) }
     static var surfaceControl: Color { surfaceSoft }
-    static var surfaceTint: Color { adaptive(palette.selected,dark:.secondarySystemBackground) }
+    static var surfaceTint: Color { adaptive(palette.selected, dark: darkPalette.selected) }
     static var surfaceMask: Color { ink.opacity(0.22) }
-    static var borderHighlight: Color { surfaceCardTop.opacity(0.78) }
+    static var borderHighlight: Color { adaptive(0xffffff, dark: darkPalette.ink, lightAlpha: 0.80, darkAlpha: 0.10) }
     static var borderAccent: Color { sky.opacity(0.22) }
-    static var shadowCool: Color { adaptive(palette.ink,dark:.black) }
+    static var glassBarFill: Color { adaptive(palette.center, dark: darkPalette.edge, lightAlpha: 0.82, darkAlpha: 0.86) }
+    static var glassPillFill: Color { adaptive(palette.paper, dark: darkPalette.soft, lightAlpha: 0.84, darkAlpha: 0.88) }
+    static var shadowCool: Color { adaptive(palette.ink, dark: 0x000000) }
     static var bodyText: Color { ink }
     static var sectionHeader: Color { muted }
 
@@ -49,12 +58,14 @@ extension Color {
     static let solar = Color(cx: 0xffbf24)
     static let rise = Color(cx: 0xd33a45)
     static let fall = Color(cx: 0x2263cd)
-    static let danger = Color(cx: 0xdb334d)
-    static let warn = Color(cx: 0xb66518)
-    static let surfaceDanger = Color(cx: 0xffecf0)
+    static var success: Color { adaptive(0x1b8a5a, dark: 0x38d69d) }
+    static var surfaceSuccess: Color { adaptive(0x1b8a5a, dark: 0x38d69d, lightAlpha: 0.12, darkAlpha: 0.16) }
+    static var danger: Color { adaptive(0xdb334d, dark: 0xff6278) }
+    static var warn: Color { adaptive(0xb66518, dark: 0xf5a54a) }
+    static var surfaceDanger: Color { adaptive(0xffecf0, dark: 0xff6278, lightAlpha: 1, darkAlpha: 0.16) }
     static let surfaceRise = Color(cx: 0xd33a45).opacity(0.10)
     static let surfaceFall = Color(cx: 0x2263cd).opacity(0.10)
-    static let surfaceWarn = Color(cx: 0xdf873a).opacity(0.14)
+    static var surfaceWarn: Color { adaptive(0xdf873a, dark: 0xf5a54a, lightAlpha: 0.14, darkAlpha: 0.16) }
     static func market(_ value: Double?) -> Color {
         guard let value else { return .fog }
         if value > 0.000001 { return .rise }
@@ -96,7 +107,9 @@ private struct FieldOutline: View {
 
 enum CXRadius {
     static let badge: CGFloat = 10
+    static let button: CGFloat = 10
     static let field: CGFloat = 14
+    static let group: CGFloat = 15
     static let card: CGFloat = 20
     static let sheet: CGFloat = 26
 }
@@ -348,32 +361,35 @@ struct Ring: View {
 }
 
 struct Horizon: View {
+    @Environment(\.colorScheme) private var colorScheme
     var tab: AppTab
     var detail = false
     var body: some View {
         let theme = Appearance.shared.theme
-        let palette = theme.palette
+        let palette = colorScheme == .dark ? theme.darkPalette : theme.palette
         let edge = Color(cx: palette.edge)
         return ZStack(alignment: .top) {
             LinearGradient(colors: [edge, Color(cx: palette.center), edge],
                            startPoint: UnitPoint(x: 0.32, y: 0), endPoint: UnitPoint(x: 0.68, y: 1))
-            if detail {
-                if theme == .dawn {
-                    morningLight.frame(height: 205)
-                        .mask(LinearGradient(
-                            stops: [.init(color: .black, location: 0.52), .init(color: .clear, location: 0.98)],
-                            startPoint: .top, endPoint: .bottom))
+            if colorScheme != .dark {
+                if detail {
+                    if theme == .dawn {
+                        morningLight.frame(height: 205)
+                            .mask(LinearGradient(
+                                stops: [.init(color: .black, location: 0.52), .init(color: .clear, location: 0.98)],
+                                startPoint: .top, endPoint: .bottom))
+                    } else {
+                        Image("Scene-" + theme.rawValue).resizable().frame(height: 190)
+                            .opacity(0.43)
+                            .mask(LinearGradient(
+                                stops: [.init(color: .black, location: 0.47),
+                                        .init(color: .black.opacity(0.73), location: 0.57),
+                                        .init(color: .clear, location: 0.82)],
+                                startPoint: .top, endPoint: .bottom))
+                    }
                 } else {
-                    Image("Scene-" + theme.rawValue).resizable().frame(height: 190)
-                        .opacity(0.43)
-                        .mask(LinearGradient(
-                            stops: [.init(color: .black, location: 0.47),
-                                    .init(color: .black.opacity(0.73), location: 0.57),
-                                    .init(color: .clear, location: 0.82)],
-                            startPoint: .top, endPoint: .bottom))
+                    homeScene(theme)
                 }
-            } else {
-                homeScene(theme)
             }
         }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }

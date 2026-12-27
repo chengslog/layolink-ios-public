@@ -46,12 +46,20 @@ struct StartView: View {
     @State private var app: AppStore?
     @State private var error: String?
     @Environment(\.scenePhase) private var phase
+    private var usesPreferredAppearance: Bool {
+        app?.assistantOpen == true || app?.path.last?.isSettingsScreen == true
+            || app?.editor == .quoteSource || updates.showing
+    }
     var body: some View {
         Group {
             if let app {
                 RootView().frame(width:previewWidth).environment(app).environment(updates).environment(\.cxLargerText, app.prefs.largerText)
                     .sheet(isPresented: $updates.showing, onDismiss: updates.postpone) {
-                        if let item = updates.release { UpdateSheet(item: item) }
+                        if let item = updates.release {
+                            UpdateSheet(item: item)
+                                .preferredColorScheme(assistantAppearance.override)
+                                .tint(Color.action)
+                        }
                     }
                     .environment(\.cxSmallerText, app.prefs.smallerText == true)
                     .task { await refresh(app) }
@@ -78,7 +86,7 @@ struct StartView: View {
                 }.task { start() }
             }
         }
-        .preferredColorScheme(app?.assistantOpen == true || app?.path.last == .service ? assistantAppearance.override : .light)
+        .preferredColorScheme(usesPreferredAppearance ? assistantAppearance.override : .light)
         .onChange(of: phase) { _, phase in
             guard let app else { return }
             if phase == .active {
@@ -161,10 +169,8 @@ struct RootView: View {
         if editing || app.isSelecting || app.activePanel || app.editor != nil { return false }
         if app.path.last == .funds && !app.fundsUnlocked { return false }
         if app.assistantOpen { return true }
-        switch app.path.last {
-        case .advanced, .transfer, .service, .rates, .privacy, .recycle: return false
-        default: return true
-        }
+        if app.path.last?.isSettingsScreen == true { return false }
+        return true
     }
     private var canReturn: Bool {
         !app.path.isEmpty && !app.assistantOpen && !app.showMenu && app.editor == nil

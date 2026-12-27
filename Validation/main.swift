@@ -54,12 +54,18 @@ final class Checker {
         try check(invalidated.wait(timeout: .now()) == .success, "notify rendered theme readers")
         let colors: [UInt32] = [0x4059a7, 0x146553, 0x00668b, 0x904b22, 0x70449e]
         try check(AppTheme.allCases.map { $0.palette.action } == colors, "approved themes")
+        let darkColors: [UInt32] = [0x7b9df8, 0x42cba8, 0x4bc0ee, 0xe69966, 0xbd93f0]
+        try check(AppTheme.allCases.map { $0.darkPalette.action } == darkColors, "approved dark themes")
         func luminance(_ rgb: UInt32) -> Double {
             func channel(_ shift: Int) -> Double {
                 let c = Double((rgb >> shift) & 255) / 255
                 return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
             }
             return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+            let la = luminance(a), lb = luminance(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
         }
         for theme in AppTheme.allCases {
             model.select(theme)
@@ -68,9 +74,19 @@ final class Checker {
             try check(luminance(p.pressed) < luminance(p.action), "pressed state")
             for (fg, bg) in [(p.action, UInt32(0xffffff)), (p.action, p.selected), (p.ink, p.edge),
                              (p.muted, p.soft), (p.secondary, p.paper)] {
-                try check((luminance(bg) + 0.05) / (luminance(fg) + 0.05) >= 4.5, "theme contrast " + p.name)
+                try check(contrast(fg, bg) >= 4.5, "theme contrast " + p.name)
+            }
+            let d = theme.darkPalette
+            try check(luminance(d.pressed) < luminance(d.action), "dark pressed state " + d.name)
+            for (fg, bg) in [(d.ink, d.edge), (d.ink, d.paper), (d.muted, d.paper),
+                             (d.muted, d.soft), (d.action, d.paper), (d.action, d.selected),
+                             (d.secondary, d.paper)] {
+                try check(contrast(fg, bg) >= 4.5, "dark theme contrast " + d.name)
             }
         }
+        let settingsScreens: [Screen] = [.settings, .advanced, .transfer, .service, .tracking, .rates, .studies, .recycle, .privacy]
+        try check(settingsScreens.allSatisfy(\.isSettingsScreen), "settings routes")
+        try check(![Screen.catalog, .proposals, .allRecords, .funds].contains(where: \.isSettingsScreen), "non-settings routes")
     }
 
     func verify() throws {

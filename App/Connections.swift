@@ -63,6 +63,7 @@ extension AppStore {
         }
     }
 }
+
 struct PasswordEntry: View {
     let label: String
     @Binding var text: String
@@ -80,6 +81,7 @@ struct PasswordEntry: View {
         }
     }
 }
+
 struct ServiceView: View {
     var onBack: (() -> Void)? = nil
     @Environment(AppStore.self) var app
@@ -90,62 +92,86 @@ struct ServiceView: View {
     @State private var browsing = false
     @State private var loaded = false
     @State private var remove = false
-    @State private var probe: Task<Void,Never>?
+    @State private var probe: Task<Void, Never>?
+    @State private var probeFeedback = ""
+    @State private var probeWarning = false
+
     var unchanged: Bool { app.prefs.endpoint == endpoint.trimmed && !app.prefs.endpoint.isEmpty }
     private var provider: StudioOptions.Provider { app.studioOptions.provider }
-    private var chooser: some View {
-        Menu {
-            ForEach(StudioOptions.Provider.allCases,id:\.self) { service in
-                Button {
-                    guard provider != service else { return }
-                    cancelProbe()
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
-                    app.configureStudio { $0.provider = service }
-                } label: {
-                    if provider == service { Label(service.rawValue,systemImage:"checkmark") }
-                    else { Text(service.rawValue) }
-                }
+
+    private var providerBinding: Binding<StudioOptions.Provider> {
+        Binding(
+            get: { app.studioOptions.provider },
+            set: { service in
+                guard provider != service else { return }
+                cancelProbe()
+                probeFeedback = ""
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                app.configureStudio { $0.provider = service }
             }
-        } label: {
-            HStack(spacing:5) {
-                Text(provider.rawValue).cx(15,.medium).lineLimit(1).minimumScaleFactor(0.8)
-                Image(systemName:"chevron.up.chevron.down").font(.system(size:12,weight:.medium))
-            }.padding(.horizontal,9).frame(minHeight:44).contentShape(Rectangle())
-        }.accessibilityLabel("选择服务").accessibilityValue(provider.rawValue).cxID("service.provider")
+        )
     }
+
     var body: some View {
-        VStack(spacing:0) {
-            HStack(spacing:4) {
-                if let onBack {
-                    IconTap("left","返回对话",size:23) { onBack() }.cxID("assistant.service.back")
-                } else { Back() }
-                Text("助手服务").cx(17,.semibold).lineLimit(1)
-                    .minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-                Spacer(minLength:2)
-                chooser
-            }.padding(.horizontal,6).frame(minHeight:44)
-            ResultScroll(empty:nil,tail:42) {
-                VStack(alignment:.leading,spacing:16) {
+        SettingsShell("助手服务", onBack: onBack) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("服务模式")
+                    .cx(12, .semibold)
+                    .foregroundStyle(Color.muted)
+                    .padding(.horizontal, 14)
+                    .accessibilityAddTraits(.isHeader)
+                SettingsSegment(
+                    options: StudioOptions.Provider.allCases.map { ($0, $0.rawValue) },
+                    selection: providerBinding
+                )
+                .accessibilityLabel("选择服务")
+                .accessibilityValue(provider.rawValue)
+                .cxID("service.provider")
+
+                Group {
                     switch provider {
                     case .local:
-                        AssistantSettingsCard("本机整理") {
-                            Text("在设备上拆分待办、整理文字和查询简报。").cx(15).cxID("service.local")
-                            Text("不联网。图片、文件和链接的内容分析需要选择联网服务。")
-                                .cx(13).foregroundStyle(Color.muted)
+                        OptionGroup(footer: "不联网。图片、文件和链接的内容分析需要选择联网服务。") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Text("本机整理").cx(14.5, .semibold).foregroundStyle(Color.ink)
+                                    Spacer(minLength: 4)
+                                    StatusPill(text: "已就绪", tone: .success)
+                                }
+                                Text("在设备上拆分待办、整理文字和查询简报。")
+                                    .cx(13).foregroundStyle(Color.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .cxID("service.local")
+                            }
+                            .padding(.vertical, 12)
                         }
-                    case .plan: StudioSettings()
-                    case .compatible: compatible
+                    case .plan:
+                        StudioSettings()
+                    case .compatible:
+                        compatible
                     }
-                    if provider != .local {
-                        AssistantSettingsCard("对话") {
-                            PrefToggle("History",.optionSlate,"多轮上下文","修改时可引用当前草稿，连续语音保留最近四轮，不发送本机报告",Binding(
-                                get:{ app.studioOptions.context },set:{ enabled in app.configureStudio { $0.context = enabled } }))
-                        }
-                    }
-                    AssistantGeneralSettings()
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }.id(provider.rawValue).scrollDismissesKeyboard(.interactively)
-        }.onAppear {
+                }
+                .id(provider.rawValue)
+            }
+
+            if provider != .local {
+                OptionGroup(
+                    "对话行为",
+                    footer: "修改时可引用当前草稿，连续语音保留最近四轮，不发送本机报告。"
+                ) {
+                    PrefToggle(
+                        "History", .action, "多轮上下文", "",
+                        Binding(
+                            get: { app.studioOptions.context },
+                            set: { enabled in app.configureStudio { $0.context = enabled } }
+                        )
+                    )
+                }
+            }
+
+            AssistantGeneralSettings(showAppearance: onBack != nil)
+        }
+        .onAppear {
             if loaded { return }
             loaded = true
             endpoint = app.prefs.endpoint
@@ -154,55 +180,131 @@ struct ServiceView: View {
             browsing = app.prefs.useSearch
         }
         .onDisappear { cancelProbe() }
-        .alert("移除这台设备的兼容接口与密钥？",isPresented:$remove) {
-            Button("取消",role:.cancel) {}
-            Button("移除",role:.destructive) { if provider == .compatible { save(clear:true) } }
+        .alert("移除这台设备的兼容接口与密钥？", isPresented: $remove) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) { if provider == .compatible { save(clear: true) } }
         }
     }
+
     @ViewBuilder private var compatible: some View {
-            AssistantSettingsCard("兼容接口") {
-                Text(app.prefs.endpoint.isEmpty ? "未配置" : "已配置").cx(15,.semibold).cxID("service.compatible")
-                if !app.prefs.endpoint.isEmpty {
-                    Text(app.prefs.chatModel).cx(15).fixedSize(horizontal:false,vertical:true)
+        VStack(alignment: .leading, spacing: 10) {
+            OptionGroup(footer: "地址变更需重填授权，费用由接口提供方收取。请勿在此保存 OpenAI API 密钥。") {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("兼容 Chat Completions").cx(14.5, .semibold).foregroundStyle(Color.ink)
+                            if !app.prefs.endpoint.isEmpty && !app.prefs.chatModel.isEmpty {
+                                Text(app.prefs.chatModel).cx(13).foregroundStyle(Color.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        StatusPill(
+                            text: app.prefs.endpoint.isEmpty ? "未配置" : "已配置",
+                            tone: app.prefs.endpoint.isEmpty ? .neutral : .success
+                        )
+                        .cxID("service.compatible")
+                    }
+
+                    Button {
+                        endpoint = "https://api.deepseek.com/v1"
+                        token = ""
+                    } label: {
+                        Text("填入 DeepSeek 预设")
+                            .cx(13, .semibold)
+                            .foregroundStyle(Color.action)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(Color.surfaceTint, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
                 }
-                Text("兼容 Chat Completions，费用由接口提供方收取。").cx(13).foregroundStyle(Color.muted)
-            }
-            OptionGroup("兼容 Chat Completions 的服务") {
-                VStack(spacing: 13) {
-                    Button("填入 DeepSeek 接口") { endpoint = "https://api.deepseek.com/v1"; token = "" }
+                .padding(.vertical, 10)
+
+                SettingsDivider(inset: false)
+
+                VStack(alignment: .leading, spacing: 12) {
                     EntryText("HTTPS 服务地址", $endpoint, "https://…/v1", key: "service.address")
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    EntryText("模型名称", $model, "填写服务中的模型名", key: "service.model").textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    EntryText("模型名称", $model, "填写服务中的模型名", key: "service.model")
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
                     PasswordEntry("访问密钥", $token, unchanged ? "留空沿用本机授权" : "按服务要求填写")
-                    Rectangle().fill(Color.hair).frame(height: 0.5)
-                    PrefToggle("Search", .optionSlate, "联网检索", "将本次输入发送给指定的检索服务", $browsing)
-                    if browsing {
-                        EntryText("检索接口", $search, "https://…", key: "service.search").textInputAutocapitalization(
-                            .never
-                        ).autocorrectionDisabled().keyboardType(.URL)
+                }
+                .padding(.vertical, 12)
+
+                SettingsDivider(inset: false)
+
+                PrefToggle("Search", .action, "联网检索", "将本次输入发送给指定的检索服务", $browsing)
+                if browsing {
+                    EntryText("检索接口", $search, "https://…", key: "service.search")
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        .padding(.bottom, 12)
+                }
+
+                SettingsDivider(inset: false)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    if unchanged {
+                        AdaptiveButtonPair {
+                            SettingsButton(title: "保存并使用兼容接口", role: .primary) { save() }
+                                .cxID("service.save")
+                        } second: {
+                            SettingsButton(
+                                title: probe == nil ? "测试已保存接口" : "读取目录…",
+                                role: .secondary,
+                                loading: probe != nil
+                            ) {
+                                testSavedService()
+                            }
+                            .cxID("service.probe")
+                        }
+                    } else {
+                        SettingsButton(title: "保存并使用兼容接口", role: .primary) { save() }
+                            .cxID("service.save")
                     }
-                }.padding(.vertical, 14)
+
+                    if !probeFeedback.isEmpty {
+                        HStack(alignment: .top, spacing: 7) {
+                            Mark(probeWarning ? "info18" : "CircleCheck", 14, probeWarning ? .warn : .success)
+                                .padding(.top, 1.5)
+                            Text(probeFeedback)
+                                .cx(12.5)
+                                .foregroundStyle(probeWarning ? Color.warn : Color.success)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .flexStart()
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(
+                            probeWarning ? Color.surfaceWarn : Color.surfaceSuccess,
+                            in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous)
+                        )
+                    }
+                }
+                .padding(.vertical, 12)
             }
-            Footnote("地址变更需重填授权。请勿在此保存 OpenAI API 密钥。")
-            if unchanged {
-                PanelButton(probe == nil ? "测试已保存接口" : "正在读取模型目录…",primary:false) {
-                    testSavedService()
-                }.disabled(probe != nil).cxID("service.probe")
-            }
-            PanelButton("保存并使用兼容接口") { save() }.cxID("service.save")
+
             if !app.prefs.endpoint.isEmpty {
-                PanelButton("移除兼容接口并改用本机整理",primary:false) { remove = true }
+                OptionGroup {
+                    SettingLink("Trash2", .danger, "移除兼容接口并改用本机整理", destructive: true) {
+                        remove = true
+                    }
+                }
             }
+        }
     }
+
     private func cancelProbe() {
         probe?.cancel()
         probe = nil
     }
+
     private func testSavedService() {
         let saved = app.prefs
         let scope = app.studioOptions.audience
         let profile = app.workspace.local.pairedID
+        probeFeedback = ""
+        probeWarning = false
         probe = Task { @MainActor in
             @MainActor func current() -> Bool {
                 !Task.isCancelled && provider == .compatible && scope == app.studioOptions.audience &&
@@ -212,14 +314,25 @@ struct ServiceView: View {
             defer { if !Task.isCancelled { probe = nil } }
             do {
                 guard current() else { return }
-                let request = try StudioProvider.modelProbe(endpoint:saved.endpoint,key:Secret.modelKey.read())
+                let request = try StudioProvider.modelProbe(endpoint: saved.endpoint, key: Secret.modelKey.read())
                 let result = try await HTTPSClient.shared.perform(request)
                 let names = try StudioProvider.modelNames(result)
                 guard current() else { return }
-                app.notice(names.contains(saved.chatModel) ? "已找到保存的模型" : "目录未列出已保存的模型")
-            } catch { if current() { app.message = error.localizedDescription } }
+                let found = names.contains(saved.chatModel)
+                let text = found ? "已找到保存的模型" : "目录未列出已保存的模型"
+                probeFeedback = text
+                probeWarning = !found
+                app.notice(text)
+            } catch {
+                if current() {
+                    probeFeedback = error.localizedDescription
+                    probeWarning = true
+                    app.message = error.localizedDescription
+                }
+            }
         }
     }
+
     func save(clear: Bool = false) {
         guard provider == .compatible else { return }
         cancelProbe()
@@ -248,6 +361,7 @@ struct ServiceView: View {
         } catch { app.message = error.localizedDescription }
     }
 }
+
 struct QuoteEditor: View {
     @Environment(AppStore.self) var app
     @State private var endpoint = ""
@@ -259,94 +373,195 @@ struct QuoteEditor: View {
     @State private var pending: PriceFeed?
     @State private var clear = false
     @State private var ready = false
+
     var unchanged: Bool {
         usePublic
             ? app.prefs.publicPrices == true
             : app.prefs.quotesEndpoint == endpoint.trimmed && !app.prefs.quotesEndpoint.isEmpty
     }
+
     private var saveTitle: String {
         if pending != nil { return "确认导入" }
         return !app.prefs.hasPriceService && usePublic ? "启用并刷新" : "保存"
     }
+
     var body: some View {
-        Floating("行情与显示", icon: "chart", sub: app.latestRatesNote ?? "行情独立更新，业务同步不含行情。", width: 364, dismiss: close)
-        {
-            VStack(alignment: .leading, spacing: 12) {
-                if let pending {
-                    Text("核对本次导入").cx(17, .semibold)
-                    Text(pending.asOf).cx(13).monospacedDigit().foregroundStyle(Color.muted)
-                    HStack(spacing: 8) {
-                        StatNumber("行情", "\(pending.market.count) 项", align: .center)
-                            .padding(.vertical, 10).background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                        StatNumber("汇率", "\(pending.rates?.count ?? 0) 项", align: .center)
-                            .padding(.vertical, 10).background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                        StatNumber("估值序列", "\(pending.valuations?.count ?? 0) 组", align: .center)
-                            .padding(.vertical, 10).background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
+        GeometryReader { proxy in
+            ZStack(alignment: .bottom) {
+                Color.surfaceMask
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { close() }
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 0) {
+                    Capsule()
+                        .fill(Color.muted.opacity(0.32))
+                        .frame(width: 36, height: 4)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+
+                    ZStack {
+                        Text("行情与显示")
+                            .cx(16, .semibold)
+                            .foregroundStyle(Color.ink)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .padding(.horizontal, 78)
+                            .accessibilityAddTraits(.isHeader)
+
+                        HStack {
+                            Button {
+                                if pending == nil { close() } else { pending = nil }
+                            } label: {
+                                Text(pending == nil ? "取消" : "返回")
+                                    .cx(13.5, .medium)
+                                    .foregroundStyle(Color.action)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 32)
+                                    .background(Color.glassPillFill, in: Capsule())
+                                    .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
+                                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .cxID("panel.close")
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
                     }
-                    Footnote("核对标的、币种与日期后才会更新本机。")
-                } else {
-                    if !app.isPreview {
-                        SwitchBar(
-                            titles: ["公开行情", "自定服务"],
-                            index: Binding(get: { usePublic ? 0 : 1 }, set: { usePublic = $0 == 0 }),
-                            compact: true, key: "quotes.source")
-                    }
-                    if usePublic {
-                        Footnote("向腾讯行情发送持有中和本年交易标的的市场代码，查询现价及未复权日线。向 Frankfurter 请求港元和美元参考汇率，并向沪深交易所查询港股通结算汇率。持仓数量、成交和收益计算留在本机，行情可能延迟。")
-                    } else {
-                        EntryText("行情 JSON 地址", $endpoint, "https://…", key: "quotes.url")
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        PasswordEntry("访问密钥", $token, unchanged ? "留空沿用本机授权" : "可选")
-                    }
-                    VStack(spacing: 4) {
-                        Toggle("使用时自动更新", isOn: $automatic).cx(14).tint(.sky).frame(minHeight: 42)
-                        if automatic {
-                            HStack {
-                                Text("最短间隔").cx(14)
-                                Spacer()
-                                InlineSelect("\(minutes) 分钟") {
-                                    ForEach([5, 15, 30, 60, 240], id: \.self) { n in Button("\(n) 分钟") { minutes = n } }
+                    .frame(minHeight: 46)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let pending {
+                                OptionGroup("核对本次导入", badge: pending.asOf, footer: "核对标的、币种与日期后才会更新本机。") {
+                                    HStack(spacing: 8) {
+                                        StatNumber("行情", "\(pending.market.count) 项", align: .center)
+                                            .padding(.vertical, 10)
+                                            .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                                        StatNumber("汇率", "\(pending.rates?.count ?? 0) 项", align: .center)
+                                            .padding(.vertical, 10)
+                                            .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                                        StatNumber("估值序列", "\(pending.valuations?.count ?? 0) 组", align: .center)
+                                            .padding(.vertical, 10)
+                                            .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                                    }
+                                    .padding(.vertical, 12)
                                 }
-                            }.frame(minHeight: 42).thinLine(true)
+                            } else {
+                                if !app.isPreview {
+                                    SettingsSegment(
+                                        options: [(true, "公开行情"), (false, "自定服务")],
+                                        selection: $usePublic,
+                                        key: "quotes.source"
+                                    )
+                                }
+
+                                if usePublic {
+                                    Footnote("向腾讯行情发送持有中和本年交易标的的市场代码，查询现价及未复权日线。向 Frankfurter 请求港元和美元参考汇率，并向沪深交易所查询港股通结算汇率。持仓数量、成交和收益计算留在本机，行情可能延迟。")
+                                } else {
+                                    OptionGroup {
+                                        VStack(alignment: .leading, spacing: 12) {
+                                            EntryText("行情 JSON 地址", $endpoint, "https://…", key: "quotes.url")
+                                                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                                            PasswordEntry("访问密钥", $token, unchanged ? "留空沿用本机授权" : "可选")
+                                        }
+                                        .padding(.vertical, 12)
+                                    }
+                                }
+
+                                OptionGroup("刷新策略", badge: app.latestRatesNote ?? "独立更新") {
+                                    SettingRow("", .action, "使用时自动更新") {
+                                        Toggle("使用时自动更新", isOn: $automatic).labelsHidden().tint(.action)
+                                    }
+                                    if automatic {
+                                        SettingsDivider(inset: false)
+                                        SettingRow("", .action, "最短间隔") {
+                                            InlineSelect("\(minutes) 分钟") {
+                                                ForEach([5, 15, 30, 60, 240], id: \.self) { n in
+                                                    Button("\(n) 分钟") { minutes = n }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    SettingsDivider(inset: false)
+                                    Button { importing = true } label: {
+                                        SettingRow("import18", .action, "从文件导入行情") {
+                                            Mark("ChevronRight", CXIcon.chevron, .fog)
+                                        }
+                                    }
+                                }
+
+                                if let note = app.serviceIssue {
+                                    HStack(alignment: .top, spacing: 7) {
+                                        Mark("info18", 14, .warn).padding(.top, 1.5)
+                                        Text(note).cx(12.5).foregroundStyle(Color.warn)
+                                            .fixedSize(horizontal: false, vertical: true).flexStart()
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 8)
+                                    .background(Color.surfaceWarn, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
+                                }
+
+                                if app.prefs.hasPriceService {
+                                    OptionGroup {
+                                        SettingLink("Trash2", .danger, "移除行情服务", destructive: true) {
+                                            clear = true
+                                        }
+                                    }
+                                }
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 4)
-                    .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-                            .stroke(Color.hair, lineWidth: 0.7)
-                    }
-                    if let note = app.serviceIssue { Footnote(note) }
-                    if unchanged {
-                        PanelButton(app.quoteBusy ? "正在更新" : "立即刷新", primary: false) {
-                            Task { await app.requestPrices() }
+                    .scrollIndicators(.hidden)
+                    .scrollDismissesKeyboard(.interactively)
+
+                    AdaptiveButtonPair {
+                        if pending != nil {
+                            SettingsButton(title: "返回", role: .secondary) { pending = nil }
+                        } else if unchanged {
+                            SettingsButton(
+                                title: app.quoteBusy ? "刷新中…" : "立即刷新",
+                                role: .secondary,
+                                loading: app.quoteBusy
+                            ) {
+                                Task { await app.requestPrices() }
+                            }
+                            .disabled(app.quoteBusy || !token.isEmpty)
+                        } else {
+                            SettingsButton(title: "取消", role: .secondary) { close() }
                         }
-                        .disabled(app.quoteBusy || !token.isEmpty)
+                    } second: {
+                        SettingsButton(title: saveTitle, role: .primary) {
+                            if let pending {
+                                if app.perform("已导入行情", { w in try pending.apply(to: &w, now: app.now) }) {
+                                    self.pending = nil
+                                    close()
+                                }
+                            } else {
+                                save()
+                            }
+                        }
+                        .disabled((pending == nil && !usePublic && endpoint.trimmed.isEmpty) || app.quoteBusy || app.inTransfer)
                     }
-                    PanelButton("从文件导入行情", primary: false) { importing = true }
-                    if app.prefs.hasPriceService {
-                        Button("移除行情服务") { clear = true }.cx(14, .medium).foregroundStyle(Color.danger).hitArea()
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, max(16, proxy.safeAreaInsets.bottom + 8))
+                    .background(Color.surfaceCardTop)
+                    .overlay(alignment: .top) { Rectangle().fill(Color.hair).frame(height: 0.5) }
                 }
-            }.padding(.horizontal, 4)
-        } footer: {
-            HStack {
-                PanelButton(pending == nil ? "取消" : "返回", primary: false) {
-                    if pending == nil { close() } else { pending = nil }
-                }
-                PanelButton(saveTitle) {
-                    if let pending {
-                        if app.perform("已导入行情", { w in try pending.apply(to: &w, now: app.now) }) {
-                            self.pending = nil
-                            close()
-                        }
-                    } else {
-                        save()
-                    }
-                }.disabled(
-                    (pending == nil && !usePublic && endpoint.trimmed.isEmpty) || app.quoteBusy || app.inTransfer)
+                .frame(maxWidth: min(460, proxy.size.width), maxHeight: proxy.size.height * 0.86)
+                .background(
+                    Color.canvasCenter,
+                    in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous)
+                )
+                .shadow(color: Color.shadowCool.opacity(0.18), radius: 24, y: -4)
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
         }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { close() }
         .onChange(of: app.closeRequest) { _, _ in close() }
         .onAppear {
             if ready { return }
@@ -368,12 +583,16 @@ struct QuoteEditor: View {
         .alert("移除服务与密钥？", isPresented: $clear) {
             Button("取消", role: .cancel) {}
             Button("移除", role: .destructive) { save(clear: true) }
+        } message: {
+            Text("移除后不再自动拉取行情，历史价格保留。")
         }
     }
+
     func close() {
         token = ""
         app.editor = nil
     }
+
     func save(clear: Bool = false) {
         do {
             let firstPublic = usePublic && !app.prefs.hasPriceService

@@ -39,6 +39,15 @@ enum Screen: Hashable {
     case studies
     case recycle
     case privacy
+
+    var isSettingsScreen: Bool {
+        switch self {
+        case .settings, .advanced, .transfer, .service, .tracking, .rates, .studies, .recycle, .privacy:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 enum Editor: Identifiable, Hashable {
