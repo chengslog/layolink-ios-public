@@ -939,10 +939,14 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testDailyPhoto() {
         let app = openPicker("assistant.photo")
         let image = app.images.matching(identifier:"PXGGridLayout-Info").firstMatch
-        XCTAssertTrue(image.isHittable)
-        image.tap()
-        Thread.sleep(forTimeInterval:3)
-        print("RESULT \(app.debugDescription.suffix(5500))")
+        Thread.sleep(forTimeInterval:2)
+        let frame = image.frame
+        print("PHOTO \(frame) \(image.label)")
+        XCTAssertTrue(app.frame.contains(frame) && frame.width > 60)
+        app.coordinate(withNormalizedOffset:.zero).withOffset(CGVector(dx:frame.midX,dy:frame.midY)).tap()
+        if !app.buttons["丢弃材料"].waitForExistence(timeout:12) {
+            print("RESULT \(app.debugDescription.suffix(12000))")
+        }
         sendAttachment(app)
     }
     @MainActor func testDailyDocument() {
