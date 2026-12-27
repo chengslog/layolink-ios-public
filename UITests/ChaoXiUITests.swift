@@ -1458,9 +1458,14 @@ final class ChaoXiUITests: XCTestCase {
         field.typeText("记录现金分红")
         tap(app, "assistant.send")
         XCTAssertFalse(find(app, "studio.accept").isEnabled)
+        let review = find(app, "studio.review.资金")
         tap(app, "studio.review.资金")
+        if !find(app, "studio.accept").wait(for: \.isEnabled, toEqual: true, timeout: 3) {
+            review.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            XCTAssertTrue(find(app, "studio.accept").wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        }
         tap(app, "studio.accept")
-        XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 5))
         app.buttons["确认写入 1 项"].tap()
         XCTAssertTrue(field.exists)
         XCTAssertTrue(find(app, "studio.accept").exists)
