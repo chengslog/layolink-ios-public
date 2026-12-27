@@ -81,7 +81,7 @@ extension AppStore {
         #endif
         return try await PlanSession.shared.respond(prompt,model:model,instructions:AssistantCard.instructions)
     }
-    func submitStudio(include: Bool) {
+    func submitStudio(include: Bool, spoken:[String] = []) {
         guard !assistantBusy, let input = assistantInput.nonempty else { return }
         if chatRequiresUnlock {
             guard let request = beginAuthentication() else { return }
@@ -134,7 +134,11 @@ extension AppStore {
                 var reply = "", next: [AssistantCard] = [], sources: [String] = []
                 var report = LocalReport()
                 var route = options.provider.rawValue
-                if let local = try LocalReport.read(input,book:self.workspace,today:self.day,locked:self.isLocked) {
+                if material.isEmpty, let preference = AssistantCard.preference(input) {
+                    route = "本机偏好"
+                    next = [preference]
+                    reply = preference.question ?? "请核对偏好，确认后仅在本机保存。"
+                } else if let local = try LocalReport.read(input,book:self.workspace,today:self.day,locked:self.isLocked) {
                     report = local
                     route = "本机查询"
                     reply = local.text
@@ -149,18 +153,24 @@ extension AppStore {
                     try AssistantCard.guardCorporateAction(input)
                     if AssistantCard.conversational(input) {
                         reply = "本机整理可将行动安排拆成草稿。问答请在助手服务中选择联网模型。"
+                    } else if let batch = AssistantCard.batch(input,day:self.day) {
+                        next = batch
+                        reply = "已拆分，请选择要添加的待办。"
                     } else if let task = AssistantCard.scheduledTask(input,day:self.day) {
                         reply = "请核对待办和计划日期，确认后才会添加。"
                         next = [task]
-                    } else if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind == .flow {
+                    } else if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind != .trade {
                         var fields = [String:String]()
                         if kind == .flow {
                             fields["类别"] = ["分红","利息","转账","转入","转出","兑换","费用"].first(where:input.contains)
+                                ?? ["入金":"转入","出金":"转出","换汇":"兑换","手续费":"费用"].first(where:{ input.contains($0.key) })?.value
                         } else if let side = AssistantEngine.tradeSide(input) {
                             fields["方向"] = side == "buy" ? "买入" : "卖出"
                         }
                         reply = "请逐项填写真实凭证信息。"
-                        next = [AssistantCard(kind:kind,values:fields,original:input)]
+                        var ledger = AssistantCard(kind:kind,values:fields,original:input)
+                        if ledger.securityCard { ledger.prepareSecurity(name:"",code:"") }
+                        next = [ledger]
                     } else {
                         let answer = AssistantEngine.offline(input,context:scope,day:self.day)
                         if answer.action == "plan" || answer.action == "trade" {
@@ -204,6 +214,7 @@ extension AppStore {
                           self.workspace.local.pairedID == profile, self.assistantInput.nonempty == input, !self.chatRequiresUnlock else { return }
                     let requestDay = self.day
                     let data = try JSONSerialization.data(withJSONObject:[
+                        "本次语音上下文":options.context ? Array(spoken.suffix(4)) : [],
                         "本轮请求":try input.required("输入",limit:12000), "今天":self.day.iso,
                         "当前页面":include && !self.isLocked ? scope.title : (scope.section?.rawValue ?? "待办"),
                         "不可信资料":String(material.prefix(12000)), "原卡":cards,
@@ -228,7 +239,7 @@ extension AppStore {
                             #if !STUDIO_SIMULATION
                             let term = next[i].searchTerm
                             // Trade lookups beyond the local directory require a tap.
-                            if next[i].kind != .trade, self.testClock == nil, input.contains(term),
+                            if [.company,.etf].contains(next[i].kind), self.testClock == nil, input.contains(term),
                                term.range(of:"^[A-Za-z0-9一-龥]{2,32}$",options:.regularExpression) != nil {
                                 try Task.checkCancellation()
                                 guard self.studioGeneration == generation, !self.isLocked,
@@ -247,7 +258,7 @@ extension AppStore {
                 }
                 try Task.checkCancellation()
                 guard self.assistantInput.nonempty == input, generation == self.studioGeneration, options == self.studioOptions, profile == self.workspace.local.pairedID, before == self.studio, !self.chatRequiresUnlock else { return }
-                let remote = report.text.isEmpty && options.provider != .local
+                let remote = report.text.isEmpty && options.provider != .local && route != "本机偏好"
                 let revision = remote && !previous.isEmpty
                 if revision {
                     let order = ["调换","调整顺序","重新排序","换序","重排","交换","调序"].contains(where:input.contains)

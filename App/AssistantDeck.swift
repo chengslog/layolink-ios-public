@@ -625,6 +625,9 @@ struct AssistantDeck: View {
                     set: { updated in
                         guard updated.id == card.id,
                               let index = app.studio.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                        if app.priorCards.isEmpty && app.studio.cards[index].values != updated.values {
+                            app.priorCards = app.studio.cards
+                        }
                         app.studio.cards[index] = updated
                     })
                 StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit,
@@ -641,6 +644,9 @@ private struct StudioRow: View {
     @State private var searching = false
     private var securities: some View {
         VStack(alignment:.leading,spacing:8) {
+            if card.validSelection && edit != card.id && !app.studio.cards.isEmpty {
+                Button("重新选择证券") { edit = card.id }.font(.footnote)
+            }
             if !card.validSelection || edit == card.id {
                 TextField("证券名称",text:Binding(get:{ card.securityName ?? card["标的"] },set:{
                     card.prepareSecurity(name:$0,code:card.securityCode ?? "")
@@ -661,7 +667,7 @@ private struct StudioRow: View {
                 }.disabled(searching || app.isLocked || card.searchTerm.isEmpty).cxID("studio.security.lookup")
             }
             if !card.validSelection || edit == card.id {
-                ForEach(card.candidates ?? []) { item in
+                ForEach((card.candidates ?? []).filter { card.kind != .holding || $0.localID != nil }) { item in
                     Button { card.choose(item) } label: {
                         Label(item.label + " · " + item.source,systemImage:card.chosen == item ? "checkmark.circle.fill" : "circle")
                     }.disabled(searching).cxID("studio.security." + item.id)
@@ -864,7 +870,7 @@ private struct StudioRow: View {
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                if app.studio.cards.count > 1 || card.needsCheck || !card.selected {
+                if app.studio.cards.count > 1 || !card.selected {
                     Button { card.selected.toggle() } label: {
                         Image(systemName:card.selected ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.action)
                             .frame(width:30,height:34)
@@ -890,6 +896,8 @@ private struct StudioRow: View {
                 TaskCard(draft:taskBinding,focus:$taskFocus,extra:false,show:openPanel,save:{ taskFocus = nil },
                          assistantActions:AnyView(actions))
                 TaskActionRow(draft:taskBinding.wrappedValue,show:openPanel,addCheck:{ active = "清单" })
+                let summary = ["项目","标签","清单","截止","提醒","重复"].compactMap { card[$0].nonempty }.joined(separator:" · ")
+                if !summary.isEmpty { Text(summary).font(.footnote).foregroundStyle(Color.muted).padding(.horizontal,12) }
                 if !active.isEmpty {
                     ForEach(panelFields,id:\.self) { field($0) }
                 }
@@ -947,6 +955,7 @@ private struct StudioRow: View {
                 DisclosureGroup("核对本笔来源") { Text(card.original).cx(13).textSelection(.enabled) }
             }
             if card.kind == .trade {
+                Text("仅记录，不下单").font(.footnote).foregroundStyle(Color.muted)
                 if let data = card.evidence ?? app.studio.image, let image = UIImage(data:data) {
                     Text("保存后原图仅在本机，换机前请在同步与数据中加密导出。").cx(12).foregroundStyle(Color.muted)
                     DisclosureGroup("对照原始凭证") { Image(uiImage:image).resizable().scaledToFit() }
@@ -977,6 +986,7 @@ private struct StudioRow: View {
                 Toggle("允许新建缺少的项目和分组",isOn:$card.createProject)
                     .onChange(of:card.createProject) { _,_ in card.reviewed = false }
             }
+            if card.kind == .holding { Text("期初持仓按含费成本记入，不扣现金。").font(.footnote) }
             if card.needsCheck {
                 Toggle("已核对这项" + card.kind.rawValue,isOn:$card.reviewed).cxID("studio.review." + card.kind.rawValue)
             }
@@ -1028,7 +1038,7 @@ private struct SavedTaskLine: View {
         } else {
             TaskLine(row:row,scope:.list(.inbox),simple:true,selecting:false,showStar:true,context:"",
                      onEdit:{ original = row; editing = app.workspace.draft(for:row.id) },onSchedule:{},onSelect:{})
-                .padding(.horizontal,12).cxID("studio.saved.task")
+                .padding(.horizontal,12).accessibilityElement(children:.contain).cxID("studio.saved.task")
         }
     }
 }

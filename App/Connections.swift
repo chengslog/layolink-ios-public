@@ -138,7 +138,7 @@ struct ServiceView: View {
                     }
                     if provider != .local {
                         AssistantSettingsCard("对话") {
-                            PrefToggle("History",.optionSlate,"多轮上下文","仅追改时附当前服务的原卡，不发送历史和本机报告",Binding(
+                            PrefToggle("History",.optionSlate,"多轮上下文","追改时附当前服务的原卡，连续语音附本次最近四轮，不附本机报告",Binding(
                                 get:{ app.studioOptions.context },set:{ enabled in app.configureStudio { $0.context = enabled } }))
                         }
                     }

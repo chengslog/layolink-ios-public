@@ -1023,6 +1023,15 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"studio.accept")
         app.buttons["确认写入 1 项"].tap()
         verifySingleReceipt(app,kind:"待办",title:"下午去图书馆")
+        let title = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "home.task.")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout:4))
+        title.tap()
+        XCTAssertEqual(find(app,"task.title").value as? String,"下午去图书馆")
+        app.buttons["取消"].firstMatch.tap()
+        let tick = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "home.check.")).firstMatch
+        XCTAssertTrue(tick.waitForExistence(timeout:4))
+        tick.tap()
+        XCTAssertTrue(tick.label.contains("重开"))
     }
 
     @MainActor private func tray(_ app:XCUIApplication) {
@@ -1053,7 +1062,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"speech.cancel")
         tap(app,"assistant.live")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:2))
-        XCTAssertTrue(find(app,"studio.edit.去取件").exists)
+        XCTAssertTrue(find(app,"task.title").value as? String == "去取件")
         tap(app,"assistant.mic")
         Thread.sleep(forTimeInterval:0.45)
         tap(app,"speech.edit")
@@ -1174,15 +1183,16 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.stop")
         XCTAssertEqual(field.value as? String,"明天要参加图书馆的旁听活动")
         tap(app,"assistant.retry")
-        XCTAssertTrue(find(app,"studio.edit.参加图书馆的旁听活动").exists)
+        XCTAssertTrue(find(app,"task.title").value as? String == "参加图书馆的旁听活动")
         XCTAssertEqual(find(app,"studio.accept").label,"添加")
         tap(app,"studio.accept")
         app.buttons["确认写入 1 项"].tap()
         verifySingleReceipt(app,kind:"待办",title:"参加图书馆的旁听活动")
-        tap(app,"assistant.reports")
-        let brief = app.buttons["每日简报"].firstMatch
-        XCTAssertTrue(brief.waitForExistence(timeout:5))
-        brief.tap()
+        XCTAssertFalse(app.buttons["assistant.reports"].exists)
+        let query = find(app,"assistant.input")
+        query.tap()
+        query.typeText("每日简报")
+        tap(app,"assistant.send")
         let local = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "每日简报 · 本机")).firstMatch
         XCTAssertTrue(local.waitForExistence(timeout:5))
         tap(app,"assistant.close")
@@ -1193,16 +1203,12 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         localCards(app,"FirstDraft")
         XCTAssertEqual(find(app,"studio.accept").label,"添加")
-        tap(app,"studio.edit.FirstDraft")
-        let memo = find(app,"studio.field.备注")
+        let memo = find(app,"task.notes")
         memo.tap()
         memo.typeText("Revised")
-        XCTAssertEqual(find(app,"studio.edit.FirstDraft").label,"完成编辑")
-        tap(app,"studio.edit.FirstDraft")
-        XCTAssertTrue(app.staticTexts["Revised"].waitForExistence(timeout:3))
+        XCTAssertEqual(memo.value as? String,"Revised")
         tap(app,"studio.undo")
-        XCTAssertTrue(find(app,"studio.edit.FirstDraft").exists)
-        XCTAssertTrue(app.staticTexts["Revised"].waitForNonExistence(timeout:3))
+        XCTAssertNotEqual(memo.value as? String,"Revised")
         tap(app,"studio.accept")
         app.buttons["确认写入 1 项"].tap()
         verifySingleReceipt(app, kind: "待办", title: "FirstDraft")
@@ -1213,7 +1219,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app,"tab.journal")
         localCards(app,"SyntheticObservation")
-        XCTAssertEqual(find(app,"studio.accept").label,"保存手记")
+        XCTAssertEqual(find(app,"studio.accept").label,"添加")
         tap(app,"studio.accept")
         app.buttons["确认写入 1 项"].tap()
         verifySingleReceipt(app, kind: "手记", title: "SyntheticObservation")
@@ -1244,6 +1250,7 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS %@",title)).firstMatch.exists)
             return
         }
+        if kind == "手记" { XCTAssertTrue(find(app,"studio.reopen").exists); return }
         let receipts = app.staticTexts.matching(NSPredicate(
             format:"label BEGINSWITH %@ AND label CONTAINS %@", "已添加 · " + kind + " · ", title))
         XCTAssertTrue(receipts.firstMatch.waitForExistence(timeout:5))

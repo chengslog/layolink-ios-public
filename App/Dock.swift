@@ -251,6 +251,7 @@ struct ActionDock: View {
     @Environment(\.scenePhase) private var scene
     @State private var recording = false
     @State private var continuous = false
+    @State private var spokenTurns: [String] = []
     @State private var muted = false
     @State private var finishing = false
     @State private var attachments = false
@@ -546,7 +547,10 @@ struct ActionDock: View {
         voiceReport = ""
         typing = false
         showHistory = false
-        app.submitStudio(include: include)
+        let phrase = app.assistantInput
+        let provider = app.studioOptions.provider
+        let context = continuous && app.studioOptions.context
+        app.submitStudio(include:include,spoken:context ? spokenTurns : [])
         // Local responses can finish between two SwiftUI renders.
         if continuous {
             let id = take.id
@@ -555,7 +559,13 @@ struct ActionDock: View {
                     try? await Task.sleep(for:.milliseconds(100))
                 }
                 guard id == take.id, continuous, !muted, typingNow, scene == .active else { return }
-                if app.assistantInput.isEmpty && app.message == nil && app.studio.cards.isEmpty { beginSpeech() }
+                if app.assistantInput.isEmpty && app.message == nil && app.studio.cards.isEmpty {
+                    if context && provider != .local && provider == app.studioOptions.provider && app.report.text.isEmpty,
+                       let answer = app.assistantReply?.reply.nonempty {
+                        spokenTurns = Array((spokenTurns + [String(phrase.prefix(500)) + "\n" + String(answer.prefix(800))]).suffix(4))
+                    }
+                    beginSpeech()
+                }
                 else { leaveLive() }
             }
         }
@@ -649,8 +659,7 @@ struct ActionDock: View {
                     .cxID("assistant.stop")
             } else if finishing { ProgressView().padding() }
             else if recording {
-                control("stop.fill","停止并编辑") { finishSpeech(send:false) }.cxID("speech.edit")
-                control("checkmark","转为文字",blue:true) { finishSpeech(send:false) }
+                control("checkmark","停止并编辑",blue:true) { finishSpeech(send:false) }.cxID("speech.edit")
             } else {
                 control("mic","单次听写") { beginSpeech() }.cxID("assistant.mic")
                 if app.assistantInput.nonempty == nil {
@@ -829,6 +838,7 @@ struct ActionDock: View {
             .onChange(of:app.assistantBusy) { _, busy in
                 if !busy && app.studioFailure == nil { include = false }
             }
-            .onChange(of:app.studioGeneration) { _,_ in referencePrompt = nil }
+            .onChange(of:app.studioGeneration) { _,_ in referencePrompt = nil; spokenTurns = [] }
+            .onChange(of:continuous) { _, live in if !live { spokenTurns = [] } }
     }
 }
