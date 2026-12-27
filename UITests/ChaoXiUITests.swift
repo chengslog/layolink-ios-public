@@ -910,31 +910,49 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.open")
         tray(app)
         tap(app,id)
-        let cancel = app.buttons.matching(NSPredicate(format:"label IN %@", ["取消","Cancel","关闭","Close"])).firstMatch
-        if cancel.waitForExistence(timeout:6) { cancel.tap() }
-        else { print("PICKER \(app.debugDescription.prefix(3500))"); app.swipeDown() }
+        Thread.sleep(forTimeInterval:3)
+        print("INITIAL \(id) \(app.debugDescription.suffix(12500))")
+        let cancel = app.buttons.matching(NSPredicate(format:"label IN %@ OR identifier IN %@", ["取消","Cancel","关闭","Close","完成","Done"],["Cancel","Close","sidebar.close","xmark","cancelButton"])).firstMatch
+        if cancel.waitForExistence(timeout:2) { cancel.tap() }
+        else {
+            let top = app.coordinate(withNormalizedOffset:.zero)
+            top.withOffset(CGVector(dx:app.frame.width/2,dy:79)).press(forDuration:0.15,thenDragTo:top.withOffset(CGVector(dx:app.frame.width/2,dy:810)))
+        }
+        Thread.sleep(forTimeInterval:1)
+        if !find(app,"assistant.attach.done").isHittable { print("DISMISS \(app.debugDescription.suffix(8000))") }
         XCTAssertTrue(find(app,"assistant.attach.done").isHittable)
         tap(app,id)
-        Thread.sleep(forTimeInterval:1.8)
-        print("PICKER \(app.debugDescription.prefix(5500))")
+        Thread.sleep(forTimeInterval:3)
+        print("PICKER \(id) \(app.debugDescription.suffix(12000))")
         return app
     }
     @MainActor func testDailyPhoto() {
         let app = openPicker("assistant.photo")
-        let cell = app.collectionViews.cells.allElementsBoundByIndex.first { $0.isHittable && $0.frame.height > 65 && $0.frame.width < app.frame.width * 0.6 }
-        guard let cell else { XCTFail("No photo"); return }
-        cell.tap()
+        let items = app.descendants(matching:.any).allElementsBoundByIndex
+        let photo = items.first { element in
+            let frame = element.frame
+            return frame.height > 60 && frame.width > 60 && frame.width < app.frame.width * 0.6 &&
+                abs(frame.width-frame.height) < 8 && frame.minY > 100 && element.isHittable
+        }
+        if let photo { photo.tap() }
+        else { app.coordinate(withNormalizedOffset:CGVector(dx:0.16,dy:0.27)).tap() }
+        Thread.sleep(forTimeInterval:3)
+        print("RESULT \(app.debugDescription.suffix(5500))")
         sendAttachment(app)
     }
     @MainActor func testDailyDocument() {
         let app = openPicker("assistant.document")
-        let item = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@", "DailySample")).firstMatch
-        for labels in [["浏览","Browse"],["浏览","Browse"],["我的 iPhone","On My iPhone","我的iPhone"],["下载项","Downloads"]] {
+        let item = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@ OR identifier CONTAINS %@", "DailySample","DailySample")).firstMatch
+        for _ in 0..<4 {
             if item.exists { break }
-            let button = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",labels)).firstMatch
-            if button.waitForExistence(timeout:1), button.isHittable { button.tap() }
+            let local = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@ OR label CONTAINS %@", "iPhone","本机")).firstMatch
+            let browse = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",["浏览","Browse","位置","Locations"])).firstMatch
+            if local.exists && local.isHittable { local.tap() }
+            else if browse.exists && browse.isHittable { browse.tap() }
+            else { break }
+            Thread.sleep(forTimeInterval:1)
+            print("FILES \(app.debugDescription.suffix(6500))")
         }
-        print("FILES \(app.debugDescription.prefix(4000))")
         XCTAssertTrue(item.waitForExistence(timeout:3))
         item.tap()
         sendAttachment(app)

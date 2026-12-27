@@ -394,13 +394,13 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         return found.count == 1 ? found.first : nil
     }
     static func proposals(_ raw: String, in w: Workspace, input: String, material: String,
-                          source: String, previous: [Self] = []) throws -> (String,[Self]) {
+                          source: String, previous: [Self] = [], today: DayBoundary? = nil) throws -> (String,[Self]) {
         guard let body = raw.nonempty else { throw ChaoXiError.invalid("未收到回复，请重试。") }
-        let plain = !body.contains("{") && !body.hasPrefix("[") && !body.hasPrefix("```")
+        let plain = !body.contains("{") && !body.hasPrefix("[") && !body.hasPrefix("```json")
         let result: (String,[Self])
         if plain { result = (body,[]) }
         else { result = try decode(body,in:w,original:input,evidence:nil) }
-        if material.isEmpty, previous.isEmpty, let task = scheduledTask(input,day:w.orderingDay) {
+        if material.isEmpty, previous.isEmpty, let task = scheduledTask(input,day:today ?? w.orderingDay) {
             return ("请核对待办和计划日期，确认后才会添加。",[task])
         }
         guard result.0.nonempty != nil || !result.1.isEmpty else { throw ChaoXiError.invalid("未收到有效回复，请重试。") }

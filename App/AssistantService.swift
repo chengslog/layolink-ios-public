@@ -195,6 +195,7 @@ extension AppStore {
                     try Task.checkCancellation()
                     guard self.studioGeneration == generation, self.studio == before, self.studioOptions == options,
                           self.workspace.local.pairedID == profile, self.assistantInput.nonempty == input, !self.chatRequiresUnlock else { return }
+                    let requestDay = self.day
                     let data = try JSONSerialization.data(withJSONObject:[
                         "本轮请求":try input.required("输入",limit:12000), "今天":self.day.iso,
                         "当前页面":include && !self.isLocked ? scope.title : (scope.section?.rawValue ?? "待办"),
@@ -213,7 +214,7 @@ extension AppStore {
                     try Task.checkCancellation()
                     self.studioProgress = "正在核对草稿…"
                     (reply,next) = try AssistantCard.proposals(raw,in:self.workspace,input:input,material:material,
-                        source:before.consumed == true ? "" : before.source,previous:previous)
+                        source:before.consumed == true ? "" : before.source,previous:previous,today:requestDay)
                     if previous.isEmpty && !self.isLocked {
                         for i in next.indices where next[i].securityCard {
                             var rows: [SecurityMatch] = []

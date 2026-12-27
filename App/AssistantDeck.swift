@@ -369,7 +369,9 @@ struct AssistantDeck: View {
                 address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
                 link = true
             }
-            Button("完成") { attachments = false }.frame(minWidth:58,minHeight:48).cxID("assistant.attach.done")
+            Button { attachments = false } label: {
+                Text("完成").frame(minWidth:58,minHeight:48).contentShape(Rectangle())
+            }.cxID("assistant.attach.done")
         }.buttonStyle(.plain).foregroundStyle(Color.action).disabled(working || app.assistantBusy)
     }
     private var material: some View {
