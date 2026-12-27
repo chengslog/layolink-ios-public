@@ -3,6 +3,33 @@ import Charts
 import PhotosUI
 import UniformTypeIdentifiers
 
+// Ask the system for a private import copy. A provider-backed file may
+// otherwise still be downloading or require coordinated in-place access.
+private struct AssistantDocumentPicker: UIViewControllerRepresentable {
+    let finish: (URL?) -> Void
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private var completion: ((URL?) -> Void)?
+        init(_ completion: @escaping (URL?) -> Void) { self.completion = completion }
+        private func complete(_ url: URL?) {
+            let deliver = completion
+            completion = nil
+            deliver?(url)
+        }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            complete(urls.first)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { complete(nil) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes:[.image,.pdf,.plainText,.text],asCopy:true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+}
+
 struct AssistantDeck: View {
     @Binding var attachments: Bool
     @Environment(AppStore.self) private var app
@@ -210,17 +237,18 @@ struct AssistantDeck: View {
             }.presentationDetents([.medium,.large])
         }
         .onChange(of:app.assistantBusy) { _, busy in if busy { attachments = false } }
-        .fileImporter(isPresented:$file,allowedContentTypes:[.image,.pdf,.plainText,.text]) { result in
-            do {
-                let url = try result.get()
+        .sheet(isPresented:$file) {
+            AssistantDocumentPicker { url in
+                file = false
+                guard let url else { return }
                 load {
-                    let ok = url.startAccessingSecurityScopedResource()
-                    defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                    let properties = try url.resourceValues(forKeys:[.fileSizeKey,.contentTypeKey])
-                    guard let size = properties.fileSize, size <= 10_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
+                    let properties = try url.resourceValues(forKeys:[.fileSizeKey,.contentTypeKey,.isRegularFileKey])
+                    guard properties.isRegularFile == true, let size = properties.fileSize, size <= 10_000_000 else {
+                        throw ChaoXiError.invalid("请选择不超过 10 MB 的文件。")
+                    }
                     return try AssistantImport.extract(Data(contentsOf:url),type:properties.contentType ?? .data)
                 }
-            } catch { app.message = error.localizedDescription }
+            }.ignoresSafeArea()
         }
         .onChange(of:phase,initial:true) { _, state in
             if state == .active { refreshShares() }

@@ -883,7 +883,11 @@ final class ChaoXiUITests: XCTestCase {
         let last = app.staticTexts["Sample message 24"].firstMatch
         XCTAssertEqual(margin,width * 0.08,accuracy:1)
         XCTAssertEqual(app.frame.width-edge-voice.maxX-6,margin,accuracy:1)
-        XCTAssertTrue(voice.width >= 44 && mic.width >= 44 && add.width >= 44 && mic.maxX <= voice.minX + 1)
+        for rect in [voice,mic,add] {
+            XCTAssertEqual(rect.width,44,accuracy:0.34)
+            XCTAssertEqual(rect.height,44,accuracy:0.34)
+        }
+        XCTAssertLessThanOrEqual(mic.maxX,voice.minX + 0.34)
         XCTAssertTrue(last.waitForExistence(timeout:4))
         XCTAssertTrue(last.isHittable)
         XCTAssertLessThan(last.frame.maxY,add.minY - 4)
@@ -1139,7 +1143,7 @@ final class ChaoXiUITests: XCTestCase {
             else if browse.exists && browse.isHittable { browse.tap() }
             else { break }
             Thread.sleep(forTimeInterval:1)
-            print("FILES \(app.debugDescription.suffix(14500))")
+            print("FILES selected location, item visible: \(item.exists)")
         }
         XCTAssertTrue(item.waitForExistence(timeout:3))
         item.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.26)).tap()
@@ -1148,7 +1152,9 @@ final class ChaoXiUITests: XCTestCase {
             if open.exists && open.isHittable { open.tap() }
             else if item.isHittable { item.tap() }
         }
-        if !app.buttons["丢弃材料"].waitForExistence(timeout:5) { print("IMPORT \(app.debugDescription.suffix(7500))") }
+        if !app.buttons["丢弃材料"].waitForExistence(timeout:5) {
+            print("IMPORT \(app.debugDescription.suffix(18500))")
+        }
         sendAttachment(app)
     }
 
