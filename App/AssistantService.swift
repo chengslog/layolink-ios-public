@@ -142,7 +142,9 @@ extension AppStore {
                 } else if options.provider == .local {
                     guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请先选择可分析材料的联网服务。") }
                     try AssistantCard.guardCorporateAction(input)
-                    if let task = AssistantCard.scheduledTask(input,day:self.day) {
+                    if AssistantCard.conversational(input) {
+                        reply = "本机整理可将行动安排拆成草稿。问答请在助手服务中选择联网模型。"
+                    } else if let task = AssistantCard.scheduledTask(input,day:self.day) {
                         reply = "请核对待办和计划日期，确认后才会添加。"
                         next = [task]
                     } else if let kind = AssistantCard.ledgerIntent(input), scope.section == nil || kind == .flow {

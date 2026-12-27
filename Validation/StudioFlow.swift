@@ -443,6 +443,16 @@ extension AppStore {
         precondition(daily.assistantReply?.reply == "你好！" && daily.studio.cards.isEmpty)
         await request("后天上午提交报告",#"{"reply":"收到","cards":[]}"#)
         precondition(daily.studio.cards.first?.title == "上午提交报告" && daily.studio.cards.first?["计划"] == DayBoundary.iso(DayBoundary.date(daily.day.tomorrowEnd)))
+        await request("请介绍待办草稿","待办草稿是尚未确认的内容。")
+        precondition(daily.studio.cards.isEmpty && daily.assistantReply?.reply == "待办草稿是尚未确认的内容。")
+        await request("今天下午三点去取件",#"{"reply":"已添加","cards":[{"类型":"待办","提醒":null}]}"#)
+        precondition(daily.studio.cards.first?.title == "下午三点去取件" && daily.studio.cards.first?["计划"] == daily.day.iso)
+        await request("明天09:30开会","收到")
+        precondition(daily.studio.cards.first?.title == "09:30开会")
+        daily.configureStudio { $0.provider = .local }
+        await request("你好","")
+        precondition(daily.studio.cards.isEmpty && daily.workspace.allTasks.count == dailyCount+1)
+        daily.configureStudio { $0.provider = .plan }
         let originalAudience = daily.studioOptions.audience
         daily.configureStudio { $0.model = "task-model"; $0.context = true }
         daily.change { $0.endpoint = "https://example.invalid/v1"; $0.chatModel = "text-model"; $0.useSearch = true }

@@ -296,9 +296,14 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     }
     // A date plus an affirmative action is enough for a preview. Keep vague
     // periods in the title instead of manufacturing an alarm or a clock time.
+    static func conversational(_ text: String) -> Bool {
+        let phrase = text.trimmingCharacters(in:CharacterSet(charactersIn:" 。！!"))
+        return deniesWrite(text) || ["你好","您好","嗨","谢谢","谢谢你","早上好","晚安","在吗","hello","hi"].contains(phrase.lowercased())
+            || ["吗","呢","怎么样","好不好","行不行","对不对"].contains(where:phrase.hasSuffix)
+    }
     static func scheduledTask(_ text: String, day: DayBoundary) -> Self? {
-        guard !deniesWrite(text), text.count <= 120, ledgerIntent(text) == nil,
-              !["已经","刚刚","刚才","过了","去了","完了","取消","不","可能","如果","也许","还是","建议","能不能","天气","什么","为什么","请问","帮我查","几点","可以","要不要","是不是","吗","呢","怎么","如何","路线","多久","哪","是否","提醒","重复","每天","删除","修改"].contains(where:text.contains)
+        guard text.count <= 120, !conversational(text), ledgerIntent(text) == nil,
+              !["已经","刚刚","刚才","过了","去了","完了","看了","很开心","真开心","真好","真累","觉得","取消","不","可能","如果","也许","还是","建议","能不能","天气","什么","为什么","请问","帮我查","几点","可以","要不要","是不是","吗","呢","怎么","如何","路线","多久","哪","是否","提醒","重复","每天","删除","修改"].contains(where:text.contains)
         else { return nil }
         var phrase = text.trimmingCharacters(in:CharacterSet(charactersIn:" 。！!"))
         guard phrase.rangeOfCharacter(from:CharacterSet(charactersIn:"?？")) == nil, !phrase.hasSuffix("了"), !phrase.hasSuffix("吧"),
@@ -312,6 +317,11 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         let date = take(["今天","明天","后天","今晚","明晚","今早","明早"])
         let period = take(["早上","上午","中午","下午","傍晚","晚上","夜里","清晨"])
         guard date != nil || period != nil else { return nil }
+        var clock = ""
+        if let range = phrase.range(of:#"^(?:(?:[01]?\d|2[0-3])[:：][0-5]\d|(?:[01]?\d|2[0-3]|[零一二两三四五六七八九十]{1,3})点(?:半|一刻|三刻|[0-5]?\d分)?)"#,options:.regularExpression) {
+            clock = String(phrase[range])
+            phrase = String(phrase[range.upperBound...]).trimmed
+        }
         _ = take(["我"])
         _ = take(["需要","计划","打算","要","得"])
         let verbs = ["去","参加","出席","办理","拜访","提交","完成","准备","取","寄","接","送","开会","复诊","看医生","买","整理","联系","给","打电话","开车","跑步","健身","上课","复习","预约","归还","交","面试","还书"]
@@ -324,13 +334,14 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         default: stamp = day.start
         }
         let time = period ?? (date?.hasSuffix("晚") == true ? "晚上" : date?.hasSuffix("早") == true ? "早上" : "")
-        return Self(kind:.task,values:["标题":time + phrase,"计划":DayBoundary.iso(DayBoundary.date(stamp))],original:text)
+        return Self(kind:.task,values:["标题":time + clock + phrase,"计划":DayBoundary.iso(DayBoundary.date(stamp))],original:text)
     }
 
     static func honestReply(_ reply: String, hasCards: Bool) -> String {
-        let claimsWrite = reply.range(of:#"(已|帮你|为你|替你).{0,16}(写入|添加|创建|保存|安排|建好|记录|新建|整理|生成|设置|记下|加入|建了|设好)"#,options:.regularExpression) != nil
+        let claimsWrite = reply.range(of:#"(已|帮你|为你|替你).{0,12}(写入|添加|创建|保存|安排|建好|记录|设置|记下|加入|建了|设好)|(待办|任务|提醒).{0,10}(已建|已存|已设|创建成功|添加成功|保存成功)"#,options:.regularExpression) != nil
+        let claimsDraft = reply.range(of:#"(已|帮你|为你|替你|请确认|请核对).{0,20}(草稿|待办卡|任务卡)"#,options:.regularExpression) != nil
         if hasCards && (claimsWrite || reply.nonempty == nil) { return "请核对草稿，确认后才会保存。" }
-        if !hasCards && (claimsWrite || reply.contains("待办草稿") || reply.contains("待办卡")) {
+        if !hasCards && (claimsWrite || claimsDraft) {
             return "本轮未生成可确认的草稿，也没有写入记录。请补充具体事项或时间。"
         }
         return reply
@@ -396,17 +407,19 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     static func proposals(_ raw: String, in w: Workspace, input: String, material: String,
                           source: String, previous: [Self] = [], today: DayBoundary? = nil) throws -> (String,[Self]) {
         guard let body = raw.nonempty else { throw ChaoXiError.invalid("未收到回复，请重试。") }
+        // After a completed response, derive an unambiguous schedule solely
+        // from the user's words, even if the model's card fields are malformed.
+        if material.isEmpty, previous.isEmpty, let task = scheduledTask(input,day:today ?? w.orderingDay) {
+            return ("请核对待办和计划日期，确认后才会添加。",[task])
+        }
         let plain = !body.contains("{") && !body.hasPrefix("[") && !body.hasPrefix("```json")
         let result: (String,[Self])
         if plain { result = (body,[]) }
         else { result = try decode(body,in:w,original:input,evidence:nil) }
-        if material.isEmpty, previous.isEmpty, let task = scheduledTask(input,day:today ?? w.orderingDay) {
-            return ("请核对待办和计划日期，确认后才会添加。",[task])
-        }
         guard result.0.nonempty != nil || !result.1.isEmpty else { throw ChaoXiError.invalid("未收到有效回复，请重试。") }
         let directLink = previous.count == 1 && previous.first?.kind == .article &&
             input.hasPrefix("https://") && (try? HTTPSClient.address(input,allowQuery:true)) != nil
-        guard directLink || !deniesWrite(input) else { return (result.0,[]) }
+        guard directLink || !conversational(input) else { return (result.0,[]) }
         let options = w.local.optionsValue.studio ?? StudioOptions()
         if !result.1.isEmpty { try guardCorporateAction(input) }
         if let expected = ledgerIntent(input), !result.1.isEmpty, previous.isEmpty,

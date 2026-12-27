@@ -222,7 +222,7 @@ struct ServiceView: View {
         let scope = app.studioOptions.audience
         let profile = app.workspace.local.pairedID
         probe = Task { @MainActor in
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 !Task.isCancelled && provider == .compatible && !general && scope == app.studioOptions.audience &&
                     profile == app.workspace.local.pairedID && app.prefs.endpoint == saved.endpoint &&
                     app.prefs.chatModel == saved.chatModel && unchanged
