@@ -81,10 +81,17 @@ final class ChaoXiUITests: XCTestCase {
         let entry = find(app, "settings.外观与主题")
         let layout = find(app, "settings.文字与布局")
         layoutEvidence("settings")
-        let height = layout.frame.maxY - entry.frame.minY
-        XCTAssertLessThan(height / (app.frame.height - 110), 0.25)
+        let section = app.staticTexts["外观与显示"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 4))
+        let height = layout.frame.maxY - min(section.frame.minY, entry.frame.minY)
+        // Count the section heading and reserve the home indicator, too.
+        let available = app.frame.maxY - find(app, "back").frame.maxY - 34
+        print("D49 SETTINGS \(height) / \(available) = \(height / available)")
+        XCTAssertGreaterThan(height, 2 * 44)
+        XCTAssertLessThan(height / available, 0.25)
         XCTAssertTrue(find(app,"settings.同步与数据").isHittable)
         XCTAssertTrue(find(app,"switch.今日进度").isHittable)
+        XCTAssertTrue(find(app,"switch.隐藏金额").isHittable)
         XCTAssertFalse(app.buttons["theme.air_glass"].exists)
         tap(app, "settings.外观与主题")
         XCTAssertTrue(find(app,"theme.air_glass").isHittable)
@@ -99,6 +106,43 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(brand.label.contains("0.9.12 (49)"))
         XCTAssertFalse(find(app, "updates.check").label.contains("0.9.12"))
         layoutEvidence("settings-brand")
+    }
+
+    @MainActor func testCompactColumns49() {
+        let app = XCUIApplication()
+        let store = UUID().uuidString
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens", "-TestStorage", store,
+            "-Scene49", "today", "-CompactFixture", "-OpaqueFixture", "-LeftFixture", "-test.assistant." + store, "深色",
+        ]
+        app.launch()
+        let left = (app.frame.width - 320) / 2
+        let ids = ["tab.today", "tab.tasks", "tab.journal"]
+        for (name, title) in [("today","今天"),("tasks","待办"),("journal","投资手记")] {
+            if name != "today" { tap(app, "tab." + name) }
+            let hint = settledFrame(find(app, "home.subtitle"))
+            let heading = homeHeading(app, title).frame
+            let add = find(app, "add").frame
+            let ai = find(app, "assistant.open").frame
+            print("D49 COMPACT \(title) \(left) \(heading) \(hint) \(add) \(ai)")
+            XCTAssertEqual(hint.minX - left, 12, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(heading.minX, left + 10)
+            XCTAssertEqual(heading.minX, hint.minX, accuracy: 6)
+            XCTAssertEqual(add.minX - left, 16, accuracy: 1)
+            XCTAssertEqual(add.width, 46, accuracy: 1)
+            XCTAssertEqual(add.size, ai.size)
+            XCTAssertEqual(ai.minX - add.maxX, 8, accuracy: 1)
+            for id in ids {
+                let tab = find(app, id)
+                XCTAssertTrue(tab.isHittable)
+                XCTAssertEqual(tab.isSelected, id == "tab." + name, id)
+                XCTAssertGreaterThanOrEqual(tab.frame.minX, ai.maxX + 7)
+                XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+                XCTAssertLessThanOrEqual(tab.frame.maxX, left + 320 - 15)
+            }
+            layoutEvidence("compact-" + name + "-dark")
+        }
     }
 
     @MainActor func testPrivateFigures49() {

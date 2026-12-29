@@ -696,7 +696,7 @@ struct ActionDock: View {
                 .padding(.horizontal, 14)
             }
             .frame(minHeight: 48)
-            .background { TopBarSurface() }
+            .fixedTopBar()
 
             VStack(alignment: .leading, spacing: 7) {
             if !voiceReport.isEmpty {

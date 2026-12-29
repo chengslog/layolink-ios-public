@@ -278,7 +278,7 @@ struct SettingsNavBar<Trailing: View>: View {
             .padding(.horizontal, 14)
         }
         .frame(minHeight: 48)
-        .background { TopBarSurface() }
+        .fixedTopBar()
     }
 }
 

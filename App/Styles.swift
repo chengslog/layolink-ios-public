@@ -417,6 +417,36 @@ struct TopBarSurface: View {
     }
 }
 
+// SwiftUI's soft scroll edge diffuses content but an opaque native bar
+// still ends in a hard color step over the canvas glow. Continue only its
+// lower edge. Disable the fade for the solid high-contrast presentation.
+private struct TopBarFade: View {
+    @Environment(\.cxReduceTransparency) private var opaque
+    var compact = false
+    var body: some View {
+        if !opaque {
+            // The native compact bar extends through its 10pt scroll edge.
+            let overlap: CGFloat = compact ? PageSpacing.fade : 0
+            let height: CGFloat = overlap + (compact ? 18 : 14)
+            LinearGradient(stops: [
+                .init(color: .canvasEdge, location: 0),
+                .init(color: .canvasEdge, location: overlap / height),
+                .init(color: .canvasEdge.opacity(0), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            .frame(height: height).offset(y: height)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    func fixedTopBar() -> some View {
+        background { TopBarSurface() }
+            .overlay(alignment: .bottom) { TopBarFade() }
+            .zIndex(1)
+    }
+}
+
 private struct ChromeGlass<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.cxReduceTransparency) private var opaque
@@ -881,6 +911,12 @@ private struct HomeChrome: View {
                 .offset(y: 56 - travel)
         }
         .pageMargins().frame(height: 44)
+        .overlay(alignment: .bottom) {
+            if compact {
+                TopBarFade(compact: true)
+                    .opacity(Double(min(1, max(0, (travel - 44) / 10))))
+            }
+        }
     }
 }
 
@@ -986,7 +1022,7 @@ struct HomeFeed<Content: View>: View {
                         }.pageMargins()
                     }
                     .frame(height: 44)
-                    .background { TopBarSurface() }.transition(.opacity)
+                    .fixedTopBar().transition(.opacity)
                 } else {
                     TopBarSurface().frame(height: 0.5)
                 }
@@ -1051,7 +1087,7 @@ struct Heading<Actions: View>: View {
         .padding(.trailing, 14)
         .frame(minHeight: 46)
         }
-        .background { TopBarSurface() }
+        .fixedTopBar()
     }
 }
 

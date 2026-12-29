@@ -196,7 +196,9 @@ for i,state in enumerate(["-SignedOutPlan","-ExpiredPlan","-ConsentPlan","-Autho
 screens=("today","tasks","journal","settings","appearance","assistant","assistant-mixed")
 cases=[(page,preset,style,[]) for preset in ("air_glass","soft_monolith") for style in ("light","dark") for page in screens]
 cases.extend((page,"air_glass","light",["-CompactFixture"]) for page in screens)
-cases.extend((page,"soft_monolith","light",["-OpaqueFixture","-LeftFixture"]) for page in ("today","journal","tasks"))
+cases.extend((page,preset,style,["-OpaqueFixture","-LeftFixture"])
+             for preset in ("air_glass","soft_monolith") for style in ("light","dark")
+             for page in ("today","tasks","journal","settings","appearance","assistant"))
 cases.extend((page,"air_glass","light",[]) for page in ("funds","company","trade-detail","new-entry","selection"))
 large=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
 cases.extend((page,"air_glass","light",large) for page in ("today","tasks","journal","settings","appearance","funds","company","trade-detail"))
@@ -219,7 +221,7 @@ if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testStableNavigation49 testPrivateFigures49 testHomeShortcutsClearFixedDock testFloatingNavigationAndDetailAdd testAppearanceSelectionAndRelaunch testSPrivateTradeAndFundsAreSeparate testDProjectCardPreservesHeaderAndNote testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testArchiveNavigation49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testStableNavigation49 testCompactColumns49 testPrivateFigures49 testHomeShortcutsClearFixedDock testFloatingNavigationAndDetailAdd testAppearanceSelectionAndRelaunch testSPrivateTradeAndFundsAreSeparate testDProjectCardPreservesHeaderAndNote testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testArchiveNavigation49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

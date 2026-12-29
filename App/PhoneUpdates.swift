@@ -115,8 +115,7 @@ struct UpdateSheet: View {
                     .padding(.horizontal, 14)
                 }
                 .frame(minHeight: 52)
-                .background { TopBarSurface() }
-                .overlay(alignment: .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
+                .fixedTopBar()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
