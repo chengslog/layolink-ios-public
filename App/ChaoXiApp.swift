@@ -91,7 +91,6 @@ struct StartView: View {
                         .scaledToFit()
                         .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
                         .frame(height: 26)
-                        .opacity(0.84)
                     ProgressView()
                 }.task { start() }
             }
@@ -252,7 +251,7 @@ struct RootView: View {
                                 .frame(width: 68, height: 68)
                                 .plate(34)
                             LayoBrandMark(height: 30)
-                                .opacity(0.62)
+                                .accessibilityHidden(true)
                         }
                     }
                     .ignoresSafeArea().zIndex(50)
@@ -451,7 +450,7 @@ struct LockedPage: View {
             Button("回到今天") { app.switchTab(.today) }.cx(14, .medium).foregroundStyle(Color.action).hitArea()
             Spacer()
             LayoBrandMark(height: 30)
-                .opacity(0.54)
+                .accessibilityHidden(true)
                 .padding(.bottom, 22)
         }.frame(maxWidth: .infinity)
     }

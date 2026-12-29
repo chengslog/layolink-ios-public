@@ -43,8 +43,9 @@ jobs:
           python3 -B Tools/check-public.py
           python3 -B Tools/check-appearance.py
           python3 -B Tools/test-helpers.py
-          swiftc -frontend -parse -target arm64-apple-ios17.0 Core/*.swift App/*.swift
-          swiftc -frontend -parse -target arm64-apple-ios17.0 UITests/*.swift
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          swiftc -frontend -parse -sdk "$sdk" -target arm64-apple-ios17.0 Core/*.swift App/*.swift
+          swiftc -frontend -parse -sdk "$sdk" -target arm64-apple-ios17.0 UITests/*.swift
           swiftc -frontend -parse Validation/main.swift
           swiftc -frontend -parse Validation/LocalAuthFlow.swift
           bash -n Tools/check-mac.sh

@@ -186,6 +186,14 @@ entry, = json.loads((brand/"Contents.json").read_text("utf8"))["images"]
 drawing = brand / entry["filename"]
 assert drawing.read_bytes() == (root/"Brand/LayoLink-Mark.svg").read_bytes()
 assert ET.parse(drawing).getroot().get("viewBox") == "0 0 671 744"
+signature = assets / "LayoLinkSignature.imageset/LayoLinkSignature.svg"
+assert ET.parse(signature).getroot().get("viewBox") == "0 0 1427 783"
+for source in files.values():
+    # Review the mark and its call sites, including the app switcher privacy cover.
+    for modifiers in re.findall(r'(?:LayoBrandMark\(height: |Image\("LayoLink(?:Mark|Signature)")[^\n]*(?:\n[ \t]+\.[^\n]+)*', source):
+        assert not any(effect in modifiers for effect in (".opacity(", ".colorMultiply(", ".hueRotation("))
+for name in ["Styles.swift", "ChaoXiApp.swift"]:
+    assert ".foregroundStyle(colorScheme == .dark ? Color.white : Color.black)" in files[name]
 path, = re.findall(rb"<path\b[^>]+/>", drawing.read_bytes())
 assert hashlib.sha256(path).hexdigest() == "0c41414622bb117a57cef41cd574be0647ca9cc7d60e2ef7070d9b0f43f62ad3"
 assert hashlib.sha256((assets/"AppIcon.appiconset/LayoLink.png").read_bytes()).hexdigest() == (
