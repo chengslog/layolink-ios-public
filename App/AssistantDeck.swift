@@ -3,6 +3,21 @@ import Charts
 import PhotosUI
 import UniformTypeIdentifiers
 
+// Use resolved colors for text actions instead of a platform opacity
+// multiplier. A disabled action still has to read on light and dark glass.
+private struct StudioInlineAction: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var danger = false
+    func makeBody(configuration: Configuration) -> some View {
+        let foreground: Color = !enabled ? .btnStrongDisabledFg : danger ? .danger : .action
+        let fill: Color = !enabled ? .btnStrongDisabledBg
+            : configuration.isPressed ? (danger ? .surfaceDanger : .surfaceTint) : .clear
+        configuration.label.foregroundStyle(foreground)
+            .padding(.horizontal, 8).frame(minHeight: 30)
+            .background(fill, in: Capsule()).hitArea()
+    }
+}
+
 // Ask the system for a private import copy. A provider-backed file may
 // otherwise still be downloading or require coordinated in-place access.
 private struct AssistantDocumentPicker: UIViewControllerRepresentable {
@@ -702,7 +717,7 @@ struct AssistantDeck: View {
                 Button("保存") {
                     confirmationCards = selected
                     confirm = true
-                }.foregroundStyle(danger ? Color.danger : Color.action).hitArea().accessibilityLabel(submitTitle)
+                }.buttonStyle(StudioInlineAction(danger: danger)).accessibilityLabel(submitTitle)
                     .disabled(page > 0 || selected.isEmpty || working || app.assistantBusy || app.savingCards || problem != nil)
                     .cxID("studio.accept")
             }
@@ -895,13 +910,13 @@ private struct StudioRow: View {
                         Text("取消").foregroundStyle(Color.muted).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
                     }.cxID("studio.cancel")
                     Button(action:accept) {
-                        Text(verb).foregroundStyle(Color.action).fontWeight(.semibold)
-                            .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-                    }.cxID("studio.accept").disabled(saveDisabled)
+                        Text(verb).fontWeight(.semibold)
+                    }.buttonStyle(StudioInlineAction(danger: card.kind.destructive))
+                        .cxID("studio.accept").disabled(saveDisabled)
                 }.font(.subheadline).buttonStyle(.plain).fixedSize(horizontal:true,vertical:false)
             }
         } else if edit != card.id {
-            Button { app.priorCards = app.studio.cards; edit = card.id } label: { Image(systemName:"pencil") }
+            Button { app.priorCards = app.studio.cards; edit = card.id } label: { Image(systemName:"pencil").hitArea() }
                 .accessibilityLabel("编辑").cxID("studio.edit." + card.title).disabled(card.kind == .removeTrade)
         }
     }
@@ -1204,7 +1219,7 @@ private struct StudioRow: View {
                         app.priorCards = app.studio.cards
                         app.studio.cards.swapAt(current,current-1)
                         for i in app.studio.cards.indices { app.studio.cards[i].reviewed = false }
-                    } label: { Image(systemName:"arrow.up") }
+                    } label: { Image(systemName:"arrow.up").hitArea() }
                     .accessibilityLabel("上移").cxID("studio.up." + card.title)
                 }
                 if card.kind != .task {

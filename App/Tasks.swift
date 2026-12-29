@@ -373,12 +373,19 @@ struct TaskDirectoryView: View {
                 .foregroundStyle(ink.primary).padding(.vertical, 4)
             ProgressLine(completed: totals.done, total: totals.total, track: ink.separator,
                          fill: !opaque && Appearance.shared.theme == .softMonolith ? ink.primary : .action)
-            HStack(spacing: 8) {
-                Text("剩余 \(totals.total - totals.done) 项  ·  今晚 \(evening) 项").foregroundStyle(ink.secondary)
-                if overdue > 0 {
-                    StatusTag(text: "逾期 \(overdue) 项", tint: .danger, background: .surfaceDanger)
+            let remaining = Text("剩余 \(totals.total - totals.done) 项  ·  今晚 \(evening) 项")
+                .cx(12).foregroundStyle(ink.secondary)
+            let flag = StatusTag(text: "逾期 \(overdue) 项", tint: .danger, background: .surfaceDanger)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    remaining.fixedSize()
+                    if overdue > 0 { flag.fixedSize() }
                 }
-            }.cx(12).financialDigits().padding(.top, 9)
+                VStack(alignment: .leading, spacing: 4) {
+                    remaining.fixedSize(horizontal: false, vertical: true)
+                    if overdue > 0 { flag }
+                }
+            }.financialDigits().padding(.top, 9)
         }.accessibilityElement(children: .contain).cxID("tasks.hero")
     }
 
@@ -465,6 +472,7 @@ extension Record {
 }
 
 struct TaskLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var motionReduced
     @Environment(AppStore.self) var app
     let row: TodoItem
@@ -516,13 +524,16 @@ struct TaskLine: View {
                         HStack(spacing: 5) {
                             Text(row.title).cx(15).foregroundStyle(completed ? Color.fog : Color.ink).strikethrough(
                                 completed
-                            ).lineLimit(1)
+                            ).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                             if app.hasSubitems(row.id) { Mark("list13", 14, .fog) }
                             if row.repeatRule != nil { Mark("repeat19", 14, .fog) }
                             if row.reminder != nil { Mark("bell19", 13, .fog) }
                         }
                         if hasSubtitle {
-                            HStack(spacing: 6) {
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                                : AnyLayout(HStackLayout(spacing: 6))
+                            layout {
                                 if let due {
                                     HStack(spacing: 3) {
                                         if overdue { Mark("flag13", 11, .danger) }
@@ -533,7 +544,8 @@ struct TaskLine: View {
                                     Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
                                 }
                                 if let text = context.nonempty {
-                                    Text(text).cx(11).foregroundStyle(Color.muted).lineLimit(1)
+                                    Text(text).cx(11).foregroundStyle(Color.muted)
+                                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                                 }
                             }
                         }

@@ -554,7 +554,15 @@ extension AppStore {
     }
     func visibleHeadline(_ row: Record) -> String {
         if isLocked && row.isReportReview { return "报告复盘 · 已隐藏" }
-        return isLocked && row.isTrade ? row.direction + " · 金额已隐藏" : row.headline
+        if isLocked && row.isTrade { return row.direction + " · 金额已隐藏" }
+        // Some old records contain the same generic share label as the
+        // generated headline. Keep authored titles and saved records intact.
+        if row.isTrade, let id = row.stockId, let units = row.quantity, units.isFinite,
+           let company = workspace.company(id), company.isETF, company.hidden != true,
+           row.title.trimmed.isEmpty || row.title == row.direction + " " + String(format: "%g", units) + " 股" {
+            return row.direction + " " + Figures.units(units) + " 份"
+        }
+        return row.headline
     }
     var isRoot: Bool { path.isEmpty }
     var activeScope: TaskScope? {

@@ -835,7 +835,7 @@ struct PreferenceView: View {
         let studies = studyCount
         let tracking = trackingCount
         return OptionGroup("投资手记") {
-            SettingRow("eyeOff22", .action, "隐藏金额", "遮住收益、曲线与报告转存的复盘。旧稿和手写内容不变") {
+            SettingRow("eyeOff22", .action, "隐藏金额", "隐藏收益、曲线和报告复盘。旧稿与手写内容不变") {
                 Toggle("隐藏金额", isOn: Binding(
                     get: { app.prefs.privateFigures },
                     set: { on in

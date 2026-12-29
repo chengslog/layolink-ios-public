@@ -4,25 +4,41 @@ struct JournalBar: View {
     var options: [JournalSection]
     @Binding var selection: JournalSection
     var all = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(options) { kind in
-                let on = selection == kind
-                Button {
-                    withAnimation(.easeOut(duration: 0.17)) { selection = kind }
-                } label: {
-                    Text(kind == .overview && all ? "全部" : kind.rawValue)
-                        .cx(14, on ? .bold : .medium)
-                        .foregroundStyle(on ? Color.sky : Color.muted).lineLimit(1).minimumScaleFactor(0.76)
-                        .frame(minWidth: kind == .index ? 64 : 42, maxWidth: .infinity, minHeight: 46).contentShape(
-                            Rectangle()
-                        )
-                        .overlay(alignment: .bottom) {
-                            if on { Capsule().fill(Color.sky).frame(width: 18, height: 2.5).padding(.bottom, 5) }
-                        }
-                }.accessibilityAddTraits(on ? .isSelected : []).cxID("section." + kind.key)
+        Group {
+            if typeSize.isAccessibilitySize {
+                let columns = typeSize >= .accessibility3 ? 2 : 3
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4), count: columns), spacing: 2) {
+                    ForEach(options) { kind in tab(kind) }
+                }
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(options) { kind in tab(kind) }
+                }.frame(minHeight: 47)
             }
-        }.padding(.horizontal, 13).frame(height: 47)
+        }.padding(.horizontal, 13)
+    }
+
+    private func tab(_ kind: JournalSection) -> some View {
+        let on = selection == kind
+        let title = kind == .overview && all ? "全部" : kind.rawValue
+        return Button {
+            withAnimation(.easeOut(duration: 0.17)) { selection = kind }
+        } label: {
+            Text(title)
+                .cx(14, on ? .bold : .medium)
+                .foregroundStyle(on ? Color.sky : Color.muted)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.76)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 8)
+                .frame(minWidth: kind == .index ? 64 : 44, maxWidth: .infinity, minHeight: 46)
+                .contentShape(Rectangle())
+                .overlay(alignment: .bottom) {
+                    if on { Capsule().fill(Color.sky).frame(width: 18, height: 2.5).padding(.bottom, 5) }
+                }
+        }
+        .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : []).cxID("section." + kind.key)
     }
 }
 extension JournalSection {
@@ -124,18 +140,28 @@ struct QuoteCard: View {
         let quote = app.workspace.quote(company.id)
         let position = try? app.workspace.position(company.id)
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                StatusTag(text: company.market + " · " + company.code)
-                    .monospacedDigit()
-                StatusTag(text: Figures.currency(company.currency), tint: .muted, background: .surfaceControl)
-                Spacer(minLength: 3)
-                if let quote {
-                    Text((app.isPreview ? "示例 · " : "") + Figures.date(quote.asOf)).cx(12).monospacedDigit()
-                        .foregroundStyle(Color.muted)
-                } else {
-                    Text("暂无行情").cx(12).foregroundStyle(Color.fog)
+            let symbol = company.market + " · " + company.code
+            let market = StatusTag(text: symbol).monospacedDigit()
+            let currency = StatusTag(text: Figures.currency(company.currency), tint: .muted, background: .surfaceControl)
+            let source = Text(quote.map { (app.isPreview ? "示例 · " : "") + Figures.date($0.asOf) } ?? "暂无行情")
+                .cx(12).monospacedDigit().foregroundStyle(Color.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    market.fixedSize()
+                    currency.fixedSize()
+                    Spacer(minLength: 3)
+                    source.fixedSize()
                 }
-            }.frame(minHeight: 24)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(symbol).cx(13, .semibold).monospacedDigit().foregroundStyle(Color.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        currency.fixedSize()
+                        Spacer(minLength: 3)
+                        source.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }.frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
             if let quote, !app.prefs.hideChanges {
                 FinancialRow {
                     HeroNumber(Figures.price(quote.last, minimum: company.isETF ? 3 : 2))

@@ -61,6 +61,7 @@ struct ActionDock: View {
     let viewportWidth: CGFloat
     private var entryMargin: CGFloat { max(0,min(42,viewportWidth * 0.08) - 14) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var selectionMotion
     @State private var waiting: Task<Void, Never>?
     @GestureState private var touching = false
@@ -575,11 +576,12 @@ struct ActionDock: View {
                 voiceReport = ""
                 withAnimation(reduceMotion ? nil : LayoMotion.glassMorph) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
-                TextField(inputHint: "告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
+                TextField(inputHint: typeSize.isAccessibilitySize && viewportWidth <= 360 ? "输入…" : "告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
                     .textFieldStyle(.plain).lineLimit(1...5).cx(17).focused($typing)
                     .fixedSize(horizontal:false,vertical:true).frame(minHeight:44,alignment:.center)
                     .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
-                    .disabled(recording).opacity(recording ? 0 : 1).cxID("assistant.input")
+                    .disabled(recording).opacity(recording ? 0 : 1)
+                    .accessibilityLabel("告诉叠应").cxID("assistant.input")
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
                     HStack(spacing:3) {

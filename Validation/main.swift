@@ -609,6 +609,15 @@ final class Checker {
         try check(app.editor == .newCompany && !app.showMenu,"investment +")
         app.editor = nil
         app.openCompany("stock-2")
+        guard var etf = app.workspace.record(key: "entry:record-16") else { throw ValidationError("ETF preview trade") }
+        let original = etf
+        try check(app.visibleHeadline(etf) == "买入 100 份" && etf.title == "买入 100 股",
+                  "ETF display uses fund units without rewriting imported metadata")
+        etf.title = ""
+        try check(app.visibleHeadline(etf) == "买入 100 份", "Untitled ETF and its details agree")
+        etf.title = "自写的 100 股对比"
+        try check(app.visibleHeadline(etf) == etf.title && app.workspace.record(key: original.key) == original,
+                  "Authored trade titles remain visible and unchanged")
         app.newItem(now: now)
         try check(app.editor == .journal(.reviews,"stock-2") && !app.showMenu,"company review")
         app.editor = nil

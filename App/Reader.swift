@@ -22,8 +22,9 @@ struct ReaderView: View {
                                 turn(-1)
                             }
                             .disabled(position == 0).cxID("reader.previous")
-                            Text("\(position+1) / \(keys.count)").cx(13, .medium).foregroundStyle(Color.deep)
-                                .lineLimit(1).monospacedDigit()
+                            Text("\(position+1) / \(keys.count)").cx(13, .medium, capped: true).foregroundStyle(Color.deep)
+                                .lineLimit(1).monospacedDigit().minimumScaleFactor(0.75).layoutPriority(1)
+                                .accessibilityLabel("第 \(position+1) 篇，共 \(keys.count) 篇")
                             IconTap(
                                 "ChevronRight", "下一篇", size: 16, color: position + 1 >= keys.count ? .faint : .sky,
                                 width: 44
@@ -247,31 +248,34 @@ private struct ArticleBody: View {
                     Image(uiImage:image).resizable().scaledToFit().accessibilityLabel("本机成交凭证")
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        StatusTag(
-                            text: row.direction,
-                            tint: isBuy ? .rise : .fall,
-                            background: isBuy ? .surfaceRise : .surfaceFall,
-                            icon: isBuy ? "buyArrow" : "sellArrow")
-                        Text(row.channelName).cx(12).foregroundStyle(Color.muted).lineLimit(1)
-                        Spacer(minLength: 4)
-                        StatusTag(
-                            text: row.isPending ? "待补交割" : "已确认",
-                            tint: row.isPending ? .warn : .success,
-                            background: row.isPending ? .surfaceWarn : .surfaceSuccess).fixedSize()
+                    let direction = StatusTag(
+                        text: row.direction,
+                        tint: isBuy ? .rise : .fall,
+                        background: isBuy ? .surfaceRise : .surfaceFall,
+                        icon: isBuy ? "buyArrow" : "sellArrow")
+                    let channel = Text(row.channelName).cx(12).foregroundStyle(Color.muted)
+                    let settlement = StatusTag(
+                        text: row.isPending ? "待补交割" : "已确认",
+                        tint: row.isPending ? .warn : .success,
+                        background: row.isPending ? .surfaceWarn : .surfaceSuccess)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            direction.fixedSize()
+                            channel.fixedSize()
+                            Spacer(minLength: 4)
+                            settlement.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack { direction; Spacer(minLength: 4); settlement }
+                            channel.fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Text(Figures.cash(amounts?.gross, currency)).cx(26, .light).tracking(-0.5).financialDigits()
                         .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
                     Text(Figures.units(row.quantity) + unit + " × " + Figures.unitPrice(row.price, currency, etf: stock?.isETF == true))
                         .cx(13).monospacedDigit().foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(14).flexStart()
-                .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-                        .stroke(Color.hair, lineWidth: 0.7)
-                }
-                .padding(.top, 12).padding(.bottom, 6)
+                .flexStart().padding(.top, 12).padding(.bottom, 10).thinLine()
             }
             item("方向", row.direction + " · " + row.channelName)
             item("数量", app.figure(Figures.units(row.quantity) + unit))
