@@ -940,12 +940,14 @@ struct HomeFeed<Content: View>: View {
             if #available(iOS 26.0, *) {
                 // A narrow embedded column can already be beyond the window's
                 // layout margins. In that case UIKit gives its large title no
-                // leading inset. Keep the feed on its own page margins.
+                // leading inset. Inset the stack itself (leaving 1pt inside the
+                // scroll view for card strokes) and align both canvas layers to
+                // the full column width so there is no edge seam.
+                let side = PageSpacing.sideMargin(width: size.width)
                 let inset = size.width <= 360 && proxy.frame(in: .global).minX >= 12
-                    ? PageSpacing.sideMargin(width: size.width) : 0
+                    ? max(0, side - 1) : 0
                 NavigationStack {
-                    feed(size, layout: layout, customHeader: false)
-                        .ignoresSafeArea(.container, edges: inset > 0 ? .horizontal : [])
+                    feed(size, layout: layout, customHeader: false, margin: inset > 0 ? side - inset : nil)
                         .onScrollGeometryChange(for: CGFloat.self) { position in
                             min(56, max(0, position.contentOffset.y + position.contentInsets.top))
                         } action: { _, value in
@@ -953,7 +955,10 @@ struct HomeFeed<Content: View>: View {
                             let collapsed = value > 40
                             if compact != collapsed { compact = collapsed }
                         }
-                        .background { Horizon(tab: app.tab) }
+                        .background {
+                            Horizon(tab: app.tab)
+                                .padding(.horizontal, -inset)
+                        }
                         .navigationTitle(title)
                         .navigationBarTitleDisplayMode(.large)
                         .toolbarBackground(Color.canvasEdge, for: .navigationBar)
@@ -961,11 +966,23 @@ struct HomeFeed<Content: View>: View {
                         // Leave title placement and its collapse entirely to UINavigationBar.
                         .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
                 }
-                .safeAreaPadding(.horizontal, inset)
+                .padding(.horizontal, inset)
                 .overlay(alignment: .top) {
                     HomeChrome(travel: $titleTravel, compact: compact, layout: layout)
                 }
-                .background { TopBarSurface() }
+                .background {
+                    if inset > 0 {
+                        Horizon(tab: app.tab)
+                        if compact {
+                            VStack(spacing: 0) {
+                                TopBarSurface().frame(height: 44)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    } else {
+                        TopBarSurface()
+                    }
+                }
             } else {
                 classicFeed(size, layout: layout)
             }
@@ -975,7 +992,9 @@ struct HomeFeed<Content: View>: View {
         }
     }
 
-    private func feed(_ size: CGSize, layout: PageSpacing.HomeHeading, customHeader: Bool) -> some View {
+    private func feed(
+        _ size: CGSize, layout: PageSpacing.HomeHeading, customHeader: Bool, margin: CGFloat? = nil
+    ) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: PageSpacing.groups) {
                 if customHeader {
@@ -1001,7 +1020,7 @@ struct HomeFeed<Content: View>: View {
                 }
                 content(CGSize(width: size.width, height: max(0, size.height - tail)))
             }
-            .pageMargins()
+            .padding(.horizontal, margin ?? PageSpacing.sideMargin(width: size.width))
             .padding(.bottom, max(96, tail))
         }
         .coordinateSpace(name: "root-feed")

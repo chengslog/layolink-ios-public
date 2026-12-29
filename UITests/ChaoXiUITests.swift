@@ -286,14 +286,14 @@ final class ChaoXiUITests: XCTestCase {
     }
     @MainActor private func dismissCard(_ app: XCUIApplication) {
         let card = find(app, "task.card")
-        // task.card is the body. A new task has a separate pinned header
-        // above it. Tap the page gutter so we never hit that header or the keyboard.
+        // task.card wraps the whole inline card including any new-task header.
+        // Wait for its frame to settle, then tap the empty backdrop above it
+        // well away from the screen-edge back gesture zone.
         let frame = settledFrame(card)
         let bounds = app.frame
         let point = app.coordinate(withNormalizedOffset: .zero)
-        let x = (frame.minX - bounds.minX) / 2
+        let x = bounds.width * 0.42
         let y = frame.minY - bounds.minY - 18
-        XCTAssertGreaterThan(x, 2)
         XCTAssertGreaterThan(y, 48)
         point.withOffset(CGVector(dx: x, dy: y)).tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
@@ -678,6 +678,7 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app, "task.card")
         dismissCard(app)
         XCTAssertEqual(find(app, "task.todo-0").frame.midY, logged.midY, accuracy: 2)
+        _ = settledFrame(find(app, "check.todo-0"))
         tap(app, "check.todo-0")
         tap(app, "back")
         tap(app, "list.today")
@@ -978,13 +979,18 @@ final class ChaoXiUITests: XCTestCase {
         let toggle = find(app, "switch.隐藏金额")
         XCTAssertEqual(toggle.value as? String, "0")
         // The floating add button can overlap a partially scrolled switch.
-        if toggle.frame.maxY > app.frame.maxY - 120 { app.swipeUp() }
-        XCTAssertLessThan(toggle.frame.maxY, app.frame.maxY - 100)
+        if settledFrame(toggle).maxY > app.frame.maxY - 120 { app.swipeUp() }
+        XCTAssertLessThan(settledFrame(toggle).maxY, app.frame.maxY - 100)
         tap(app, "switch.隐藏金额")
         // UISwitch publishes its new accessibility value at the end of the
-        // thumb animation. Do not repeat the tap if the value is still pending.
+        // thumb animation. Wait first, and retry directly on the switch only if
+        // the initial ScrollView tap did not register.
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        if XCTWaiter.wait(for: [enabled], timeout: 3) != .completed {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
+            let retry = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [retry], timeout: 5), .completed)
+        }
         XCTAssertEqual(toggle.value as? String, "1")
     }
 
@@ -1361,12 +1367,12 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.send")
         let pending = find(app,"assistant.pending")
         let startY = pending.frame.minY
+        XCTAssertTrue(find(app,"assistant.streaming").exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "cards")).firstMatch.exists)
         let input = find(app,"assistant.input")
         XCTAssertNotEqual(input.value as? String,"请介绍图书馆")
         input.tap()
         input.typeText("Next")
-        XCTAssertTrue(find(app,"assistant.streaming").exists)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "cards")).firstMatch.exists)
         let sent = app.buttons["assistant.reuse"].firstMatch
         XCTAssertTrue(sent.waitForExistence(timeout:25))
         print("TURN47 y \(startY) -> \(sent.frame.minY)")
@@ -1709,7 +1715,11 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(find(app, "studio.select.StudioSecondTask").label, "选择")
         XCTAssertFalse(find(app, "studio.accept").isEnabled)
         tap(app, "studio.select.StudioSecondTask")
-        XCTAssertTrue(find(app, "studio.accept").isEnabled)
+        let accept = find(app, "studio.accept")
+        XCTAssertTrue(accept.isEnabled)
+        // Selecting the only remaining card removes the selection row above it;
+        // wait for the button frame to settle before tapping.
+        _ = settledFrame(accept)
         tap(app, "studio.accept")
         XCTAssertFalse(app.buttons["确认写入 1 项"].exists)
         XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout: 5))

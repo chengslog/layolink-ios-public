@@ -603,6 +603,7 @@ struct TaskLine: View {
                     })
             }
             .onChange(of: canSwipe) { _, value in if !value { offset = 0 } }
+            .accessibilityElement(children: .contain)
             .accessibilityActions {
                 if let onSchedule { Button("选择时间", action: onSchedule) }
                 if let onSelect { Button("多选", action: onSelect) }
