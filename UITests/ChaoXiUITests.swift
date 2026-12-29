@@ -258,8 +258,8 @@ final class ChaoXiUITests: XCTestCase {
         control.tap()
         let isNavRow = id.hasPrefix("folder.project.") || id.hasPrefix("folder.area.")
             || (id.hasPrefix("settings.") && id != "settings.导入电脑文件")
-        if isNavRow && !control.wait(for: \.isHittable, toEqual: false, timeout: 2)
-            && control.exists && control.isHittable {
+        if isNavRow && !control.waitForNonExistence(timeout: 2)
+            && control.exists && !control.frame.isEmpty && control.isHittable {
             control.tap()
         }
         if ["editor.cancel", "group.cancel"].contains(id) {
