@@ -42,12 +42,12 @@ enum HomeSyncStatus: Equatable {
 
     func title(on day: DayBoundary) -> String {
         switch self {
-        case .paused: return "同步已暂停"
+        case .paused: return "已暂停"
         case .syncing: return "同步中"
-        case .conflict: return "同步冲突"
-        case .problem: return "同步异常"
-        case .pending: return "待同步"
-        case .waiting: return "已配对，等待资料"
+        case .conflict: return "有冲突待核对"
+        case .problem: return "连接异常"
+        case .pending: return "待上传"
+        case .waiting: return "等待首次资料"
         case .synced(let date):
             let calendar = DayBoundary.calendar
             let today = DayBoundary.date(day.start)
@@ -295,13 +295,12 @@ extension AppStore {
         guard !isPreview, let state = workspace.local.link else { return nil }
         guard state.enabled else { return .paused }
         let outstanding = state.dirty || state.pending != nil
-        // Show real uploads immediately. Brief background polls can keep the last result.
-        if linkBusy && (showPoll || outstanding) { return .syncing }
         if !linkConflicts.isEmpty || state.unresolved == true { return .conflict }
         if linkIssue { return .problem }
         if outstanding { return .pending }
+        if linkBusy && showPoll { return .syncing }
         if state.waitingForFirst { return .waiting }
-        guard let last = state.success else { return .pending }
+        guard let last = state.success else { return .waiting }
         return .synced(last)
     }
 

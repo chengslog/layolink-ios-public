@@ -46,10 +46,7 @@ struct StartView: View {
     @State private var app: AppStore?
     @State private var error: String?
     @Environment(\.scenePhase) private var phase
-    private var usesPreferredAppearance: Bool {
-        app?.assistantOpen == true || app?.path.last?.isSettingsScreen == true
-            || app?.editor == .quoteSource || updates.showing
-    }
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         Group {
             if let app {
@@ -79,14 +76,19 @@ struct StartView: View {
                     Button("重试") { start() }
                 }
             } else {
-                VStack(spacing: 14) {
-                    Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
-                        .frame(height: 20).opacity(0.72)
+                VStack(spacing: 16) {
+                    Image("LayoLinkSignature")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+                        .frame(height: 26)
+                        .opacity(0.84)
                     ProgressView()
                 }.task { start() }
             }
         }
-        .preferredColorScheme(usesPreferredAppearance ? assistantAppearance.override : .light)
+        .preferredColorScheme(assistantAppearance.override)
         .onChange(of: phase) { _, phase in
             guard let app else { return }
             if phase == .active {
@@ -161,7 +163,6 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var voice = VoiceInput()
-    @State private var dockEdge = HomeDockEdge()
     @State private var edgeShift: CGFloat = 0
     @State private var keyboard = false
     private var editing: Bool { app.composing || app.taskDraft != nil }
@@ -189,7 +190,7 @@ struct RootView: View {
         @Bindable var model = app
         GeometryReader { g in
             let dock = DockLayout(safeArea: g.safeAreaInsets.bottom, keyboard: keyboard,
-                                  assistant: app.assistantReservesSpace, systemTabs: DockLayout.hasSystemGlass)
+                                  assistant: app.assistantReservesSpace)
             let extra = keyboard ? CGFloat(0) : g.safeAreaInsets.bottom
             let height = g.size.height + extra
             ZStack(alignment: .bottom) {
@@ -210,12 +211,12 @@ struct RootView: View {
                             if app.assistantOpen && (app.toast != nil || app.undo != nil) {
                                 NoticeBar()
                             }
-                            ActionDock(voice: voice, dock: dock, viewportHeight:g.size.height - dock.bottom, viewportWidth:g.size.width).padding(.horizontal, DockLayout.sideInset)
+                            ActionDock(voice: voice, dock: dock, viewportHeight: g.size.height - dock.bottom, viewportWidth: g.size.width)
+                                .padding(.horizontal, DockLayout.horizontalInset(for: g.size.width))
                         }.padding(.bottom, dock.bottom)
                             .background {
-                                // Paint behind the whole reserved gesture inset, outside the input's padding.
                                 if app.assistantOpen {
-                                    Color(uiColor:.systemBackground).ignoresSafeArea(.container).allowsHitTesting(false)
+                                    Horizon(tab: app.tab, detail: true).ignoresSafeArea(.container).allowsHitTesting(false)
                                 }
                             }.zIndex(8)
                     }
@@ -224,8 +225,8 @@ struct RootView: View {
                     }
                     if app.drag != nil { LiftFeedback().allowsHitTesting(false).zIndex(12) }
                     if !app.showMenu && !(displayDock && app.assistantOpen) && (app.toast != nil || app.undo != nil) {
-                        let barHeight = app.isRoot ? dock.homeHeight : DockLayout.height
-                        NoticeBar().padding(.bottom, displayDock ? dock.bottom + barHeight + 10 : dock.editorBottom + 6)
+                        let barHeight = app.isRoot ? dock.homeHeight : DockLayout.orbDiameter(for: g.size.width)
+                        NoticeBar().padding(.bottom, displayDock ? dock.bottom + barHeight + 12 : dock.editorBottom + 6)
                             .zIndex(30)
                     }
                 }
@@ -237,15 +238,13 @@ struct RootView: View {
                 }
                 if phase != .active && (app.prefs.privateFigures || app.prefs.useBiometrics || app.path.last == .funds) {
                     ZStack {
-                        Color.surfaceSoft
+                        Color.canvasEdge
                         VStack(spacing: 18) {
                             Mark("lock", 28, .action)
                                 .frame(width: 68, height: 68)
-                                .background(Color.surfaceCardTop.opacity(0.78), in: Circle())
-                                .overlay { Circle().stroke(Color.borderHighlight, lineWidth: 1) }
-                                .shadow(color: Color.shadowCool.opacity(0.10), radius: 14, y: 6)
-                            Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
-                                .frame(height: 16).opacity(0.38)
+                                .plate(34)
+                            LayoBrandMark(height: 30)
+                                .opacity(0.62)
                         }
                     }
                     .ignoresSafeArea().zIndex(50)
@@ -254,7 +253,6 @@ struct RootView: View {
             .frame(width: g.size.width, height: height, alignment: .bottom)
             .environment(\.cxBottom, dock.editorBottom)
             .environment(\.cxPageMargin, PageSpacing.sideMargin(width: g.size.width))
-            .environment(\.homeDockEdge, dockEdge)
             .coordinateSpace(name: "app")
             .targetFrame("window")
             .background {
@@ -267,9 +265,9 @@ struct RootView: View {
             .onChange(of: phase) { _, phase in
                 if phase != .active { app.folderReveal = nil; app.drag = nil }
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: app.showMenu)
+            .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: app.showMenu)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: app.editor != nil)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.23), value: app.toast != nil)
+            .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.microTap, value: app.toast != nil)
             .tint(Color.sky).foregroundStyle(Color.ink)
             .font(.system(size: 15)).buttonStyle(.plain)
         }
@@ -357,7 +355,7 @@ struct RootView: View {
                 TouchReader(
                     active: canReturn,
                     acceptsSlide: { point in
-                        !displayDock || app.hotspots["dock.plus"]?.contains(point) != true
+                        !displayDock || !["dock.plus", "dock.ai"].contains { app.hotspots[$0]?.contains(point) == true }
                     },
                     onBack: { distance, speed, state in
                         if state == .began || state == .changed {
@@ -365,7 +363,7 @@ struct RootView: View {
                         } else {
                             let leave = canReturn && state == .ended
                                 && BackSwipe.finishes(distance: distance, speed: speed, width: width)
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.17)) {
+                            withAnimation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.gestureSettle) {
                                 if leave { app.back() }
                                 edgeShift = 0
                             }
@@ -373,7 +371,7 @@ struct RootView: View {
                     }
                 ).allowsHitTesting(false).accessibilityHidden(true)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.21), value: app.path.count)
+            .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.gestureSettle, value: app.path.count)
     }
     @ViewBuilder private func home(_ tab: AppTab) -> some View {
         switch tab {
@@ -392,6 +390,7 @@ struct RootView: View {
         case .allRecords: AllRecordsView()
         case .funds: FundsView()
         case .settings, .advanced: PreferenceView()
+        case .appearance: AppearanceSettingsView()
         case .transfer: TransferView()
         case .service: ServiceView()
         case .rates: RatesView()
@@ -403,19 +402,35 @@ struct RootView: View {
     }
 }
 
+enum DeviceVerification {
+    static var name: String {
+        let context = LAContext()
+        var error: NSError?
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+            switch context.biometryType {
+            case .faceID: return "面容 ID"
+            case .touchID: return "触控 ID"
+            case .opticID: return "视控 ID"
+            default: return "设备密码"
+            }
+        }
+        return "设备密码"
+    }
+
+}
+
 struct LockedPage: View {
     @Environment(AppStore.self) var app
+
     var body: some View {
         VStack(spacing: 16) {
             Spacer()
-            Mark("lock", 28, .sky)
+            Mark("lock", 28, .action)
                 .frame(width: 68, height: 68)
-                .background(Color.surfaceCardTop.opacity(0.84), in: Circle())
-                .overlay { Circle().stroke(Color.borderHighlight, lineWidth: 1) }
-                .shadow(color: Color.shadowCool.opacity(0.10), radius: 14, y: 6)
+                .plate(34)
             VStack(spacing: 6) {
                 Text("投资手记已锁定").cx(18, .semibold).foregroundStyle(Color.ink)
-                Text("使用面容 ID 或设备密码解锁投资手记").cx(13).foregroundStyle(Color.muted)
+                Text(DeviceVerification.name == "设备密码" ? "使用设备密码解锁投资手记" : "使用\(DeviceVerification.name)或设备密码解锁投资手记").cx(13).foregroundStyle(Color.muted)
             }
             Button { app.protectedRequest = true } label: {
                 Text("验证身份").cx(15, .semibold).frame(width: 168, height: 45)
@@ -423,8 +438,9 @@ struct LockedPage: View {
                 .padding(.top, 4)
             Button("回到今天") { app.switchTab(.today) }.cx(14, .medium).foregroundStyle(Color.action).hitArea()
             Spacer()
-            Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
-                .frame(height: 15).opacity(0.32).padding(.bottom, 22)
+            LayoBrandMark(height: 30)
+                .opacity(0.54)
+                .padding(.bottom, 22)
         }.frame(maxWidth: .infinity)
     }
 }
@@ -433,16 +449,24 @@ struct NoticeBar: View {
     var body: some View {
         let canUndo = app.undo != nil || app.undoLocal != nil
         HStack(spacing: 10) {
-            Mark(canUndo ? "Undo2" : "CircleCheck", 16, .sky)
-            Text(app.undo != nil ? "公司顺序已更新" : app.toast ?? "").cx(13, .medium).lineLimit(2)
+            Mark(canUndo ? "Undo2" : "CircleCheck", 16, .action)
+            Text(app.undo != nil ? "公司顺序已更新" : app.toast ?? "")
+                .cx(13, .medium)
+                .foregroundStyle(Color.ink)
+                .lineLimit(2)
             if app.undo != nil {
-                Button("撤销") { app.restoreOrder() }.cx(14, .semibold).foregroundStyle(Color.sky).hitArea().cxID(
+                Button("撤销") { app.restoreOrder() }.cx(14, .semibold).foregroundStyle(Color.action).hitArea().cxID(
                     "undo.order")
             } else if app.undoLocal != nil {
-                Button("撤销") { app.restoreLast() }.cx(14, .semibold).foregroundStyle(Color.sky).hitArea().cxID(
+                Button("撤销") { app.restoreLast() }.cx(14, .semibold).foregroundStyle(Color.action).hitArea().cxID(
                     "undo")
             }
-        }.frame(minHeight: 44).padding(.horizontal, 16).glassBar().padding(.horizontal, 14)
-            .transition(.opacity).accessibilityElement(children: .contain)
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 16)
+        .glassBar()
+        .padding(.horizontal, 14)
+        .transition(.opacity)
+        .accessibilityElement(children: .contain)
     }
 }

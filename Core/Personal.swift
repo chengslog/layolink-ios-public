@@ -43,6 +43,25 @@ extension DayBoundary {
     func adding(_ delta: Int) -> Int64 { start + Int64(delta) * Self.dayLength }
 }
 
+/// Date-only deadlines are inclusive. A precise deadline expires at its own time.
+struct TaskDeadline: Equatable {
+    let overdue: Bool
+    let label: String
+    init?(_ value: Int64?, day: DayBoundary, now: Date) {
+        guard let value else { return nil }
+        let date = DayBoundary.date(value)
+        let clock = DayBoundary.calendar.dateComponents([.hour, .minute], from: date)
+        let hasTime = (clock.hour ?? 0) != 0 || (clock.minute ?? 0) != 0
+        overdue = value < day.start || (day.contains(value) && hasTime && value < DayBoundary.timestamp(now))
+        let suffix = hasTime ? String(format: " %02d:%02d", clock.hour ?? 0, clock.minute ?? 0) : ""
+        let when: String
+        if day.contains(value) { when = "今天" + suffix }
+        else if value >= day.adding(-1), value < day.start { when = "昨天" + suffix }
+        else { when = DayBoundary.display(value, clock: true) }
+        label = overdue ? "已逾期 · " + when : when + " 截止"
+    }
+}
+
 struct Preferences: Codable, Equatable {
     var largerText = false
     var smallerText: Bool?

@@ -1,76 +1,211 @@
 import SwiftUI
+import UIKit
+
+enum LayoMotion {
+    static let microTap = Animation.spring(duration: 0.22, bounce: 0.15)
+    static let tabLens = Animation.spring(duration: 0.34, bounce: 0.18)
+    static let glassMorph = Animation.spring(duration: 0.38, bounce: 0.20)
+    static let containerLayout = Animation.spring(duration: 0.40, bounce: 0.08)
+    static let zoomNavigation = Animation.spring(duration: 0.44, bounce: 0.10)
+    static let gestureSettle = Animation.interactiveSpring(response: 0.28, dampingFraction: 0.86, blendDuration: 0.12)
+    static let reducedFade = Animation.easeOut(duration: 0.16)
+}
 
 extension Color {
-    init(cx value: UInt32) {
+    init(cx value: UInt32, alpha: Double = 1) {
         self.init(
-            .sRGB, red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255,
-            blue: Double(value & 255) / 255, opacity: 1)
+            .sRGB,
+            red: Double((value >> 16) & 255) / 255,
+            green: Double((value >> 8) & 255) / 255,
+            blue: Double(value & 255) / 255,
+            opacity: alpha
+        )
     }
+
     init(tag value: String?) {
+        if let swatch = LayoTagSwatch.match(value) {
+            self = Color.adaptive(swatch.lightDot, dark: swatch.darkDot)
+            return
+        }
         let string = (value ?? "").replacingOccurrences(of: "#", with: "")
-        self.init(cx: string.count == 6 ? UInt32(string, radix: 16) ?? 0x6c83a8 : 0x6c83a8)
+        self.init(cx: string.count == 6 ? UInt32(string, radix: 16) ?? 0x4E617C : 0x4E617C)
     }
+
     // Resolve during each view's body evaluation so Observation can invalidate that view in place.
-    private static var palette: AppTheme.Palette { Appearance.shared.theme.palette }
-    private static var darkPalette: AppTheme.Palette { Appearance.shared.theme.darkPalette }
-    private static func adaptive(_ light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
+    static var palette: AppTheme.Palette { Appearance.shared.theme.palette }
+    static var darkPalette: AppTheme.Palette { Appearance.shared.theme.darkPalette }
+
+    static func adaptive(_ light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
         let lightColor = UIColor(
             red: CGFloat((light >> 16) & 255) / 255,
             green: CGFloat((light >> 8) & 255) / 255,
-            blue: CGFloat(light & 255) / 255, alpha: lightAlpha)
+            blue: CGFloat(light & 255) / 255,
+            alpha: lightAlpha
+        )
         let darkColor = UIColor(
             red: CGFloat((dark >> 16) & 255) / 255,
             green: CGFloat((dark >> 8) & 255) / 255,
-            blue: CGFloat(dark & 255) / 255, alpha: darkAlpha)
+            blue: CGFloat(dark & 255) / 255,
+            alpha: darkAlpha
+        )
         return Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? darkColor : lightColor })
     }
-    static var ink: Color { adaptive(palette.ink, dark: darkPalette.ink) }
+
+    // Inks
+    static var ink: Color { adaptive(palette.inkPrimary, dark: darkPalette.inkPrimary) }
     static var deep: Color { ink }
-    static var sky: Color { adaptive(palette.action, dark: darkPalette.action) }
-    static var action: Color { sky }
-    static var pressedAction: Color { adaptive(palette.pressed, dark: darkPalette.pressed) }
-    static var auxiliary: Color { adaptive(palette.secondary, dark: darkPalette.secondary) }
-    static var progressLead: Color { adaptive(palette.accent, dark: darkPalette.accent) }
-    static var muted: Color { adaptive(palette.muted, dark: darkPalette.muted) }
-    static var fog: Color { muted.opacity(0.88) }
-    static var faint: Color { muted.opacity(0.76) }
-    static var hair: Color { muted.opacity(0.17) }
-    static var haze: Color { surfaceSoft }
-    static var canvasEdge: Color { adaptive(palette.edge, dark: darkPalette.edge) }
-    static var canvasCenter: Color { adaptive(palette.center, dark: darkPalette.center) }
-    static var surfaceCardTop: Color { adaptive(palette.paper, dark: darkPalette.paper) }
-    static var surfaceCardBottom: Color { adaptive(palette.paper, dark: darkPalette.paper) }
-    static var surfaceGroup: Color { surfaceCardTop.opacity(0.72) }
-    static var surfaceInset: Color { adaptive(palette.soft, dark: darkPalette.soft, lightAlpha: 0.72, darkAlpha: 0.92) }
-    static var surfaceSoft: Color { adaptive(palette.soft, dark: darkPalette.soft) }
-    static var surfaceControl: Color { surfaceSoft }
-    static var surfaceTint: Color { adaptive(palette.selected, dark: darkPalette.selected) }
-    static var surfaceMask: Color { ink.opacity(0.22) }
-    static var borderHighlight: Color { adaptive(0xffffff, dark: darkPalette.ink, lightAlpha: 0.80, darkAlpha: 0.10) }
-    static var borderAccent: Color { sky.opacity(0.22) }
-    static var glassBarFill: Color { adaptive(palette.center, dark: darkPalette.edge, lightAlpha: 0.82, darkAlpha: 0.86) }
-    static var glassPillFill: Color { adaptive(palette.paper, dark: darkPalette.soft, lightAlpha: 0.84, darkAlpha: 0.88) }
-    static var shadowCool: Color { adaptive(palette.ink, dark: 0x000000) }
     static var bodyText: Color { ink }
+    static var inkSecondary: Color { adaptive(palette.inkSecondary, dark: darkPalette.inkSecondary) }
+    static var muted: Color { adaptive(palette.inkMuted, dark: darkPalette.inkMuted) }
+    static var placeholderInk: Color { adaptive(palette.inkPlaceholder, dark: darkPalette.inkPlaceholder) }
+    static var fog: Color { muted }
+    static var faint: Color { muted }
     static var sectionHeader: Color { muted }
 
-    // Data, warning and destructive roles are independent of the user's appearance.
-    static let solar = Color(cx: 0xffbf24)
-    static let rise = Color(cx: 0xd33a45)
-    static let fall = Color(cx: 0x2263cd)
-    static var success: Color { adaptive(0x1b8a5a, dark: 0x38d69d) }
-    static var surfaceSuccess: Color { adaptive(0x1b8a5a, dark: 0x38d69d, lightAlpha: 0.12, darkAlpha: 0.16) }
-    static var danger: Color { adaptive(0xdb334d, dark: 0xff6278) }
-    static var warn: Color { adaptive(0xb66518, dark: 0xf5a54a) }
-    static var surfaceDanger: Color { adaptive(0xffecf0, dark: 0xff6278, lightAlpha: 1, darkAlpha: 0.16) }
-    static let surfaceRise = Color(cx: 0xd33a45).opacity(0.10)
-    static let surfaceFall = Color(cx: 0x2263cd).opacity(0.10)
-    static var surfaceWarn: Color { adaptive(0xdf873a, dark: 0xf5a54a, lightAlpha: 0.14, darkAlpha: 0.16) }
+    // Brand & interactive accent (strictly for tappable controls, links, and active states)
+    static var sky: Color { adaptive(palette.accentSignal, dark: darkPalette.accentSignal) }
+    static var action: Color { sky }
+    static var auxiliary: Color { adaptive(palette.inkSecondary, dark: darkPalette.inkSecondary) }
+    static var progressLead: Color { adaptive(palette.accentSignal, dark: darkPalette.accentSignal) }
+
+    // 4-state buttons (C01 WCAG AA verified across all presets & modes)
+    static var btnStrongBg: Color { adaptive(palette.btnStrongPrimaryBg, dark: darkPalette.btnStrongPrimaryBg) }
+    static var btnStrongFg: Color { adaptive(palette.btnStrongPrimaryFg, dark: darkPalette.btnStrongPrimaryFg) }
+    static var pressedAction: Color { adaptive(palette.btnStrongPressedBg, dark: darkPalette.btnStrongPressedBg) }
+    static var btnStrongLoadingBg: Color { adaptive(palette.btnStrongLoadingBg, dark: darkPalette.btnStrongLoadingBg) }
+    static var btnStrongLoadingFg: Color { adaptive(palette.btnStrongLoadingFg, dark: darkPalette.btnStrongLoadingFg) }
+    static var btnStrongDisabledBg: Color { adaptive(palette.btnStrongDisabledBg, dark: darkPalette.btnStrongDisabledBg) }
+    static var btnStrongDisabledFg: Color { adaptive(palette.btnStrongDisabledFg, dark: darkPalette.btnStrongDisabledFg) }
+    static var btnSoftPrimaryBg: Color { adaptive(palette.btnPrimaryBg, dark: darkPalette.btnPrimaryBg) }
+    static var btnSoftPrimaryFg: Color { adaptive(palette.btnPrimaryFg, dark: darkPalette.btnPrimaryFg) }
+    static var btnSecondaryBg: Color { adaptive(palette.btnSecondaryBg, dark: darkPalette.btnSecondaryBg) }
+    static var btnSecondaryFg: Color { adaptive(palette.btnSecondaryFg, dark: darkPalette.btnSecondaryFg) }
+
+    // Canvas & Surfaces
+    static var canvasEdge: Color { adaptive(palette.bgCanvas, dark: darkPalette.bgCanvas) }
+    static var canvasCenter: Color { adaptive(palette.bgCanvasTail, dark: darkPalette.bgCanvasTail) }
+    static var canvasGlow: Color { adaptive(palette.bgCanvasGlow, dark: darkPalette.bgCanvasGlow) }
+    static var surfaceCardTop: Color { adaptive(palette.bgCardEffective, dark: darkPalette.bgCardEffective) }
+    static var translucentReadingSurface: Color {
+        adaptive(
+            palette.bgCardTint, dark: darkPalette.bgCardTint,
+            lightAlpha: CGFloat(palette.bgCardAlpha), darkAlpha: CGFloat(darkPalette.bgCardAlpha)
+        )
+    }
+    static var surfaceCardSolid: Color { adaptive(palette.reduceTransparencyCardBg, dark: darkPalette.reduceTransparencyCardBg) }
+    static var surfaceCardBottom: Color { surfaceCardTop }
+    static var surfaceGroup: Color { surfaceCardTop }
+    static var surfaceInset: Color { surfaceSoft }
+    static var surfaceSoft: Color { adaptive(palette.subtleEffective, dark: darkPalette.subtleEffective) }
+    static var surfaceControl: Color { adaptive(palette.btnStrongDisabledBg, dark: darkPalette.btnStrongDisabledBg) }
+    static var selectedSurface: Color { adaptive(palette.reduceTransparencyCardBg, dark: darkPalette.btnSecondaryBg) }
+    static var dockActiveHalo: Color {
+        adaptive(palette.dockActiveHalo, dark: darkPalette.dockActiveHalo,
+                 lightAlpha: CGFloat(palette.dockActiveHaloAlpha), darkAlpha: CGFloat(darkPalette.dockActiveHaloAlpha))
+    }
+    static var surfaceTint: Color { adaptive(palette.accentSoftBg, dark: darkPalette.accentSoftBg) }
+    static var surfaceMask: Color { adaptive(0x0F1115, dark: 0x000000, lightAlpha: 0.22, darkAlpha: 0.54) }
+
+    // Lines & input borders
+    static var hair: Color {
+        adaptive(
+            palette.hairlineDivider, dark: darkPalette.hairlineDivider,
+            lightAlpha: CGFloat(palette.hairlineAlpha), darkAlpha: CGFloat(darkPalette.hairlineAlpha)
+        )
+    }
+    static var haze: Color { surfaceSoft }
+    static var borderInput: Color { adaptive(palette.borderInput, dark: darkPalette.borderInput) }
+    static var borderHighlight: Color {
+        adaptive(
+            palette.specularTopEdge, dark: darkPalette.specularTopEdge,
+            lightAlpha: CGFloat(palette.specularTopAlpha), darkAlpha: CGFloat(darkPalette.specularTopAlpha)
+        )
+    }
+    static var borderAccent: Color { sky.opacity(0.28) }
+    static var glassBarFill: Color { adaptive(palette.bgCanvas, dark: darkPalette.bgCanvas, lightAlpha: 0.88, darkAlpha: 0.90) }
+    static var glassPillFill: Color { adaptive(palette.bgCardEffective, dark: darkPalette.bgSubtle, lightAlpha: 0.78, darkAlpha: 0.84) }
+    static var shadowCool: Color { adaptive(0x0F172A, dark: 0x000000) }
+    static var ringTrack: Color {
+        adaptive(palette.ringTrack, dark: darkPalette.ringTrack,
+                 lightAlpha: CGFloat(palette.ringTrackAlpha), darkAlpha: CGFloat(darkPalette.ringTrackAlpha))
+    }
+
+    // Hero card semantic tokens (handles Soft Monolith Light Obsidian #171920 hero automatically)
+    static var heroSurface: Color {
+        adaptive(
+            palette.bgHeroTint, dark: darkPalette.bgHeroTint,
+            lightAlpha: CGFloat(palette.bgHeroAlpha), darkAlpha: CGFloat(darkPalette.bgHeroAlpha)
+        )
+    }
+    static var heroInkPrimary: Color { adaptive(palette.heroInkPrimary, dark: darkPalette.heroInkPrimary) }
+    static var heroInkSecondary: Color { adaptive(palette.heroInkSecondary, dark: darkPalette.heroInkSecondary) }
+    static var heroMarketUpBg: Color { adaptive(palette.heroMarketUpBg, dark: darkPalette.heroMarketUpBg) }
+    static var heroMarketUpFg: Color { adaptive(palette.heroMarketUpFg, dark: darkPalette.heroMarketUpFg) }
+    static var heroMarketDownBg: Color { adaptive(palette.heroMarketDownBg, dark: darkPalette.heroMarketDownBg) }
+    static var heroMarketDownFg: Color { adaptive(palette.heroMarketDownFg, dark: darkPalette.heroMarketDownFg) }
+    static var heroChartUp: Color { adaptive(palette.heroChartUp, dark: darkPalette.heroChartUp) }
+    static var heroChartDown: Color { adaptive(palette.heroChartDown, dark: darkPalette.heroChartDown) }
+
+    // System status semantics (green success strictly decoupled from market red/blue per C02)
+    static var success: Color { adaptive(palette.statusUpFg, dark: darkPalette.statusUpFg) }
+    static var surfaceSuccess: Color { adaptive(palette.statusUpBg, dark: darkPalette.statusUpBg) }
+    static var warn: Color { adaptive(palette.statusWarnFg, dark: darkPalette.statusWarnFg) }
+    static var surfaceWarn: Color { adaptive(palette.statusWarnBg, dark: darkPalette.statusWarnBg) }
+    static var danger: Color { adaptive(palette.statusAlertFg, dark: darkPalette.statusAlertFg) }
+    static var surfaceDanger: Color { adaptive(palette.statusAlertBg, dark: darkPalette.statusAlertBg) }
+
+    // Market & chart semantics (red up / blue down per C02 & C03)
+    static var rise: Color { adaptive(palette.marketUpFg, dark: darkPalette.marketUpFg) }
+    static var fall: Color { adaptive(palette.marketDownFg, dark: darkPalette.marketDownFg) }
+    static var surfaceRise: Color { adaptive(palette.marketUpBg, dark: darkPalette.marketUpBg) }
+    static var surfaceFall: Color { adaptive(palette.marketDownBg, dark: darkPalette.marketDownBg) }
+    static var chartUp: Color { adaptive(palette.chartTrendUp, dark: darkPalette.chartTrendUp) }
+    static var chartDown: Color { adaptive(palette.chartTrendDown, dark: darkPalette.chartTrendDown) }
+    static var chartFlat: Color { adaptive(palette.chartTrendFlat, dark: darkPalette.chartTrendFlat) }
+    static var chartPercentileLine: Color { adaptive(palette.chartPercentileLine, dark: darkPalette.chartPercentileLine) }
+    static var chartPercentileLabel: Color { adaptive(palette.chartPercentileLabel, dark: darkPalette.chartPercentileLabel) }
+    static var chartEtfLow: Color { adaptive(palette.chartEtfLow, dark: darkPalette.chartEtfLow) }
+    static var chartEtfHigh: Color { adaptive(palette.chartEtfHigh, dark: darkPalette.chartEtfHigh) }
+
+    // Task smart list accent icons
+    static var solar: Color { adaptive(0xB07212, dark: 0xF0B856) }
+    static var planTint: Color { adaptive(0xC22737, dark: 0xFF8E9A) }
+    static var anytimeTint: Color { adaptive(0x187A56, dark: 0x58D6A4) }
+    static var somedayTint: Color { adaptive(0x4E617C, dark: 0x9BB0CC) }
+
+    // Dock & Starlight AI orb foreground
+    static var dockIcon: Color { adaptive(palette.dockIcon, dark: darkPalette.dockIcon) }
+    static var dockIconActive: Color { adaptive(palette.dockIconActive, dark: darkPalette.dockIconActive) }
+    static func starlightAiOrbFg(reduceTransparency: Bool) -> Color {
+        if reduceTransparency {
+            return adaptive(palette.starlightAiOrbReduceTransparencyFg, dark: darkPalette.starlightAiOrbReduceTransparencyFg)
+        }
+        return adaptive(palette.starlightAiOrbFg, dark: darkPalette.starlightAiOrbFg)
+    }
+
     static func market(_ value: Double?) -> Color {
-        guard let value else { return .fog }
+        guard let value else { return .muted }
         if value > 0.000001 { return .rise }
         if value < -0.000001 { return .fall }
-        return Color(cx: 0x727986)
+        return .chartFlat
+    }
+    static func marketBackground(_ value: Double?) -> Color {
+        guard let value else { return .surfaceSoft }
+        if value > 0.000001 { return .surfaceRise }
+        if value < -0.000001 { return .surfaceFall }
+        return .surfaceSoft
+    }
+    static func heroMarket(_ value: Double?) -> Color {
+        guard let value else { return .heroInkSecondary }
+        if value > 0.000001 { return .heroMarketUpFg }
+        if value < -0.000001 { return .heroMarketDownFg }
+        return .heroInkSecondary
+    }
+    static func heroMarketBackground(_ value: Double?) -> Color {
+        guard let value else { return .surfaceSoft.opacity(0.22) }
+        if value > 0.000001 { return .heroMarketUpBg }
+        if value < -0.000001 { return .heroMarketDownBg }
+        return .surfaceSoft.opacity(0.22)
     }
 }
 
@@ -85,13 +220,19 @@ struct CapsuleActionStyle: ButtonStyle {
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        let foreground: Color = !enabled ? .faint : danger ? .danger : primary ? .white : .action
-        let fill: Color = !enabled ? .surfaceSoft : danger ? .surfaceDanger :
-            primary ? (configuration.isPressed ? .pressedAction : .action) : .surfaceTint
-        return configuration.label.foregroundStyle(foreground)
+        let foreground: Color = !enabled ? .btnStrongDisabledFg
+            : danger ? .danger
+            : primary ? .btnStrongFg : .btnSoftPrimaryFg
+        let fill: Color = !enabled ? .btnStrongDisabledBg
+            : danger ? .surfaceDanger
+            : primary ? (configuration.isPressed ? .pressedAction : .btnStrongBg) : .btnSoftPrimaryBg
+        return configuration.label
+            .foregroundStyle(foreground)
             .background(fill, in: Capsule())
-            .opacity(configuration.isPressed && (danger || !primary) ? 0.72 : 1)
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .opacity(configuration.isPressed && (danger || !primary) ? 0.76 : 1)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -100,54 +241,46 @@ private struct FieldOutline: View {
     let shape: RoundedRectangle
     init(shape: RoundedRectangle) { self.shape = shape }
     var body: some View {
-        shape.stroke(focused ? Color.action : Color.hair, lineWidth: focused ? 1.5 : 0.7)
+        shape.stroke(focused ? Color.action : Color.borderInput, lineWidth: focused ? 1.5 : 0.85)
             .allowsHitTesting(false)
     }
 }
 
 enum CXRadius {
     static let badge: CGFloat = 10
-    static let button: CGFloat = 10
+    static let button: CGFloat = 12
     static let field: CGFloat = 14
-    static let group: CGFloat = 15
+    static let kpi: CGFloat = 18
+    static let insight: CGFloat = 22
+    static let alert: CGFloat = 22
+    static let group: CGFloat = 20
     static let card: CGFloat = 20
+    static let hero: CGFloat = 24
     static let sheet: CGFloat = 26
 }
 
 enum CXIcon {
     static let chevron: CGFloat = 12
     static let meta: CGFloat = 14
-    static let row: CGFloat = 19
-    static let nav: CGFloat = 22
+    static let row: CGFloat = 17
+    static let nav: CGFloat = 20
 }
 
 private struct ReadingSize: ViewModifier {
-    @Environment(\.dynamicTypeSize) var size
+    @ScaledMetric(relativeTo: .body) private var dynamicScale: CGFloat = 1
     @Environment(\.cxLargerText) var large
     @Environment(\.cxSmallerText) var small
     let points: CGFloat
     let weight: Font.Weight
-    private var factor: CGFloat {
-        switch size {
-        case .xLarge: return 1.07
-        case .xxLarge: return 1.14
-        case .xxxLarge: return 1.21
-        case .accessibility1: return 1.28
-        case .accessibility2: return 1.34
-        case .accessibility3: return 1.40
-        case .accessibility4, .accessibility5: return 1.46
-        default: return 1
-        }
-    }
+    let cappedChrome: Bool
+
     func body(content: Content) -> some View {
-        content.font(
-            .system(
-                size: points * factor
-                    * (large && points < 20
-                        ? 1.10 : small && points > 12 && points < 20 && !size.isAccessibilitySize ? 0.93 : 1),
-                weight: weight))
+        let scale = dynamicScale * (large ? 1.10 : small ? 0.93 : 1)
+        let multiplier = cappedChrome ? min(scale, 1.35) : scale
+        content.font(.system(size: max(11, points * multiplier), weight: weight))
     }
 }
+
 private struct SmallerKey: EnvironmentKey { static let defaultValue = false }
 private struct LargerKey: EnvironmentKey { static let defaultValue = false }
 private struct BottomKey: EnvironmentKey { static let defaultValue: CGFloat = 12 }
@@ -155,6 +288,7 @@ private struct PageMarginKey: EnvironmentKey { static let defaultValue = PageSpa
 private struct ScrollTailKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct BackSwipeKey: EnvironmentKey { static let defaultValue = false }
 private struct ActivePageKey: EnvironmentKey { static let defaultValue = true }
+
 extension EnvironmentValues {
     var cxActivePage: Bool {
         get { self[ActivePageKey.self] }
@@ -201,67 +335,158 @@ private struct ScrollTail: ViewModifier {
     }
 }
 
+private struct AirSurfaceModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let radius: CGFloat
+    let shadow: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let fill: Color = reduceTransparency ? .surfaceCardSolid : .translucentReadingSurface
+        return content.background {
+            shape.fill(fill)
+                .shadow(
+                    color: scheme == .dark || reduceTransparency ? .clear : Color.shadowCool.opacity(shadow ? 0.05 : 0.025),
+                    radius: shadow ? 14 : 8,
+                    y: shadow ? 5 : 2
+                )
+                .overlay {
+                    if reduceTransparency {
+                        shape.stroke(Color.borderInput, lineWidth: 1)
+                    } else {
+                        shape.stroke(Color.hair, lineWidth: 0.5)
+                            .overlay(alignment: .top) {
+                                shape.stroke(Color.borderHighlight, lineWidth: 0.85)
+                                    .mask(VStack(spacing: 0) { Color.black.frame(height: 2); Color.clear })
+                            }
+                    }
+                }
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+// The bar and status area share a single backing. The scroll edge softens only its lower boundary.
+struct TopBarSurface: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    var body: some View {
+        Color.canvasEdge.ignoresSafeArea(edges: .top)
+            .overlay(alignment: .bottom) {
+                if opaque { Rectangle().fill(Color.borderInput).frame(height: 0.75) }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+private struct ChromeGlass<S: Shape>: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var still
+    let shape: S
+    var prominent = false
+    var smoked = false
+    var clear = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let tinted = smoked && scheme == .light && Appearance.shared.theme == .softMonolith
+        let p = scheme == .dark ? Appearance.shared.theme.darkPalette : Appearance.shared.theme.palette
+        if opaque {
+            content.background(prominent ? Color.btnStrongBg : Color.surfaceCardSolid, in: shape)
+                .overlay { shape.stroke(Color.borderInput, lineWidth: 1).allowsHitTesting(false) }
+        } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                let glass = clear ? Glass.clear : Glass.regular
+                let tint: Color? = prominent ? .btnStrongBg : tinted ? Color(cx: p.dockBgTint, alpha: p.dockBgAlpha) : nil
+                content.glassEffect(glass.tint(tint).interactive(!still), in: shape)
+            } else {
+                fallback(content, smoked: tinted, palette: p)
+            }
+            #else
+            fallback(content, smoked: tinted, palette: p)
+            #endif
+        }
+    }
+
+    private func fallback(_ content: Content, smoked: Bool, palette: AppTheme.Palette) -> some View {
+        content.background {
+            shape.fill(.thinMaterial)
+                .overlay { shape.fill(prominent ? Color.btnStrongBg : smoked ?
+                    Color(cx: palette.dockBgTint, alpha: palette.dockBgAlpha) : Color.clear) }
+                .overlay { shape.stroke(Color.borderHighlight, lineWidth: 0.85) }
+                .shadow(color: scheme == .light ? Color.shadowCool.opacity(0.08) : .clear, radius: 10, y: 4)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct ChromeIdentity: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    let id: String
+    let namespace: Namespace.ID
+    @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !opaque, !still {
+            content.glassEffectID(id, in: namespace)
+        } else { content }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    func chromeIdentity(_ id: String, in namespace: Namespace.ID) -> some View {
+        modifier(ChromeIdentity(id: id, namespace: namespace))
+    }
+    func toolbarGlass<S: Shape>(in shape: S, clear: Bool = false) -> some View {
+        modifier(ChromeGlass(shape: shape, clear: clear))
+    }
+    @ViewBuilder func floatingButton(prominent: Bool) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *), !UIAccessibility.isReduceTransparencyEnabled {
+            if prominent { buttonStyle(.glassProminent).tint(Color.btnStrongBg) }
+            else { buttonStyle(.glass) }
+        } else { buttonStyle(CapsuleActionStyle(primary: prominent)) }
+        #else
+        buttonStyle(CapsuleActionStyle(primary: prominent))
+        #endif
+    }
+}
+
 extension View {
     func pageMargins() -> some View { modifier(PageMargins()) }
-    func scrollTail(_ regular: CGFloat) -> some View {
-        modifier(ScrollTail(regular: regular))
-    }
-    func cx(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
-        modifier(ReadingSize(points: size, weight: weight))
+    func scrollTail(_ regular: CGFloat) -> some View { modifier(ScrollTail(regular: regular)) }
+    func cx(_ size: CGFloat, _ weight: Font.Weight = .regular, capped: Bool = false) -> some View {
+        modifier(ReadingSize(points: size, weight: weight, cappedChrome: capped))
     }
     func plate(_ radius: CGFloat = CXRadius.card, shadow: Bool = true) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return self.background {
-            shape.fill(Color.surfaceCardTop)
-                .shadow(color: Color.shadowCool.opacity(shadow ? 0.085 : 0.03), radius: 10, y: 4)
-                .shadow(color: Color.shadowCool.opacity(0.045), radius: 1, y: 1)
-                .overlay { shape.stroke(Color.borderHighlight, lineWidth: 1) }
-        }
+        modifier(AirSurfaceModifier(radius: radius, shadow: shadow))
     }
     func fieldStyle() -> some View {
         let shape = RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-        return self.cx(15).padding(.horizontal, 12).frame(minHeight: 45)
-            .background(Color.surfaceInset, in: shape)
+        return self.cx(15).padding(.horizontal, 12).frame(minHeight: 44)
+            .foregroundStyle(Color.ink)
+            .background(Color.surfaceCardSolid, in: shape)
             .overlay { FieldOutline(shape: shape) }
     }
     func compactFieldStyle() -> some View {
         let shape = RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous)
-        return self.cx(14).padding(.horizontal, 10).frame(minHeight: 36)
-            .background(Color.surfaceInset, in: shape)
+        return self.cx(14).padding(.horizontal, 10).frame(minHeight: 44)
+            .foregroundStyle(Color.ink)
+            .background(Color.surfaceCardSolid, in: shape)
             .overlay { FieldOutline(shape: shape) }
     }
-    // The navigation and add button float directly over the feed. Avoid adding
-    // another solid capsule or a tinted underlay to the system glass.
-    @ViewBuilder func dockGlass<S: Shape>(in shape: S) -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                self.glassEffect(.regular.interactive(), in: shape)
-            } else {
-                self.background(.ultraThinMaterial, in: shape)
-            }
-        #else
-            self.background(.ultraThinMaterial, in: shape)
-        #endif
+    func dockGlass<S: Shape>(in shape: S, prominent: Bool = false) -> some View {
+        modifier(ChromeGlass(shape: shape, prominent: prominent, smoked: true))
     }
-    @ViewBuilder func glassBar() -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                self.background(Color.surfaceCardTop.opacity(0.16), in: Capsule())
-                    .glassEffect(.regular.tint(Color.surfaceSoft.opacity(0.20)), in: Capsule())
-                    .overlay { Capsule().stroke(.white.opacity(0.82), lineWidth: 1).allowsHitTesting(false) }
-                    .shadow(color: Color.shadowCool.opacity(0.08), radius: 9, y: 3)
-            } else {
-                self.softGlass()
-            }
-        #else
-            self.softGlass()
-        #endif
+    func glassBar() -> some View {
+        toolbarGlass(in: Capsule())
     }
     func softGlass() -> some View {
-        background(.ultraThinMaterial, in: Capsule())
-            .background(Color.surfaceCardTop.opacity(0.66), in: Capsule())
-            .overlay { Capsule().stroke(.white.opacity(0.84), lineWidth: 1) }
-            .shadow(color: Color.shadowCool.opacity(0.12), radius: 12, y: 5)
+        toolbarGlass(in: Capsule())
     }
     func hitArea(_ width: CGFloat = 44, _ height: CGFloat = 44) -> some View {
         frame(minWidth: width, minHeight: height).contentShape(Rectangle())
@@ -273,28 +498,78 @@ extension View {
     func scrollTopFeather(_ enabled: Bool = true) -> some View {
         mask {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: enabled ? PageSpacing.fade : 0)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: enabled ? PageSpacing.fade : 0)
                 Color.black
             }
         }
     }
+    @ViewBuilder func softScrollEdge() -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                self.scrollEdgeEffectStyle(.soft, for: .all)
+            } else {
+                self
+            }
+        #else
+            self
+        #endif
+    }
     func cxID(_ key: String) -> some View { accessibilityIdentifier(key) }
+}
+
+// Official network-L brand mark rendered as crisp black (#000) on light / pure white (#FFF) on dark.
+// Never enclosed in a circular stroke ring (IOS-BRD-002).
+struct LayoBrandMark: View {
+    @Environment(\.colorScheme) private var colorScheme
+    var height: CGFloat = 32
+    private var width: CGFloat { height * 671 / 744 }
+
+    var body: some View {
+        Image("LayoLinkMark")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+            .frame(width: width, height: height)
+            .padding(max(2, height / 8))
+    }
 }
 
 struct Mark: View {
     let name: String
     let size: CGFloat
     let color: Color
+
+    private static let symbols = [
+        "arrow.up.right": "arrow.up.right", "arrow.down.right": "arrow.down.right", "minus": "minus",
+        "left": "chevron.left", "ChevronRight": "chevron.right", "ChevronDown": "chevron.down",
+        "sun": "sun.max", "yes": "checkmark.circle", "chart": "chart.line.uptrend.xyaxis",
+        "star13": "star", "box": "tray", "layers13": "square.3.layers.3d", "date": "calendar",
+        "History": "clock.arrow.circlepath", "log": "book.closed", "moon": "circle.lefthalf.filled",
+        "moon19": "moon", "Search": "magnifyingglass", "repeat19": "arrow.triangle.2.circlepath",
+        "Sparkles": "sparkles", "bell19": "bell", "eyeOff22": "eye.slash", "eye22": "eye",
+        "flag13": "flag", "cash": "wallet.pass", "lock": "lock", "journal": "book.closed",
+        "pen": "square.and.pencil", "Trash2": "trash", "bag": "briefcase", "check": "checkmark",
+        "plus": "plus", "CircleCheck": "checkmark.circle", "tool": "wrench.and.screwdriver"
+    ]
     init(_ name: String, _ size: CGFloat = 20, _ color: Color = .sky) {
         self.name = name
         self.size = size
         self.color = color
     }
     var body: some View {
-        Image("cx-" + name).renderingMode(.template).resizable().scaledToFit().foregroundStyle(color)
-            .frame(width: size, height: size).accessibilityHidden(true)
+        Group {
+            if let symbol = Self.symbols[name] {
+                Image(systemName: symbol).font(.system(size: size, weight: .light))
+            } else {
+                Image("cx-" + name).renderingMode(.template).resizable().scaledToFit()
+            }
+        }
+        .foregroundStyle(color).frame(width: size, height: size).accessibilityHidden(true)
     }
 }
+
 struct IconTap: View {
     let name: String
     let label: String
@@ -317,391 +592,429 @@ struct IconTap: View {
         Button(action: bodyAction) { Mark(name, size, color).hitArea(width) }.accessibilityLabel(label)
     }
 }
+
 struct TaskTick: View {
     var done: Bool
     var muted = false
     var checklist = false
+    var overdue = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         let size: CGFloat = checklist ? TaskCardLayout.checkMark : 18
-        let shape = RoundedRectangle(cornerRadius: checklist ? 3.85 : 5, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: checklist ? 4 : 5.5, style: .continuous)
         ZStack {
             if done {
-                shape.fill(muted ? Color.fog : Color.sky).frame(width: size, height: size)
-                Mark("check", checklist ? 10.6 : 12, .white)
+                shape.fill(muted ? Color.fog : Color.action).frame(width: size, height: size)
+                Image(systemName: "checkmark").font(.system(size: checklist ? 10.6 : 12, weight: .semibold))
+                    .foregroundStyle(Color.surfaceCardSolid).symbolEffect(.bounce, value: reduced ? false : done)
             } else {
-                shape.strokeBorder(Color.progressLead, lineWidth: checklist ? 1.15 : 1.4)
+                shape.strokeBorder(overdue ? Color.danger : Color.borderInput, lineWidth: checklist ? 1.2 : 1.45)
                     .frame(width: size, height: size)
             }
         }
         .scaleEffect(done || checklist ? 1 : 0.96)
-        .animation(reduced ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: done)
+        .animation(reduced ? nil : LayoMotion.microTap, value: done)
         .frame(width: 22, height: 22)
     }
 }
+
 struct Ring: View {
     let ratio: Double
     var size: CGFloat = 30
     var label = false
     var body: some View {
         ZStack {
-            Circle().stroke(Color.surfaceTint, lineWidth: max(1.5, size * 0.098))
+            Circle().stroke(Color.ringTrack, lineWidth: max(1.8, size * 0.105))
             Circle().trim(from: 0, to: CGFloat(min(1, max(0, ratio))))
-                .stroke(Color.action, style: StrokeStyle(lineWidth: max(1.5, size * 0.098), lineCap: .round))
+                .stroke(Color.action, style: StrokeStyle(lineWidth: max(1.8, size * 0.105), lineCap: .round))
                 .rotationEffect(.degrees(-90))
             if label {
-                Text("\(Int((ratio*100).rounded()))%").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Color.sky).minimumScaleFactor(0.7)
+                Text("\(Int((ratio * 100).rounded()))%").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(Color.action).minimumScaleFactor(0.7)
             } else if ratio >= 1 {
-                Mark("check", size * 0.84)
+                Mark("check", size * 0.72, .action)
             }
-        }.frame(width: size * 0.89, height: size * 0.89).frame(width: size, height: size)
-            .accessibilityLabel("已完成 \(Int((ratio*100).rounded()))%")
+        }
+        .frame(width: size * 0.89, height: size * 0.89)
+        .frame(width: size, height: size)
+        .accessibilityLabel("已完成 \(Int((ratio * 100).rounded()))%")
     }
 }
 
+// The canvas is drawn once behind the active page, including its safe areas.
 struct Horizon: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var tab: AppTab
     var detail = false
+
     var body: some View {
         let theme = Appearance.shared.theme
-        let palette = colorScheme == .dark ? theme.darkPalette : theme.palette
-        let edge = Color(cx: palette.edge)
-        return ZStack(alignment: .top) {
-            LinearGradient(colors: [edge, Color(cx: palette.center), edge],
-                           startPoint: UnitPoint(x: 0.32, y: 0), endPoint: UnitPoint(x: 0.68, y: 1))
-            if colorScheme != .dark {
-                if detail {
-                    if theme == .dawn {
-                        morningLight.frame(height: 205)
-                            .mask(LinearGradient(
-                                stops: [.init(color: .black, location: 0.52), .init(color: .clear, location: 0.98)],
-                                startPoint: .top, endPoint: .bottom))
-                    } else {
-                        Image("Scene-" + theme.rawValue).resizable().frame(height: 190)
-                            .opacity(0.43)
-                            .mask(LinearGradient(
-                                stops: [.init(color: .black, location: 0.47),
-                                        .init(color: .black.opacity(0.73), location: 0.57),
-                                        .init(color: .clear, location: 0.82)],
-                                startPoint: .top, endPoint: .bottom))
-                    }
-                } else {
-                    homeScene(theme)
-                }
+        let p = colorScheme == .dark ? theme.darkPalette : theme.palette
+        ZStack(alignment: .topLeading) {
+            Color(cx: p.bgCanvas)
+            if !reduceTransparency && theme == .airGlass {
+                RadialGradient(
+                    colors: [Color(cx: p.bgCanvasGlow), Color(cx: p.bgCanvas), Color(cx: p.bgCanvasTail)],
+                    center: UnitPoint(x: colorScheme == .dark ? 0.18 : 0.14, y: 0.04),
+                    startRadius: 12,
+                    endRadius: 560
+                )
             }
-        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+// Single Hero Card surface (24pt radius; Obsidian #171920 in Soft Monolith Light).
+struct AirHeroCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CXRadius.hero, style: .continuous)
+        let isObsidian = !reduceTransparency && scheme == .light && Appearance.shared.theme == .softMonolith
+        let fill: Color = reduceTransparency ? .surfaceCardSolid : .heroSurface
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background {
+            shape.fill(fill)
+                .shadow(
+                    color: scheme == .dark || reduceTransparency ? .clear
+                        : Color.shadowCool.opacity(isObsidian ? 0.16 : 0.06),
+                    radius: isObsidian ? 22 : 16,
+                    y: isObsidian ? 10 : 6
+                )
+                .overlay {
+                    if reduceTransparency {
+                        shape.stroke(Color.borderInput, lineWidth: 1)
+                    } else if isObsidian {
+                        shape.stroke(Color.white.opacity(0.14), lineWidth: 0.7)
+                    } else {
+                        shape.stroke(Color.hair, lineWidth: 0.5)
+                            .overlay(alignment: .top) {
+                                shape.stroke(Color.borderHighlight, lineWidth: 0.9)
+                                    .mask(VStack(spacing: 0) { Color.black.frame(height: 2); Color.clear })
+                            }
+                    }
+                }
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct HomeTitle: View {
+    let title: String
+    let size: CGFloat
+    var body: some View {
+        Text(title).cx(size, .bold, capped: true).tracking(-0.6)
+            .foregroundStyle(Color.ink).lineLimit(1)
+            .accessibilityAddTraits(.isHeader).cxID("home.title")
+    }
+}
+
+private struct HomeSettings: View {
+    @Environment(AppStore.self) private var app
+    let height: CGFloat
+    var body: some View {
+        Button { app.go(.settings) } label: {
+            LayoBrandMark(height: height).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("设置").accessibilityHint("打开设置")
+        .accessibilityShowsLargeContentViewer { Label("设置", systemImage: "slider.horizontal.3") }
+        .cxID("settings")
+    }
+}
+
+private struct HomeMetadata: View {
+    @Environment(AppStore.self) private var app
+    let hint: String?
+    @State private var showPoll = false
+
+    private var subtitle: String {
+        if let hint { return hint }
+        let day = DayBoundary.date(app.day.start), calendar = DayBoundary.calendar
+        let date = app.prefs.shortDate
+            ? String(format: "%02d / %02d", calendar.component(.month, from: day), calendar.component(.day, from: day))
+            : DayBoundary.display(app.day.start)
+        return date + " · " + app.day.weekday
     }
 
-    // Leave both the title and the fine lines of the original artwork on a quiet background.
-    private func homeScene(_ theme: AppTheme) -> some View {
-        ZStack(alignment: .top) {
-            RadialGradient(
-                colors: [theme == .dawn ? Color(cx: 0xfff3df).opacity(0.62) : Color.surfaceCardTop.opacity(0.55), .clear],
-                center: UnitPoint(x: 0.56, y: 0.5), startRadius: 0, endRadius: 145)
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                Group {
-                    if theme == .dawn {
-                        morningLight
-                    } else {
-                        Image("Scene-" + theme.rawValue).resizable().scaledToFill()
-                    }
-                }
-                .frame(width: width, height: 190).clipped().opacity(theme == .dawn ? 1 : 0.85)
-                .mask(LinearGradient(
-                    stops: [.init(color: .clear, location: 0.09), .init(color: .black, location: 0.43),
-                            .init(color: .black, location: 0.65), .init(color: .clear, location: 0.98)],
-                    startPoint: .leading, endPoint: .trailing))
-                .mask(LinearGradient(
-                    stops: [.init(color: .clear, location: 0.03), .init(color: .black, location: 0.30),
-                            .init(color: .black, location: 0.56), .init(color: .clear, location: 0.75)],
-                    startPoint: .top, endPoint: .bottom))
-                .frame(maxWidth: .infinity).padding(.top, 12)
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(subtitle).cx(12, capped: true).monospacedDigit().foregroundStyle(Color.inkSecondary)
+                .lineLimit(1).cxID("home.subtitle")
+            if let status = app.homeSyncStatus(showPoll: showPoll) {
+                HomeSyncButton(status: status)
             }
-        }.frame(height: 202)
+        }
+        .task(id: app.linkBusy) {
+            showPoll = false
+            guard app.linkBusy else { return }
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            showPoll = app.linkBusy
+        }
     }
+}
 
-    private var morningLight: some View {
-        let home = !detail
-        return ZStack {
-            RadialGradient(
-                colors: [Color(cx: 0xc9dcef).opacity(home ? 0.20 : 0.39), .clear],
-                center: UnitPoint(x: 0.2, y: 0.48), startRadius: 0, endRadius: 210)
-            RadialGradient(
-                colors: [Color(cx: home ? 0xfff3df : 0xfbf6ec).opacity(0.58), .clear],
-                center: UnitPoint(x: home ? 0.66 : 0.69, y: 0.38), startRadius: 0, endRadius: home ? 105 : 140)
-            if home {
-                Canvas { context, size in
-                    context.addFilter(.blur(radius: 2.2))
-                    context.fill(
-                        Path(ellipseIn: CGRect(x: size.width * 0.66 - 9, y: 71, width: 18, height: 18)),
-                        with: .color(Color(cx: 0xfff9eb).opacity(0.69)))
-                    // Keep the ridge line near the title on every screen height.
-                    let mist = Gradient(colors: [Color(cx: 0x8caacc).opacity(0.23), .clear])
-                    let sx = size.width / 430
-                    func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y) }
-                    for layer in 0..<3 {
-                        var ridge = Path()
-                        ridge.move(to: point(-12, 113))
-                        switch layer {
-                        case 0:
-                            ridge.addCurve(to: point(142, 83), control1: point(50, 109), control2: point(92, 88))
-                            ridge.addCurve(to: point(242, 94), control1: point(161, 81), control2: point(191, 107))
-                            ridge.addCurve(to: point(316, 91), control1: point(288, 111), control2: point(298, 86))
-                            ridge.addCurve(to: point(446, 95), control1: point(372, 113), control2: point(393, 91))
-                        case 1:
-                            ridge.addCurve(to: point(109, 101), control1: point(28, 100), control2: point(64, 112))
-                            ridge.addCurve(to: point(247, 105), control1: point(147, 96), control2: point(168, 117))
-                            ridge.addCurve(to: point(446, 85), control1: point(331, 115), control2: point(355, 92))
-                        default:
-                            ridge.addCurve(to: point(164, 113), control1: point(58, 87), control2: point(100, 120))
-                            ridge.addCurve(to: point(324, 111), control1: point(228, 106), control2: point(282, 94))
-                            ridge.addCurve(to: point(446, 98), control1: point(366, 128), control2: point(397, 102))
-                        }
-                        ridge.addLine(to: point(446, 174))
-                        ridge.addLine(to: point(-12, 174))
-                        ridge.closeSubpath()
-                        context.opacity = [1.0, 0.78, 0.58][layer]
-                        context.fill(
-                            ridge, with: .linearGradient(mist, startPoint: point(0, 84), endPoint: point(0, 160)))
-                    }
-                }
+private struct CompactSync: View {
+    @Environment(AppStore.self) private var app
+    var body: some View {
+        if let status = app.homeSyncStatus() {
+            Button { app.go(.transfer) } label: {
+                Circle().fill(status.tone.foreground).frame(width: 8, height: 8)
+                    .padding(4).background(status.tone.background, in: Circle()).hitArea()
             }
+            .accessibilityLabel("同步状态，" + status.title(on: app.day)).cxID("home.compact.sync")
         }
     }
 }
 
 struct HomeFeed<Content: View>: View {
+    @Environment(AppStore.self) private var app
     @Environment(\.cxScrollTail) private var tail
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    let title: String
+    var hint: String? = nil
+    var trackHeaderAnchor = false
+    @State private var compact = false
     @ViewBuilder var content: (CGSize) -> Content
 
     var body: some View {
         GeometryReader { proxy in
+            let size = proxy.size
+            let layout = PageSpacing.HomeHeading(viewport: size, largeText: typeSize.isAccessibilitySize)
             #if compiler(>=6.2)
-                if #available(iOS 26.0, *) {
-                    feed(proxy.size)
-                        .scrollEdgeEffectStyle(.soft, for: .bottom)
-                } else {
-                    feed(proxy.size)
+            if #available(iOS 26.0, *) {
+                NavigationStack {
+                    feed(size, layout: layout, customHeader: false)
+                        .onScrollGeometryChange(for: Bool.self) { position in
+                            position.contentOffset.y + position.contentInsets.top > 40
+                        } action: { _, value in
+                            compact = value
+                        }
+                        .background { Horizon(tab: app.tab) }
+                        .navigationTitle(title)
+                        .navigationBarTitleDisplayMode(.large)
+                        .toolbarBackground(Color.canvasEdge, for: .navigationBar)
+                        .toolbarBackground(.visible, for: .navigationBar)
+                        .toolbar {
+                            ToolbarItem(placement: .largeTitle) { HomeTitle(title: title, size: layout.titleSize) }
+                            ToolbarItem(placement: .largeSubtitle) { HomeMetadata(hint: hint) }
+                            ToolbarItem(placement: .topBarLeading) {
+                                if compact { CompactSync() }
+                            }.sharedBackgroundVisibility(.hidden)
+                            ToolbarItem(placement: .topBarTrailing) {
+                                HomeSettings(height: compact ? 26 : layout.markHeight)
+                            }.sharedBackgroundVisibility(.hidden)
+                        }
                 }
+                .background { TopBarSurface() }
+            } else {
+                classicFeed(size, layout: layout)
+            }
             #else
-                feed(proxy.size)
+            classicFeed(size, layout: layout)
             #endif
         }
     }
 
-    private func feed(_ size: CGSize) -> some View {
+    private func feed(_ size: CGSize, layout: PageSpacing.HomeHeading, customHeader: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: PageSpacing.groups) {
+                if customHeader {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HomeTitle(title: title, size: layout.titleSize)
+                            HomeMetadata(hint: hint)
+                        }
+                        Spacer(minLength: 4)
+                        if !compact { HomeSettings(height: layout.markHeight) }
+                    }
+                    .frame(minHeight: layout.minimumHeight)
+                    .padding(.top, layout.topInset)
+                    .taskAnchor(.header, when: trackHeaderAnchor)
+                    .onGeometryChange(for: Bool.self) { geo in
+                        geo.frame(in: .named("root-feed")).minY < -40
+                    } action: { compact = $0 }
+                    .accessibilityHidden(compact)
+                }
                 content(CGSize(width: size.width, height: max(0, size.height - tail)))
             }
             .pageMargins()
-            .padding(.bottom, PageSpacing.homeEnd + tail)
-            .background(alignment: .topLeading) {
-                if DockLayout.hasSystemGlass {
-                    HomeScrollSource().frame(width: 1, height: 1)
-                        .allowsHitTesting(false).accessibilityHidden(true)
+            .padding(.top, customHeader ? 0 : 10)
+            .padding(.bottom, max(96, tail))
+        }
+        .coordinateSpace(name: "root-feed")
+        .scrollIndicators(.hidden)
+        .softScrollEdge()
+    }
+
+    private func classicFeed(_ size: CGSize, layout: PageSpacing.HomeHeading) -> some View {
+        feed(size, layout: layout, customHeader: true)
+            .overlay(alignment: .top) {
+                if compact {
+                    ZStack {
+                        Text(title).cx(16, .medium, capped: true).accessibilityAddTraits(.isHeader)
+                        HStack {
+                            CompactSync()
+                            Spacer()
+                            HomeSettings(height: 26)
+                        }.pageMargins()
+                    }
+                    .frame(height: 44)
+                    .background { TopBarSurface() }.transition(.opacity)
+                } else {
+                    TopBarSurface().frame(height: 0.5)
                 }
             }
-        }
-        .scrollIndicators(.hidden)
+            .animation(reduced ? LayoMotion.reducedFade : LayoMotion.microTap, value: compact)
     }
 }
 
 struct HomeGroup<Content: View>: View {
-    var topInset: CGFloat = 7
-    var corner: CGFloat = 16
+    var topInset: CGFloat = 14
+    var bottomInset: CGFloat = 14
+    var corner: CGFloat = CXRadius.card
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, PageSpacing.homeInset).padding(.top, topInset).padding(.bottom, 7)
-            .background(Color.surfaceCardTop.opacity(0.66), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.top, topInset)
+            .padding(.bottom, bottomInset)
+            .plate(corner)
     }
 }
 
-// Only the content gets a backing. The heading is aligned to the outside of the card.
-struct HomeLeadGroup<Header: View, Content: View>: View {
-    @ViewBuilder var heading: () -> Header
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PageSpacing.HomeHeading.separation) {
-            heading()
-            HomeGroup(topInset: PageSpacing.HomeHeading.contentInset, corner: PageSpacing.HomeHeading.corner) {
-                content()
-            }
-        }
-    }
-}
-
-struct MainHeading: View {
-    @Environment(AppStore.self) var app
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var showPoll = false
-    let title: String
-    let viewport: CGSize
-    var hint: String?
-
-    private var subtitle: String {
-        if let hint { return hint }
-        let day = DayBoundary.date(app.day.start)
-        let calendar = DayBoundary.calendar
-        let date = app.prefs.shortDate
-            ? String(format: "%02d / %02d", calendar.component(.month, from: day), calendar.component(.day, from: day))
-            : DayBoundary.display(app.day.start)
-        return date + "  " + app.day.weekday
-    }
-
-    private var caption: some View {
-        Text(subtitle).cx(13, .medium).monospacedDigit().foregroundStyle(Color.muted)
-            .fixedSize(horizontal: false, vertical: true).cxID("home.subtitle")
-    }
-
-    @ViewBuilder private var metadata: some View {
-        if let status = app.homeSyncStatus(showPoll: showPoll) {
-            let button = HomeSyncButton(status: status)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    caption
-                    button
-                }.fixedSize(horizontal: true, vertical: true)
-                VStack(alignment: .leading, spacing: 6) {
-                    caption
-                    button
-                }
-            }
-        } else {
-            caption
-        }
-    }
-
-    var body: some View {
-        let layout = PageSpacing.HomeHeading(viewport: viewport, largeText: typeSize.isAccessibilitySize)
-        HStack(alignment: .center, spacing: PageSpacing.HomeHeading.gap) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).cx(layout.titleSize, .bold).tracking(-0.7).foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader).cxID("home.title")
-                metadata
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                app.go(.settings)
-            } label: {
-                Image("LayoLinkMark").renderingMode(.original).resizable().scaledToFit()
-                    .frame(width: layout.markWidth, height: layout.markHeight)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("设置")
-            .accessibilityHint("打开应用设置")
-            .cxID("settings")
-        }
-        .frame(minHeight: layout.minimumHeight)
-        .padding(.top, layout.topInset)
-        .task(id: app.linkBusy) {
-            showPoll = false
-            guard app.linkBusy else { return }
-            try? await Task.sleep(for: .milliseconds(500))
-            if !Task.isCancelled && app.linkBusy { showPoll = true }
-        }
-    }
-}
 struct Back: View {
     @Environment(AppStore.self) var app
     @Environment(\.cxActivePage) private var active
     var body: some View {
-        IconTap("left", "返回", size: 23) { app.back() }
+        IconTap("left", "返回", size: 17) { app.back() }
+            .toolbarGlass(in: Circle())
             .cxID(active ? "back" : "back.inactive").accessibilityHidden(!active)
     }
 }
+
 struct Heading<Actions: View>: View {
     let title: String
     var icon: String?
     let actions: Actions
+
     init(_ title: String, icon: String? = nil, @ViewBuilder actions: () -> Actions) {
         self.title = title
         self.icon = icon
         self.actions = actions()
     }
+
     var body: some View {
+        DockGlassGroup {
         HStack(spacing: 4) {
             Back()
-            if let icon { Mark(icon, 22, icon == "star13" ? .solar : .sky) }
-            Text(title).cx(21, .bold).tracking(-0.4).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(
-                0.68
-            ).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 2)
+            if let icon { Mark(icon, 20, icon == "star13" ? .solar : .action) }
+            Text(title)
+                .cx(20, .semibold, capped: true)
+                .tracking(-0.35)
+                .foregroundStyle(Color.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
             actions
-        }.padding(.leading, 6).padding(.trailing, 14).frame(minHeight: 44)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 14)
+        .frame(minHeight: 46)
+        }
+        .background { TopBarSurface() }
     }
 }
+
 extension Heading where Actions == EmptyView {
     init(_ title: String, icon: String? = nil) { self.init(title, icon: icon) { EmptyView() } }
 }
 
 struct SwitchBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let titles: [String]
     @Binding var index: Int
     var compact = false
     var key = "segment"
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(titles.indices, id: \.self) { i in
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) { index = i }
+                    withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) { index = i }
                 } label: {
-                    Text(titles[i]).cx(compact ? 13 : 14, index == i ? .semibold : .medium)
+                    Text(titles[i])
+                        .cx(compact ? 12.5 : 13.5, index == i ? .semibold : .medium)
                         .lineLimit(1).minimumScaleFactor(0.72)
-                        .padding(.horizontal, compact ? 8 : 6)
-                        .foregroundStyle(index == i ? Color.action : Color.muted)
-                        .frame(maxWidth: .infinity, minHeight: compact ? 28 : 44)
+                        .padding(.horizontal, compact ? 10 : 8)
+                        .foregroundStyle(index == i ? Color.ink : Color.muted)
+                        .frame(maxWidth: .infinity, minHeight: compact ? 30 : 38)
                         .background {
                             if index == i {
-                                Capsule().fill(Color.surfaceTint).shadow(
-                                    color: Color.shadowCool.opacity(0.10), radius: 5, y: 2)
+                                Capsule()
+                                    .fill(Color.surfaceCardSolid)
+                                    .shadow(color: Color.shadowCool.opacity(0.08), radius: 4, y: 1.5)
                             }
                         }
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
-                }.cxID(key + "." + String(i)).accessibilityAddTraits(index == i ? .isSelected : [])
+                }
+                .accessibilityLabel(titles[i])
+                .cxID(key + "." + String(i))
+                .accessibilityAddTraits(index == i ? .isSelected : [])
             }
-        }.padding(3).background(Color.surfaceControl.opacity(0.92), in: Capsule())
-            .frame(minHeight: compact ? 44 : 50)
+        }
+        .padding(3)
+        .background(Color.surfaceControl, in: Capsule())
+        .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
+        .frame(minHeight: compact ? 44 : 48)
     }
 }
 
 struct StatusTag: View {
     let text: String
-    var tint: Color = .action
-    var background: Color = .surfaceTint
+    var tint: Color = .inkSecondary
+    var background: Color = .surfaceSoft
     var icon: String?
     var body: some View {
         HStack(spacing: 4) {
             if let icon { Mark(icon, 11, tint) }
             Text(text).cx(11, .semibold).foregroundStyle(tint).lineLimit(1)
         }
-        .padding(.horizontal, 8).padding(.vertical, 3)
+        .padding(.horizontal, 8).padding(.vertical, 3.5)
         .background(background, in: Capsule())
     }
 }
+
 struct ProgressLine: View {
     var completed: Int
     var total: Int
+    var track: Color = .ringTrack
+    var fill: Color = .action
     var body: some View {
         GeometryReader { g in
-            Capsule().fill(Color.action.opacity(0.18))
-            Capsule().fill(
-                LinearGradient(
-                    colors: [Color.progressLead, Color.action], startPoint: .leading, endPoint: .trailing)
-            )
-            .frame(width: g.size.width * CGFloat(completed) / CGFloat(max(total, 1)))
-        }.frame(height: 4).accessibilityHidden(true)
+            Capsule().fill(track)
+            Capsule().fill(fill)
+                .frame(width: g.size.width * CGFloat(completed) / CGFloat(max(total, 1)))
+        }
+        .frame(height: 5)
+        .accessibilityHidden(true)
     }
 }
+
 // Keep any notes, search fields or filters at their natural height. The message
 // is centered in the remaining page, and the whole stack scrolls on small screens.
 private struct EmptyListLayout: Layout {
@@ -712,8 +1025,10 @@ private struct EmptyListLayout: Layout {
         let row = ProposedViewSize(width: width, height: nil)
         let sizes = subviews.map { $0.sizeThatFits(row) }
         let top = sizes.dropLast().contains { $0.height > 0 } ? PageSpacing.detailCard : 0
-        return CGSize(width: width ?? sizes.map(\.width).max() ?? 0,
-                      height: max(available, sizes.reduce(top) { $0 + $1.height }))
+        return CGSize(
+            width: width ?? sizes.map(\.width).max() ?? 0,
+            height: max(available, sizes.reduce(top) { $0 + $1.height })
+        )
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -746,14 +1061,15 @@ struct ResultScroll<Content: View>: View {
                 : AnyLayout(EmptyListLayout(available: max(0, proxy.size.height - margin)))
             ScrollView {
                 layout {
-                    // Once per scroll surface, below any fixed header or tab bar.
-                    // EmptyListLayout inserts the same gap only if controls remain.
                     content().pageMargins().padding(.top, empty == nil ? PageSpacing.detailCard : 0)
                     if let empty {
                         empty.pageMessage.padding(.horizontal, 28)
                     }
                 }.padding(.bottom, margin)
-            }.scrollIndicators(.hidden).scrollTopFeather(feather)
+            }
+            .scrollIndicators(.hidden)
+            .softScrollEdge()
+            .scrollTopFeather(feather)
         }
     }
 }
@@ -771,13 +1087,13 @@ struct NoRows: View {
     private func message(page: Bool) -> some View {
         VStack(spacing: page ? 12 : 9) {
             if let icon {
-                Mark(icon, page ? 34 : 20, page ? .action : .muted)
-                    .frame(width: page ? 76 : 42, height: page ? 76 : 42)
-                    .background(Color.surfaceTint.opacity(page ? 0.58 : 0.85), in: Circle())
+                Mark(icon, page ? 32 : 20, page ? .action : .muted)
+                    .frame(width: page ? 72 : 42, height: page ? 72 : 42)
+                    .background(Color.surfaceTint.opacity(page ? 0.62 : 0.85), in: Circle())
                     .overlay {
                         if page { Circle().stroke(Color.borderHighlight, lineWidth: 1) }
                     }
-                    .padding(.bottom, page ? 5 : 0)
+                    .padding(.bottom, page ? 4 : 0)
             }
             Text(title).cx(page ? 17 : 15, .semibold).foregroundStyle(Color.deep).multilineTextAlignment(.center)
             if let caption {
@@ -785,11 +1101,14 @@ struct NoRows: View {
             }
             if let actionTitle, let action {
                 Button(action: action) {
-                    Text(actionTitle).cx(13, .semibold).foregroundStyle(Color.action)
-                        .padding(.horizontal, 14).frame(minHeight: 34)
-                        .background(Color.surfaceTint, in: Capsule())
+                    Text(actionTitle).cx(13, .semibold).foregroundStyle(Color.btnSoftPrimaryFg)
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(Color.btnSoftPrimaryBg, in: Capsule())
                 }.padding(.top, 3)
             }
-        }.frame(maxWidth: .infinity).padding(.vertical, 32).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

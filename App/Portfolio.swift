@@ -4,7 +4,12 @@ struct PortfolioView: View {
     @Environment(AppStore.self) var app
     @State private var searching = false
     @State private var query = ""
-    @State private var requestPrivate = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var marketHint: String {
+        if app.isPreview { return "人民币 · 示例数据" }
+        if !app.prefs.hasPriceService { return "人民币 · 暂无行情" }
+        return app.prefs.publicPrices == true ? "人民币 · 公开行情" : "人民币 · 自选行情"
+    }
     @FocusState private var searchFocus: Bool
     private var book: Workspace { app.workspace }
     private var canSwipe: Bool {
@@ -16,220 +21,53 @@ struct PortfolioView: View {
     }
     var body: some View {
         ZStack(alignment: .top) {
-            HomeFeed { size in
-                HomeLeadGroup {
-                    MainHeading(title: "投资手记", viewport: size, hint: app.isPreview ? "人民币 · 示例数据" : "人民币")
-                } content: {
-                    returns(width: size.width, height: size.height)
-                        .swipePage(canSwipe) { step in
-                            withAnimation(.easeOut(duration: 0.17)) {
-                                app.period = app.period.shifted(step)
-                            }
-                        }
-                }
-                HomeGroup { holdings }
+            HomeFeed(title: "投资手记", hint: marketHint) { _ in
+                InvestmentOverview(home: false)
+                    .swipePage(canSwipe) { step in
+                        withAnimation(reduced ? nil : LayoMotion.tabLens) { app.period = app.period.shifted(step) }
+                    }
+                HomeGroup(topInset: 5, bottomInset: 6) { holdings }
                 HomeGroup { secondary }
             }.accessibilityHidden(searching).accessibilityElement(children: .contain).cxID("investment")
             if searching { searchResults }
         }.onChange(of: app.closeRequest) { _, _ in if searching { dismiss() } }
     }
-    @ViewBuilder private func returns(width: CGFloat, height: CGFloat) -> some View {
-        let window = app.period
-        let series = window.feedIndex.map { PeriodSeries(book, period: $0, today: app.day) }
-        let daily = window == .day && !app.isLocked ? book.referenceProfit(on: app.day) : nil
-        let value = window == .day ? Figures.cash(daily?.amount, signed: true) : (series?.rateText ?? "—")
-        let financial = window == .day ? nil : (try? book.summary())
-        VStack(spacing: 0) {
-            HStack {
-                Text(app.isPreview ? window.title : (series?.title(window) ?? "单日参考盈亏"))
-                    .cx(13).foregroundStyle(Color.muted).cxID("period.title")
-                Spacer()
-                Menu {
-                    ForEach(ReturnWindow.allCases) { option in
-                        Button {
-                            app.period = option
-                        } label: {
-                            if window == option { Label(option.rawValue, systemImage: "checkmark") }
-                            else { Text(option.rawValue) }
-                        }.cxID("period." + option.id)
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(window.rawValue).cx(13, .medium)
-                        Mark("ChevronDown", 12)
-                    }.padding(.horizontal, 12).frame(minHeight: 32)
-                        .background(Color.surfaceSoft, in: Capsule()).hitArea()
-                }.cxID("period.menu")
-            }
-            HStack(alignment: .bottom, spacing: 4) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(app.figure(value)).cx(min(44, max(31, width * 0.1)), .bold)
-                        .tracking(-0.8).monospacedDigit().lineLimit(1).minimumScaleFactor(0.60)
-                        .foregroundStyle(app.colorFor(daily?.amount ?? series?.rate)).frame(minHeight: 49).cxID("period.value")
-                }.layoutPriority(1)
-                Spacer(minLength: 0)
-                if let daily {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        if let rate = daily.referenceRate {
-                            Text(Figures.percent(rate)).cx(16, .semibold).foregroundStyle(app.colorFor(rate))
-                        }
-                        Text(daily.date).cx(12).foregroundStyle(Color.muted).cxID("period.date")
-                    }.padding(.bottom, 6)
-                } else if window != .day {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(app.isPreview ? "已落袋" : "累计已落袋").cx(12).foregroundStyle(Color.muted)
-                        Text(app.figure(Figures.cash(financial?.gain, signed: true))).cx(18, .bold).monospacedDigit()
-                            .foregroundStyle(app.colorFor(financial?.gain)).lineLimit(1).minimumScaleFactor(0.52)
-                    }.padding(.bottom, 5)
-                }
-            }.frame(minHeight: 52)
-            let plotHeight = min(211, max(140, height * 0.28))
-            Group {
-                if app.isLocked {
-                    VStack(spacing: 10) {
-                        Mark("lock", 18, .action).frame(width: 38, height: 38)
-                            .background(Color.surfaceTint, in: Circle())
-                        Button {
-                            if app.prefs.useBiometrics { app.protectedRequest = true } else { app.revealFigures() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Mark("eye22", 16, .action)
-                                Text("显示资金").cx(14, .semibold).foregroundStyle(Color.action)
-                            }
-                            .padding(.horizontal, 16).frame(minHeight: 38)
-                            .background(Color.surfaceTint, in: Capsule())
-                            .hitArea(96)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: plotHeight)
-                } else if let daily {
-                    VStack(spacing: 7) {
-                        Mark("chart", 19, .action).frame(width: 38, height: 38)
-                            .background(Color.surfaceTint, in: Circle())
-                        Text(daily.amount == nil ? "暂无法计算单日盈亏" : "暂无日内走势")
-                            .cx(14, .medium).foregroundStyle(Color.deep).cxID("period.day.state")
-                        Text(daily.note).cx(12).foregroundStyle(Color.muted).multilineTextAlignment(.center)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity, minHeight: plotHeight)
-                } else if let series {
-                    if series.data.count >= 2 {
-                        TrendPlot(values: series.data, tint: series.color, ticks: series.ticks, demo: series.illustration)
-                            .frame(height: plotHeight)
-                    } else {
-                        VStack(spacing: 8) {
-                            Mark("chart", 20, .action)
-                            Text(series.rateText == nil ? "暂无完整估值" : "暂无完整走势").cx(14, .medium).foregroundStyle(Color.deep)
-                            if let note = series.note {
-                                Text(note).cx(12).foregroundStyle(Color.muted).multilineTextAlignment(.center)
-                            }
-                        }.frame(maxWidth: .infinity, minHeight: 104).cxID("period.missing")
-                    }
-                }
-            }.frame(maxWidth: .infinity).padding(.top, 16)
-            if !app.isPreview {
-                if !app.isLocked && series?.supplied == false {
-                    DisclosureGroup("计算说明") {
-                        Text(InvestmentReturn.explanation).cx(12).lineSpacing(3).foregroundStyle(Color.muted)
-                            .fixedSize(horizontal: false, vertical: true).flexStart()
-                    }.cx(12, .medium).tint(Color.action).foregroundStyle(Color.muted).padding(.top, 8)
-                }
-                if !app.isLocked, let series, series.data.count >= 2, let note = series.note {
-                    Text(note).cx(11).foregroundStyle(Color.muted).flexStart().padding(.top, 8)
-                }
-                priceStatus.padding(.top, 8)
-            }
-        }.contentShape(Rectangle()).accessibilityElement(children: .contain).cxID("market.chart")
-    }
-    private var priceStatus: some View {
-        let holdings = book.companies(.holding)
-        let dates = holdings.compactMap { book.quote($0.id)?.asOf }.sorted()
-        let stamp = dates.first.map { " · 最早 " + Figures.date($0) + ($0 < app.day.iso ? "（缓存）" : "") } ?? ""
-        let label = app.prefs.hasPriceService ? "行情 \(dates.count)/\(holdings.count)" + stamp : "行情未配置"
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Button { app.editor = .quoteSource } label: {
-                    Text(label).cx(12, .medium).foregroundStyle(Color.action).multilineTextAlignment(.leading)
-                        .frame(minHeight: 40)
-                }.cxID("portfolio.prices")
-                Spacer(minLength: 4)
-                if app.prefs.hasPriceService {
-                    Button(app.quoteBusy ? "更新中" : "刷新行情") {
-                        Task { await app.requestPrices() }
-                    }.cx(12, .medium).foregroundStyle(Color.action).disabled(app.quoteBusy || app.inTransfer)
-                        .cxID("portfolio.refresh")
-                } else {
-                    Button("设置行情来源") { app.editor = .quoteSource }.cx(12, .medium).foregroundStyle(Color.action)
-                        .frame(minHeight: 44).cxID("portfolio.setup")
-                }
-            }
-            if let issue = app.serviceIssue, app.prefs.hasPriceService {
-                Text(issue).cx(11).foregroundStyle(Color.muted)
-            }
-            if !app.isLocked && holdings.contains(where: { $0.currency != "CNY" }) {
-                Text("参考汇率 · " + (app.prefs.rateDate ?? "暂无日期")).cx(11).foregroundStyle(Color.muted)
-                if app.prefs.publicPrices == true && holdings.contains(where: { $0.currency == "HKD" }) {
-                    Text("港股按沪深港股通结算买入价折算，未标渠道按沪市").cx(11).foregroundStyle(Color.muted)
-                }
-            }
-        }
-    }
-    private var holdingsTitle: some View {
-        Text("我的投资").cx(15, .semibold).foregroundStyle(Color.deep)
-    }
-    private var holdingsControls: some View {
-        HStack(spacing: 4) {
-            SwitchBar(titles: HoldingGroup.allCases.map(\.rawValue), index: index, compact: true, key: "holding")
-                .frame(minWidth: 126).fixedSize(horizontal: true, vertical: false)
-            IconTap("Search", "搜索公司、记录和文章", size: 18, color: .muted) {
-                searching = true
-                app.activePanel = true
-            }.cxID("stocks.find")
-        }
-    }
     private var holdings: some View {
         let rows = book.companies(app.holding)
+        let labels = HoldingGroup.allCases.map { "\($0.rawValue) (\(book.companies($0).count))" }
         return VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) {
-                    holdingsTitle.fixedSize()
-                    Spacer(minLength: 0)
-                    holdingsControls
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    holdingsTitle
-                    holdingsControls
-                }
-            }.frame(minHeight: 52)
-                .swipePage(canSwipe) { step in
-                    index.wrappedValue = min(1, max(0, index.wrappedValue + step))
-                }
+            HStack(spacing: 4) {
+                SwitchBar(titles: labels, index: index, compact: true, key: "holding")
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 240)
+                Spacer(minLength: 0)
+                IconTap("Search", "搜索公司、记录和文章", size: 18, color: .muted) {
+                    searching = true
+                    app.activePanel = true
+                }.cxID("stocks.find")
+            }.thinLine().swipePage(canSwipe) { step in
+                index.wrappedValue = min(1, max(0, index.wrappedValue + step))
+            }
             if rows.isEmpty {
-                NoRows(
-                    title: app.holding == .holding ? "暂无持有中的公司" : "暂无已结束的公司",
-                    icon: "stock")
+                NoRows(title: app.holding == .holding ? "暂无跟踪中的公司" : "暂无已结束的公司", icon: "stock")
             }
             ForEach(rows) { stock in
                 CompanyLink(stock: stock) { app.openCompany(stock.id) }
+                    .overlay(alignment: .bottom) {
+                        if stock.id != rows.last?.id { Divider() }
+                    }
                     .modifier(FolderSwipe(kind: nil, id: stock.id, active: app.isRoot && !searching, panel: false))
                     .lifted(.stock(stock.id), stock.name, enabled: app.isRoot && !searching)
             }
         }.contentShape(Rectangle())
     }
     var secondary: some View {
-        let showHide = app.prefs.privateFigures && !app.isLocked
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             direct("cash", "资金总览", count: nil) { app.go(.funds) }.thinLine().cxID("funds")
             direct("journal", "全部记录", count: book.allRecords.count) {
                 app.search = ""
                 app.journalFilter = .overview
                 app.go(.allRecords)
-            }.overlay(alignment: .bottom) {
-                if showHide { Rectangle().fill(Color.hair).frame(height: 0.5) }
             }.cxID("records")
-            if showHide {
-                direct("eyeOff22", "隐藏资金", count: nil) { app.lockFunds() }
-            }
         }
     }
     private func direct(_ icon: String, _ title: String, count: Int?, act: @escaping () -> Void) -> some View {
@@ -238,7 +76,11 @@ struct PortfolioView: View {
                 Mark(icon, 20)
                 Text(title).cx(15, .medium).foregroundStyle(Color.deep)
                 Spacer()
-                if let count { Text("\(count)").cx(13).monospacedDigit().foregroundStyle(Color.fog) }
+                if let count {
+                    Text("\(count)").cx(13).monospacedDigit().contentTransition(.numericText()).foregroundStyle(Color.muted)
+                } else if app.prefs.useBiometrics {
+                    Label(DeviceVerification.name, systemImage: "lock").cx(12).foregroundStyle(Color.muted)
+                }
                 Mark("ChevronRight", CXIcon.chevron, .faint)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
@@ -398,32 +240,50 @@ struct CompanyLink: View {
     let stock: Company
     var action: () -> Void
     var body: some View {
-        let change = app.workspace.quote(stock.id)?.percent
-        let duplicate = app.workspace.allCompanies.contains { $0.hidden != true && $0.id != stock.id && $0.name == stock.name }
+        let quote = app.workspace.quote(stock.id)
+        let change = quote?.percent
         Button(action: action) {
-            HStack(spacing: 13) {
-                Mark("stock", 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(stock.name).cx(15, .medium).foregroundStyle(Color.deep).lineLimit(1)
-                        if stock.isETF {
-                            Text("ETF").cx(10, .semibold).foregroundStyle(Color.action)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.surfaceTint, in: Capsule())
-                        }
-                    }
-                    if duplicate { Text(stock.market + " · " + stock.code).cx(11).monospacedDigit().foregroundStyle(Color.fog) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    identity
+                    Spacer(minLength: 2)
+                    price(quote, change: change)
                 }
-                Spacer(minLength: 3)
-                if !app.prefs.hideChanges {
-                    let tone = Color.market(change)
-                    Text(Figures.percent(change)).cx(13, .semibold).monospacedDigit().foregroundStyle(tone)
-                        .padding(.horizontal, 8).frame(minWidth: 66, minHeight: 26)
-                        .background(tone.opacity(0.085), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    identity
+                    price(quote, change: change)
                 }
-                Mark("ChevronRight", CXIcon.chevron, .faint)
-            }.frame(minHeight: 44).contentShape(Rectangle())
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 7).frame(minHeight: 52).contentShape(Rectangle())
         }.cxID("stock." + stock.id)
+    }
+
+    private var identity: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Text(stock.name).cx(15, .medium).foregroundStyle(Color.ink).lineLimit(2)
+                if stock.isETF { StatusTag(text: "ETF") }
+            }
+            Text(stock.market + " " + stock.code).cx(11).monospacedDigit().foregroundStyle(Color.muted)
+        }
+    }
+
+    @ViewBuilder private func price(_ quote: Quote?, change: Double?) -> some View {
+        HStack(spacing: 6) {
+            if app.isLocked {
+                Text("••••").cx(14).foregroundStyle(Color.muted).accessibilityLabel("金额已隐藏")
+            } else if let quote {
+                Text(Figures.price(quote.last, minimum: stock.isETF ? 3 : 2)).cx(14, .medium)
+                    .monospacedDigit().contentTransition(.numericText()).foregroundStyle(Color.ink)
+                if !app.prefs.hideChanges {
+                    StatusTag(text: Figures.percent(change), tint: .market(change), background: .marketBackground(change),
+                              icon: change.map { $0 > 0 ? "arrow.up.right" : $0 < 0 ? "arrow.down.right" : "minus" })
+                        .monospacedDigit().contentTransition(.numericText())
+                }
+            } else {
+                Text("暂无行情 · —").cx(12).foregroundStyle(Color.muted)
+            }
+        }
     }
 }
 

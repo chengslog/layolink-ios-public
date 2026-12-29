@@ -89,6 +89,8 @@ struct TaskPage: View {
     @State var clippedSection = false
     @State var expansion: TaskExpansion?
     @State var closingGroups: [TaskBucket]?
+    @State private var completing: [TaskBucket]?
+    @State private var completionEvent: UUID?
     @State var measuredID: String?
     var visibleExpansion: TaskExpansion? {
         guard editing, !closingCard, expansion?.id == app.taskDraft?.id else { return nil }
@@ -128,8 +130,8 @@ struct TaskPage: View {
             ScrollViewReader { proxy in
                 Group {
                     if embeddedHome {
-                        TodayView(openRow: openRow, quickSchedule: quickSchedule, clippedSection: clippedSection,
-                                  expansion: visibleExpansion, closingGroups: closingGroups)
+                        TodayView(complete: complete, openRow: openRow, quickSchedule: quickSchedule, clippedSection: clippedSection,
+                                  expansion: visibleExpansion, closingGroups: closingGroups ?? completing)
                     } else {
                         listPage(proxy)
                     }
@@ -161,6 +163,15 @@ struct TaskPage: View {
                 if let panel { board(panel).zIndex(3) }
             }
         }
+        .task(id: completionEvent) {
+            guard let event = completionEvent else { return }
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            guard event == completionEvent else { return }
+            withAnimation(reduceCardMotion ? nil : LayoMotion.containerLayout) { completing = nil }
+        }
+        .onChange(of: active) { _, _ in clearCompletion() }
+        .onChange(of: pick) { _, _ in clearCompletion() }
+        .onChange(of: filter) { _, _ in clearCompletion() }
         .onChange(of: app.folderShortcut, initial: true) { _, request in
             guard active, let request, request.scope == scope else { return }
             app.folderShortcut = nil
@@ -174,6 +185,7 @@ struct TaskPage: View {
             guard active else { return }
             if expansion?.id != id { expansion = nil }
             closingGroups = nil
+            clearCompletion()
             if measuredID != id { measuredID = nil }
             showDetail = false
             closingCard = false
@@ -224,7 +236,7 @@ struct TaskPage: View {
     }
 
     private func listBody(_ reader: ScrollViewProxy, height: CGFloat) -> some View {
-        let groups = closingGroups ?? buckets
+        let groups = closingGroups ?? completing ?? buckets
         let entryHeight = TaskCardLayout.entryHeight(body: bodyHeight, available: height - bottom)
         // Keep real stages and the plan timeline available as drop targets.
         let hasStages = isProject && groups.contains { $0.id != "none" || $0.doneCount > 0 }
@@ -352,13 +364,31 @@ struct TaskPage: View {
             .frame(maxWidth: 148, alignment: .trailing).hitArea()
         }.accessibilityLabel("筛选").accessibilityValue(filterName).cxID("filter")
     }
+    private func folded(_ group: TaskBucket) -> Bool {
+        let closed = group.isFolded(project: isProject, inserting: app.drag?.source == .insert,
+                                    toggled: exposed.contains("fold:" + group.id), revealedTask: revealedTask)
+        return closed && !(showsCompleted(for: group) && exposed.contains("done-open:" + group.id))
+    }
+    private var selectableIDs: Set<String> {
+        var result = Set<String>()
+        for group in buckets where group.isVisible(project: isProject) && !folded(group) {
+            result.formUnion(group.rows.map(\.id))
+            if showsCompleted(for: group) { result.formUnion(group.doneRows.map(\.id)) }
+        }
+        return result
+    }
     private var listControls: some View {
-        HStack {
-            Button("全选") {
-                app.selection = Set(buckets.flatMap { $0.rows.map(\.id) })
-            }.cx(14, .medium).foregroundStyle(Color.sky).hitArea()
-            Spacer()
-            Button("清空选择") { app.selection = [] }.cx(14, .medium).foregroundStyle(Color.muted).hitArea()
+        let ids = selectableIDs
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button("全选当前可见（\(ids.count)）") { app.selection = ids }
+                    .cx(14, .medium).foregroundStyle(Color.action).hitArea()
+                    .accessibilityHint("筛选后未折叠的全部行，含滚出屏幕项")
+                    .cxID("selection.all")
+                Spacer()
+                Button("清空选择") { app.selection = [] }.cx(14, .medium).foregroundStyle(Color.muted).hitArea()
+            }
+            Text("筛选后未折叠的全部行，含滚出屏幕项").cx(11).foregroundStyle(Color.muted).padding(.bottom, 8)
         }
         .padding(.horizontal, 12).frame(minHeight: 38)
         .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
@@ -519,10 +549,7 @@ struct TaskPage: View {
     private func section(_ group: TaskBucket, index: Int, first: Bool, currentStage: Int?, entryHeight: CGFloat) -> some View {
         let projectGroup = isProject
         let showingDone = showsCompleted(for: group)
-        let baseCollapsed = group.isFolded(
-            project: projectGroup, inserting: app.drag?.source == .insert,
-            toggled: exposed.contains("fold:" + group.id), revealedTask: revealedTask)
-        let collapsed = baseCollapsed && !(showingDone && exposed.contains("done-open:" + group.id))
+        let collapsed = folded(group)
         let editingID = app.taskDraft?.id
         let visibleDone = showingDone ? group.doneRows : []
         let hasVisibleRows = !group.rows.isEmpty || !visibleDone.isEmpty
@@ -682,7 +709,7 @@ struct TaskPage: View {
                 app.isSelecting = true
                 app.selection.toggleValue(row.id)
             },
-            planLabel: bucket.period?.rowLabel(for: row)
+            planLabel: bucket.period?.rowLabel(for: row), onComplete: complete
         ).overlay(alignment: .bottom) {
             if showDivider {
                 Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
@@ -692,6 +719,19 @@ struct TaskPage: View {
                 // Completed rows cannot be dragged, but the editor still needs their return position.
                 if active && row.done { Color.clear.targetFrame("todo:" + row.id) }
             }
+    }
+    // Commit immediately. Only the positions stay frozen while a sequence of taps is in progress.
+    private func complete(_ row: TodoItem) {
+        guard active, let current = book.task(row.id) else { return }
+        let snapshot = completing ?? (embeddedHome ? book.todayPreview(on: app.day) : buckets)
+        if app.perform(current.done ? "已恢复待办" : "已移入日志", { $0.toggle(current.id, now: app.now) }) {
+            completing = snapshot
+            completionEvent = UUID()
+        }
+    }
+    private func clearCompletion() {
+        completionEvent = nil
+        completing = nil
     }
     func openRow(_ item: TodoItem) {
         listHeight = app.hotspots["task.list"]?.height

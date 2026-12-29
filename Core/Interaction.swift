@@ -5,52 +5,49 @@ import Foundation
 #endif
 
 struct DockLayout {
-    static let height: CGFloat = 58
-    static let systemTabHeight: CGFloat = 62
+    static let height: CGFloat = 48
+    static let narrowOrbHeight: CGFloat = 46
+    static let systemTabHeight: CGFloat = 50
     static let sideInset: CGFloat = 16
-    static let actionSpace = height + 10
+    static let orbSpacing: CGFloat = 8
     static let menuGap: CGFloat = 12
     static let contentGap: CGFloat = 14
-    static let homeGap: CGFloat = 24
+    static let homeGap: CGFloat = 26
 
     let bottom: CGFloat
     let editorBottom: CGFloat
-    let systemTabs: Bool
     let homeHeight: CGFloat
 
-    init(safeArea: CGFloat, keyboard: Bool, assistant: Bool, systemTabs: Bool) {
-        self.systemTabs = systemTabs
+    init(safeArea: CGFloat, keyboard: Bool, assistant: Bool) {
         editorBottom = Self.editorInset(safeArea: safeArea, keyboard: keyboard)
         bottom = assistant ? editorBottom : Self.bottomInset(safeArea: safeArea, keyboard: keyboard)
-        homeHeight = systemTabs && !assistant ? Self.systemTabHeight : Self.height
+        homeHeight = assistant ? Self.height : Self.systemTabHeight
     }
 
-    // The tab bar draws its own outer margins. Extend only its drawing surface
-    // to the window edge. Its parent keeps touches inside the navigation slot.
-    func systemBarFrame(in slot: CGRect) -> CGRect {
-        CGRect(x: slot.minX - Self.sideInset, y: slot.minY,
-               width: slot.width + 2 * Self.sideInset, height: slot.height + bottom)
+    static func orbDiameter(for width: CGFloat) -> CGFloat {
+        width <= 360 ? narrowOrbHeight : height
     }
 
-    // The floating controls are positioned from the physical bottom of the window.
-    // With a 34 pt inset the glass ends 21 pt above the edge, leaving ~8 pt above
-    // the indicator. Keep the full clearance for smaller gesture areas, and never
-    // let more than 13 pt of a 58 pt control extend beyond a larger safe area.
+    static func horizontalInset(for width: CGFloat) -> CGFloat {
+        width >= 430 ? 20 : sideInset
+    }
+
+    // Keep the floating 3-Tab glass capsule and dual orbs comfortably clear of the Home Indicator.
     static func bottomInset(safeArea: CGFloat, keyboard: Bool) -> CGFloat {
-        keyboard ? 6 : max(12, min(21, safeArea), safeArea - 13)
+        keyboard ? 6 : max(12, safeArea - 2)
     }
     static func editorInset(safeArea: CGFloat, keyboard: Bool) -> CGFloat {
         keyboard ? 6 : max(12, safeArea + 6)
     }
     static func contentInset(bottom: CGFloat, home: Bool = false) -> CGFloat {
-        bottom + height + (home ? homeGap : contentGap)
+        let base = bottom + height + (home ? homeGap : contentGap)
+        return home ? max(96, base) : base
     }
 
-    // Keep home content behind the glass. Only the end of the scrollable content
-    // needs to clear it. The expanded assistant is a separate, opaque workspace.
-    static func home(bottom: CGFloat, assistant: Bool, barHeight: CGFloat = height) -> (reserved: CGFloat, tail: CGFloat) {
-        let clearance = bottom + barHeight + homeGap
-        return assistant ? (clearance, 0) : (0, clearance)
+    // Keep home content behind the glass with >= 96pt bottom clearance so scrolled rows clear the dock.
+    static func home(bottom: CGFloat, assistant: Bool, barHeight: CGFloat = systemTabHeight) -> (reserved: CGFloat, tail: CGFloat) {
+        let clearance = max(96, bottom + barHeight + homeGap)
+        return assistant ? (bottom + height + homeGap, 0) : (0, clearance)
     }
 
     // On a detail page only the circle covers the scroll view. Keep clearance at
@@ -59,7 +56,7 @@ struct DockLayout {
         -> (reserved: CGFloat, tail: CGFloat)
     {
         if assistant { return (contentInset(bottom: bottom), 0) }
-        if floating { return (0, contentInset(bottom: bottom)) }
+        if floating { return (0, max(96, contentInset(bottom: bottom))) }
         return (0, editing ? 0 : bottom)
     }
 
@@ -86,35 +83,35 @@ enum BackSwipe {
 }
 
 enum PageSpacing {
-    static let groups: CGFloat = 12
+    static let groups: CGFloat = 14
     static let fade: CGFloat = 10
     static let detailCard: CGFloat = 16
 
     // Measure against the usable window width, including when running in a narrow window.
     static let standardMargin: CGFloat = 18
     static func sideMargin(width: CGFloat) -> CGFloat {
-        width >= 390 ? standardMargin : width > 360 ? 16 : 12
+        width >= 430 ? 20 : width >= 390 ? standardMargin : width > 360 ? 16 : 12
     }
-    static let homeInset: CGFloat = 13
+    static let homeInset: CGFloat = 16
 
-    // The unboxed title and mark scroll with the first card and can grow with Dynamic Type.
+    // The unboxed title and frameless network-L mark scroll with the feed (32pt resting -> 26pt compact).
     struct HomeHeading {
-        static let gap: CGFloat = 16
-        static let separation: CGFloat = 16
-        static let contentInset: CGFloat = 9
-        static let corner: CGFloat = 17
+        static let gap: CGFloat = 14
+        static let separation: CGFloat = 14
+        static let contentInset: CGFloat = 16
+        static let corner: CGFloat = 20
         let topInset: CGFloat
         let minimumHeight: CGFloat
         let titleSize: CGFloat
-        let markWidth: CGFloat
-        var markHeight: CGFloat { markWidth * 744 / 671 }
+        let markHeight: CGFloat
+        var markWidth: CGFloat { markHeight * 671 / 744 }
 
         init(viewport: CGSize, largeText: Bool) {
             let compact = viewport.height < 610 || viewport.width <= 360
-            topInset = compact ? 18 : 24
-            minimumHeight = compact ? 50 : 54
+            topInset = compact ? 10 : 14
+            minimumHeight = compact ? 48 : 54
             titleSize = compact ? 28 : 30
-            markWidth = compact ? 36 : largeText ? 40 : 47
+            markHeight = compact ? 28 : largeText ? 30 : 32
         }
     }
 
@@ -544,6 +541,14 @@ extension AppStore {
         if prefs.useBiometrics { return !accessGranted }
         return prefs.privateFigures && !figuresRevealed && !fundsUnlocked
     }
+    func toggleAmountVisibility() {
+        if isLocked {
+            if prefs.useBiometrics { protectedRequest = true } else { revealFigures() }
+        } else {
+            if !prefs.privateFigures { change { $0.privateFigures = true } }
+            lockFunds()
+        }
+    }
     func visibleRecords(_ query: String, section: JournalSection? = nil) -> [Record] {
         workspace.search(query, section: section, maskTrades: isLocked)
     }
@@ -596,17 +601,26 @@ extension AppStore {
         if workspace.local.workInProgress?[key] != nil { update { $0.local.workInProgress?[key] = nil } }
     }
     func notice(_ text: String, duration: Int = 3) {
+        notice(text, durationMs: duration * 1000, clearUndoAction: true)
+    }
+    func notice(_ text: String, durationMs: Int, clearUndoAction: Bool = true) {
         bannerTimer?.cancel()
+        if clearUndoAction {
+            undoLocal = nil
+            undoBoundary = nil
+            undoTitle = nil
+            clearUndo()
+        }
         toast = text
         bannerTimer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(durationMs)) } catch { return }
             self?.toast = nil
             self?.undoLocal = nil
             self?.undoBoundary = nil
             self?.undoTitle = nil
         }
     }
-    @discardableResult func perform(_ label: String, _ body: (inout Workspace) throws -> Void) -> Bool {
+    @discardableResult func perform(_ label: String, undoMs: Int = LayoUndoDuration.standardActionMs, _ body: (inout Workspace) throws -> Void) -> Bool {
         let old = workspace.local
         guard
             update({ w in
@@ -618,7 +632,7 @@ extension AppStore {
             undoLocal = old
             undoBoundary = workspace.local
             undoTitle = label
-            notice(label, duration: 5)
+            notice(label, durationMs: undoMs, clearUndoAction: false)
         }
         return true
     }
@@ -864,7 +878,7 @@ extension AppStore {
 
     // Only a deliberate close of the task card commits. Navigation and interruptions
     // keep their draft policy. Do not unmount the card when validation or writing fails.
-    func commitTaskCard(in scope: TaskScope) -> Bool {
+    func commitTaskCard(in scope: TaskScope, tapOutside: Bool = false) -> Bool {
         guard let draft = taskDraft else { return false }
         let original = draft.existing ? workspace.draft(for: draft.id) : nil
         switch draft.cardAction(comparedTo: original) {
@@ -883,7 +897,8 @@ extension AppStore {
         } else { label = draft.existing ? "待办已更新" : "已添加待办" }
         let key = draft.existing ? "edit:" + draft.id : "new:" + scope.key
         let stored = unpack(TaskDraft.self, key: key)
-        return perform(label) { w in
+        let undoDuration = tapOutside ? LayoUndoDuration.inlineTaskTapOutsideSaveMs : LayoUndoDuration.standardActionMs
+        return perform(label, undoMs: undoDuration) { w in
             try w.save(draft, scope: draft.insertionScope(from: scope), on: day, now: now)
             if stored?.id == draft.id { w.local.workInProgress?[key] = nil }
         }
@@ -1113,15 +1128,16 @@ struct VoiceMeter {
 
 enum VoiceHold {
     static let delay = Duration.milliseconds(360)
+    static let moveLimit: CGFloat = 12
     static let gap: CGFloat = 13
     static let minimumWidth: CGFloat = 166
     static let minimumHeight: CGFloat = 39
 
     static func moved(_ translation: CGSize) -> Bool {
-        hypot(translation.width, translation.height) > 10
+        hypot(translation.width, translation.height) > moveLimit
     }
     static func cancelling(_ translation: CGSize) -> Bool {
-        translation.height < -54
+        translation.height < -56
     }
     static func clock(_ seconds: Int) -> String {
         let t = max(0, seconds)

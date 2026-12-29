@@ -125,6 +125,8 @@ struct InvestmentReturn {
     let values: [Double]
     let days: [String]
     let note: String
+    // The same RMB numerator used by the rate. An external rate alone cannot provide this amount.
+    var amount: Double?
     static func missing(_ note: String) -> Self { Self(values: [], days: [], note: note) }
 }
 
@@ -189,6 +191,7 @@ extension Workspace {
         }
         guard !holdings.isEmpty else { return .missing("本期没有持仓或成交") }
         var values = [Double](), days = [String]()
+        var amount: Double?
         var basis = 0.0, proceeds = 0.0, gaps = 0
         for date in dates.sorted() {
             guard let stamp = DayBoundary.stamp(date) else { return .missing("请核对行情日期") }
@@ -237,11 +240,12 @@ extension Workspace {
             guard value.isFinite, abs(value) < 1e10 else { return .missing("请核对成交金额") }
             days.append(date)
             values.append(value)
+            amount = market + proceeds - basis
         }
         guard !values.isEmpty else { return .missing("缺少期初市值或买入成本") }
         let note = "截至 \(end)，仅计证券持仓，含费用，不含分红和出入金"
         let prior = openingDates.isEmpty ? "" : "。期初沿用 " + openingDates.sorted().joined(separator: "、") + " 收盘价"
         let coverage = gaps > 0 ? "。已跳过 \(gaps) 个估值不完整的日期" : ""
-        return .init(values: values, days: days, note: (values.count < 2 ? "仅有一个完整估值点" : note) + prior + coverage)
+        return .init(values: values, days: days, note: (values.count < 2 ? "仅有一个完整估值点" : note) + prior + coverage, amount: amount)
     }
 }

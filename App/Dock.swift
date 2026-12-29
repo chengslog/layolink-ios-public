@@ -3,200 +3,14 @@ import Combine
 import SwiftUI
 import UIKit
 
-extension DockLayout {
-    static var hasSystemGlass: Bool {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) { return true }
-        #endif
-        return false
-    }
-}
-
-private extension AppTab {
-    var dockIcon: String {
-        switch self {
-        case .today: return "sun"
-        case .tasks: return "yes"
-        case .journal: return "chart"
-        }
-    }
-}
-
-// One weak connection per window. A page can change without recreating the bar,
-// and the bar can disappear while the previous page stays alive for Back.
-@MainActor
-final class HomeDockEdge {
-    private weak var interaction: (any UIInteraction)?
-    weak var scrollView: UIScrollView? {
-        didSet {
-            #if compiler(>=6.2)
-                if #available(iOS 26.0, *), oldValue !== scrollView {
-                    (interaction as? UIScrollEdgeElementContainerInteraction)?.scrollView = scrollView
-                }
-            #endif
-        }
-    }
-
-    func install(on host: UIView) {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                if interaction?.view === host { return }
-                if let interaction { interaction.view?.removeInteraction(interaction) }
-                let edge = UIScrollEdgeElementContainerInteraction()
-                edge.edge = .bottom
-                edge.scrollView = scrollView
-                host.addInteraction(edge)
-                interaction = edge
-            }
-        #endif
-    }
-
-    func remove(from host: UIView) {
-        guard let installed = interaction, installed.view === host else { return }
-        host.removeInteraction(installed)
-        interaction = nil
-    }
-}
-
-private struct HomeDockEdgeKey: EnvironmentKey { static let defaultValue: HomeDockEdge? = nil }
-extension EnvironmentValues {
-    var homeDockEdge: HomeDockEdge? {
-        get { self[HomeDockEdgeKey.self] }
-        set { self[HomeDockEdgeKey.self] = newValue }
-    }
-}
-
-// Placed inside the feed, not on top of it. Use only the nearest scroll ancestor.
-struct HomeScrollSource: UIViewRepresentable {
-    @Environment(\.homeDockEdge) private var edge
-
-    final class Source: UIView {
-        weak var edge: HomeDockEdge?
-        private weak var owner: UIScrollView?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil { detach() } else { attach() }
-        }
-
-        func attach() {
-            guard window != nil else { return }
-            var ancestor = superview
-            while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
-            guard let list = ancestor as? UIScrollView, let edge, owner !== list else { return }
-            owner = list
-            edge.scrollView = list
-        }
-
-        func detach() {
-            if edge?.scrollView === owner { edge?.scrollView = nil }
-            owner = nil
-        }
-    }
-
-    func makeUIView(context: Context) -> Source {
-        let source = Source(frame: .zero)
-        source.isUserInteractionEnabled = false
-        source.edge = edge
-        return source
-    }
-    func updateUIView(_ source: Source, context: Context) {
-        if source.edge !== edge {
-            source.detach()
-            source.edge = edge
-        }
-        source.attach()
-    }
-    static func dismantleUIView(_ source: Source, coordinator: ()) { source.detach() }
-}
-
-// Keep the three destinations in one system tab bar. The adjacent add button
-// is an action with its own drag and hold gestures, never a fourth destination.
-private struct SystemHomeTabs: UIViewRepresentable {
-    @Environment(\.homeDockEdge) private var edge
-    let dock: DockLayout
-    let selection: AppTab
-    let tint: Color
-    let ink: Color
-    let onSelect: @MainActor (AppTab) -> AppTab
-
-    final class Host: UIView, UITabBarDelegate {
-        let bar = UITabBar(frame: .zero)
-        var dock: DockLayout?
-        weak var edge: HomeDockEdge?
-        var onSelect: (@MainActor (AppTab) -> AppTab)?
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            if let dock { bar.frame = dock.systemBarFrame(in: bounds) }
-        }
-
-        func show(_ tab: AppTab) {
-            guard let index = AppTab.allCases.firstIndex(of: tab),
-                  let items = bar.items, items.indices.contains(index),
-                  bar.selectedItem !== items[index] else { return }
-            bar.selectedItem = items[index]
-        }
-
-        func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-            guard let onSelect, AppTab.allCases.indices.contains(item.tag) else { return }
-            // A protected investment page may still be awaiting authentication.
-            // Keep the indicator on the actual page even after a rejected tap.
-            show(onSelect(AppTab.allCases[item.tag]))
-        }
-    }
-
-    func makeUIView(context: Context) -> Host {
-        let host = Host(frame: .zero)
-        let bar = host.bar
-        bar.items = AppTab.allCases.enumerated().map { index, tab in
-            let image = UIImage(named: "cx-" + tab.dockIcon) ?? UIImage(systemName: tab.symbol)
-            let item = UITabBarItem(title: tab.rawValue, image: image?.withRenderingMode(.alwaysTemplate), tag: index)
-            item.accessibilityIdentifier = "tab." + tab.testID
-            return item
-        }
-        bar.delegate = host
-        host.addSubview(bar)
-        return host
-    }
-
-    func updateUIView(_ host: Host, context: Context) {
-        host.onSelect = onSelect
-        if host.edge !== edge {
-            host.edge?.remove(from: host)
-            host.edge = edge
-            edge?.install(on: host)
-        }
-        if host.dock?.bottom != dock.bottom {
-            host.dock = dock
-            host.setNeedsLayout()
-        }
-        let accent = UIColor(tint), label = UIColor(ink)
-        if host.bar.tintColor != accent { host.bar.tintColor = accent }
-        if host.bar.unselectedItemTintColor != label { host.bar.unselectedItemTintColor = label }
-        host.show(selection)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Host, context: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite else { return nil }
-        return CGSize(width: width, height: dock.homeHeight)
-    }
-
-    static func dismantleUIView(_ host: Host, coordinator: ()) {
-        host.edge?.remove(from: host)
-        host.bar.delegate = nil
-        host.onSelect = nil
-    }
-}
-
-private struct DockGlassGroup<Content: View>: View {
+struct DockGlassGroup<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @ViewBuilder var body: some View {
         #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                // Keep the navigation capsule and the round add button separate.
-                GlassEffectContainer(spacing: 0) { content() }
+                // Keep the 3-Tab floating capsule and dual circular orbs inside one GlassEffectContainer.
+                GlassEffectContainer(spacing: DockLayout.orbSpacing) { content() }
             } else {
                 content()
             }
@@ -210,26 +24,30 @@ private struct ComposerGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius:26,style:.continuous)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         Group {
             if opaque {
-                content.background(Color(uiColor:.secondarySystemBackground),in:shape)
+                content.background(Color.surfaceCardSolid, in: shape)
             } else {
                 #if compiler(>=6.2)
                 if #available(iOS 26.0, *) {
-                    content.glassEffect(.regular,in:shape)
+                    content.glassEffect(.regular.interactive(), in: shape)
                 } else {
-                    content.background(.ultraThinMaterial,in:shape)
+                    content.background(.ultraThinMaterial, in: shape)
                 }
                 #else
-                content.background(.ultraThinMaterial,in:shape)
+                content.background(.ultraThinMaterial, in: shape)
                 #endif
             }
         }.overlay {
-            shape.strokeBorder(LinearGradient(colors:[
-                .white.opacity(scheme == .dark ? 0.32 : 0.9),
-                .primary.opacity(opaque ? 0.22 : 0.11)
-            ],startPoint:.top,endPoint:.bottom),lineWidth:0.7).allowsHitTesting(false)
+            if opaque {
+                shape.stroke(Color.borderInput, lineWidth: 1).allowsHitTesting(false)
+            } else {
+                shape.strokeBorder(LinearGradient(colors: [
+                    .white.opacity(scheme == .dark ? 0.32 : 0.9),
+                    .primary.opacity(0.11),
+                ], startPoint: .top, endPoint: .bottom), lineWidth: 0.7).allowsHitTesting(false)
+            }
         }
     }
 }
@@ -275,14 +93,19 @@ struct ActionDock: View {
     }
     @State private var authorizing = false
     @State private var showHistory = false
+    @State private var confirmClearHistory = false
     @State private var verifying = false
     @State private var unlockAttempt: UUID?
     @State private var voiceReport = ""
     @FocusState private var typing: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    private var orbDiameter: CGFloat { DockLayout.orbDiameter(for: viewportWidth) }
+    private var sideInset: CGFloat { DockLayout.horizontalInset(for: viewportWidth) }
     var left: Bool { app.workspace.local.leftHanded }
     var typingNow: Bool { app.voicePhase == .typing }
     var body: some View {
-        VStack(alignment:left ? .leading : .trailing,spacing:0) {
+        VStack(alignment: left ? .leading : .trailing, spacing: 0) {
             if typingNow {
                 conversation
                     .task {
@@ -291,42 +114,40 @@ struct ActionDock: View {
                     }
                     .accessibilityHidden(continuous).allowsHitTesting(!continuous)
                     .overlay { if continuous { livePanel } }
-                    .background(Color(uiColor:.systemBackground).ignoresSafeArea())
-                    .padding(.horizontal,-DockLayout.sideInset)
+                    .background { Horizon(tab: app.tab, detail: true) }
+                    .padding(.horizontal, -sideInset)
             } else {
+                // Zero-shrink stable floating Liquid Glass 3-Tab capsule + solid sparkles AI orb + prominent + orb.
                 DockGlassGroup {
-                    ZStack(alignment: left ? .bottomLeading : .bottomTrailing) {
+                    HStack(spacing: DockLayout.orbSpacing) {
+                        if left {
+                            orbPair
+                        }
                         if app.drag?.source == .insert {
-                            HStack {
-                                if left { Spacer(minLength: 0) }
-                                HStack(spacing: 5) {
-                                    Mark("bag", 18)
-                                    Text("收件箱").cx(14, .semibold).foregroundStyle(Color.action)
-                                }
-                                .padding(.horizontal, 15).frame(height: 48).glassBar().targetFrame("inboxDrop")
-                                if !left { Spacer(minLength: 0) }
+                            HStack(spacing: 5) {
+                                Mark("bag", 17)
+                                Text("收件箱").cx(13.5, .semibold, capped: true).foregroundStyle(Color.action)
                             }
+                            .padding(.horizontal, 15)
+                            .frame(height: orbDiameter)
+                            .glassBar()
+                            .targetFrame("inboxDrop")
+                            .frame(maxWidth: .infinity, alignment: left ? .trailing : .leading)
                         } else if !app.assistantReservesSpace && app.isRoot {
-                            tabs.padding(left ? .leading : .trailing, DockLayout.actionSpace + DockLayout.height + 8)
+                            threeTabGlassCapsule
                                 .opacity(app.showMenu ? 0.55 : 1)
-                                .allowsHitTesting(!app.showMenu).accessibilityHidden(app.showMenu)
+                                .allowsHitTesting(!app.showMenu)
+                                .accessibilityHidden(app.showMenu)
                                 .transition(.opacity)
                         } else {
-                            Color.clear.frame(height: 1).allowsHitTesting(false)
+                            Spacer(minLength: 0)
                         }
-                        HStack(spacing:8) {
-                            if left { plusButton.targetFrame("dock.plus") }
-                            if app.drag == nil {
-                                Button {
-                                    if !verifySharedChat() { activateKeyboard() }
-                                } label: {
-                                    actionCircle("Sparkles")
-                                }.buttonStyle(.plain).accessibilityLabel("打开助手").cxID("assistant.open")
-                            }
-                            if !left { plusButton.targetFrame("dock.plus") }
+                        if !left {
+                            orbPair
                         }
-                    }.frame(maxWidth: .infinity)
-                        .frame(height: app.isRoot ? dock.homeHeight : DockLayout.height, alignment: .bottom)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: app.isRoot ? dock.homeHeight : orbDiameter, alignment: .center)
                 }
             }
         }
@@ -372,49 +193,98 @@ struct ActionDock: View {
             }
         }
     }
-    @ViewBuilder private var tabs: some View {
-        if dock.systemTabs {
-            SystemHomeTabs(dock: dock, selection: app.tab, tint: .action, ink: .ink) { target in
-                guard app.isRoot, !app.showMenu, !app.assistantOpen, app.drag == nil else { return app.tab }
-                app.switchTab(target)
-                return app.tab
+    @ViewBuilder private var orbPair: some View {
+        HStack(spacing: DockLayout.orbSpacing) {
+            if left { plusButton.targetFrame("dock.plus") }
+            if app.drag == nil {
+                Button {
+                    if !verifySharedChat() { activateKeyboard() }
+                } label: {
+                    starlightAiOrb
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("星光 AI 助手")
+                .accessibilityShowsLargeContentViewer { Label("助手", systemImage: "sparkles") }
+                .targetFrame("dock.ai")
+                .cxID("assistant.open")
             }
-            .frame(maxWidth: .infinity).frame(height: dock.homeHeight)
-        } else {
-            compatibilityTabs
+            if !left { plusButton.targetFrame("dock.plus") }
         }
     }
-    private var compatibilityTabs: some View {
-        HStack(spacing: 0) {
+
+    private var threeTabGlassCapsule: some View {
+        let activeFg: Color = reduceTransparency ? .action : .dockIconActive
+        let idleFg: Color = reduceTransparency ? .inkSecondary : .dockIcon
+        let lensFill: Color = reduceTransparency ? .surfaceTint : .dockActiveHalo
+        return HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
                 let selected = app.tab == tab
                 Button {
+                    guard app.isRoot, !app.showMenu, !app.assistantOpen, app.drag == nil else { return }
                     app.switchTab(tab)
                 } label: {
                     VStack(spacing: 2) {
-                        Mark(tab.dockIcon, 23, selected ? .sky : .ink)
-                        Text(tab.rawValue).cx(11, selected ? .medium : .regular).foregroundStyle(
-                            selected ? Color.sky : Color.ink)
-                    }.frame(maxWidth: .infinity, minHeight: 50)
-                        .background {
-                            if selected {
-                                Capsule().fill(Color.ink.opacity(0.075))
-                                    .matchedGeometryEffect(id: "selection", in: selectionMotion)
-                            }
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? activeFg : idleFg)
+                        Text(tab.rawValue)
+                            .cx(11, selected ? .semibold : .medium, capped: true)
+                            .foregroundStyle(selected ? activeFg : idleFg)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background {
+                        if selected {
+                            Capsule()
+                                .fill(lensFill)
+                                .overlay {
+                                    if reduceTransparency {
+                                        Capsule().stroke(Color.action, lineWidth: 1)
+                                    } else {
+                                        Capsule().stroke(Color.white.opacity(colorScheme == .dark ? 0.34 : 0.92), lineWidth: 0.7)
+                                    }
+                                }
+                                .matchedGeometryEffect(id: "selection", in: selectionMotion)
                         }
-                        .contentShape(Capsule())
-                }.cxID("tab." + tab.testID).accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityShowsLargeContentViewer { Label(tab.rawValue, systemImage: tab.symbol) }
+                .cxID("tab." + tab.testID)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-        }.padding(4).dockGlass(in: Capsule())
-            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: app.tab)
+        }
+        .padding(3)
+        .frame(maxWidth: .infinity).frame(height: dock.homeHeight)
+        .dockGlass(in: Capsule())
+        .chromeIdentity("bottomChrome", in: selectionMotion)
+        .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.tabLens, value: app.tab)
     }
-    private func actionCircle(_ icon: String) -> some View {
-        Mark(icon,26,.action)
-            .frame(width:DockLayout.height,height:DockLayout.height)
-            .dockGlass(in:Circle()).contentShape(Circle())
+
+    // Solid full SF Symbols `sparkles` multi-star cluster (19-20pt, WCAG AA >= 4.5:1 across all presets & modes).
+    private var starlightAiOrb: some View {
+        Image(systemName: "sparkles")
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(Color.starlightAiOrbFg(reduceTransparency: reduceTransparency))
+            .frame(width: orbDiameter, height: orbDiameter)
+            .dockGlass(in: Circle())
+            .chromeIdentity("aiOrb", in: selectionMotion)
+            .contentShape(Circle())
     }
+
+    private var plusOrbGraphic: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(Color.btnStrongFg)
+            .frame(width: orbDiameter, height: orbDiameter)
+            .dockGlass(in: Circle(), prominent: true)
+            .chromeIdentity("fabOrb", in: selectionMotion)
+            .contentShape(Circle())
+    }
+
     private var plusButton: some View {
-        actionCircle("plus")
+        plusOrbGraphic
             .opacity(app.drag?.source == .insert ? 0.32 : 1)
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -433,6 +303,7 @@ struct ActionDock: View {
             .accessibilityAction(named:"单次听写") {
                 if !verifySharedChat() { activateKeyboard(); beginSpeech() }
             }
+            .accessibilityShowsLargeContentViewer { Label("添加", systemImage: "plus") }
             .cxID("add")
     }
     private func addItem() {
@@ -489,10 +360,12 @@ struct ActionDock: View {
             }
         }
         if app.showMenu || app.assistantBusy { return }
-        if !moved && VoiceHold.moved(data.translation) {
+        let canInsert = (app.activeScope != nil && app.activeScope != .list(.logbook)) || (app.isRoot && app.tab != .journal)
+        let threshold = canInsert ? VoiceHold.moveLimit : 20
+        if !moved && hypot(data.translation.width, data.translation.height) > threshold {
             waiting?.cancel()
             moved = true
-            if app.activeScope != nil || (app.isRoot && app.tab != .journal) {
+            if canInsert {
                 app.lift(.insert, label: "新建待办事项", at: data.startLocation)
             }
         }
@@ -624,12 +497,12 @@ struct ActionDock: View {
         muted = false
         typing = true
     }
-    private var voiceBlue: Color { Color(cx: 0x3666EF) }
+    private var composerGemColor: Color { Color.btnStrongBg }
     private func control(_ symbol:String, _ label:String, blue:Bool = false, action:@escaping () -> Void) -> some View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:18,weight:.medium))
-                .foregroundStyle(blue ? Color.white : Color.primary)
-                .frame(width:36,height:36).background(blue ? voiceBlue : Color.clear,in:Circle())
+                .foregroundStyle(blue ? Color.btnStrongFg : Color.ink)
+                .frame(width:36,height:36).background(blue ? composerGemColor : Color.clear,in:Circle())
                 .frame(width:44,height:44).contentShape(Rectangle())
         }.accessibilityLabel(label)
     }
@@ -676,13 +549,16 @@ struct ActionDock: View {
     private var livePanel: some View {
         VStack(spacing:22) {
             Spacer()
+            Text(app.studioOptions.provider == .local ? "本机听写 · 仅在本机整理" :
+                 "连续听写 · 停顿后发送至 " + (app.studioOptions.provider == .plan ? "ChatGPT" : "兼容接口"))
+                .cx(13, .medium).foregroundStyle(Color.inkSecondary).multilineTextAlignment(.center)
             TimelineView(.animation(minimumInterval:1/30,paused:reduceMotion || muted)) { tick in
                 let phase = reduceMotion || muted ? 0 : sin(tick.date.timeIntervalSinceReferenceDate * 2)
-                let level = voice.meter?.levels.last ?? 0
-                Circle().fill(LinearGradient(colors:[voiceBlue,voiceBlue.opacity(0.64),.white,voiceBlue.opacity(0.32)],
+                let level = reduceMotion ? 0 : voice.meter?.levels.last ?? 0
+                Circle().fill(LinearGradient(colors:[composerGemColor,composerGemColor.opacity(0.64),.white,composerGemColor.opacity(0.32)],
                     startPoint:.topLeading,endPoint:.bottomTrailing))
                     .frame(width:188,height:188).scaleEffect(CGFloat(1 + phase * 0.05 + level * 0.13))
-                    .saturation(muted ? 0 : 1).shadow(color:voiceBlue.opacity(0.18),radius:24)
+                    .saturation(muted ? 0 : 1).shadow(color:composerGemColor.opacity(0.18),radius:24)
             }
             Text(muted ? "已静音" : app.assistantBusy ? app.studioProgress : voice.transcript.nonempty ?? app.assistantReply?.reply ?? "正在听…")
                 .lineLimit(5).multilineTextAlignment(.center).padding(.horizontal)
@@ -691,7 +567,7 @@ struct ActionDock: View {
                 if app.assistantBusy {
                     Button("停止") { app.stopStudio("已停止，输入已保留。"); leaveLive() }
                 }
-                Button("切换文字") { leaveLive() }.padding().frame(maxWidth:.infinity).background(.thinMaterial,in:Capsule())
+                Button("切换文字") { leaveLive() }.padding().frame(maxWidth:.infinity).toolbarGlass(in: Capsule(), clear: true)
                 control(muted ? "mic.slash" : "mic",muted ? "恢复" : "静音") {
                     muted.toggle()
                     if muted { app.assistantInput += voice.transcript; abandonResult() }
@@ -700,24 +576,67 @@ struct ActionDock: View {
                 }.disabled(app.assistantBusy)
                 control("xmark","返回聊天") { leaveLive() }.cxID("speech.close")
             }.padding()
-        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(uiColor:.systemBackground))
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background { Horizon(tab: app.tab, detail: true) }
     }
     private var historyToggle: some View {
-        IconTap("History", "会话记录", size: 19, color: showHistory ? .sky : .muted) {
+        Button {
             abandonResult()
             typing = false
             attachments = false
             showHistory.toggle()
-        }.cxID("assistant.history")
+        } label: {
+            Mark("History", 17, showHistory ? .action : .ink)
+                .frame(width: 34, height: 34)
+                .toolbarGlass(in: Circle())
+                .frame(width: 44, height: 44, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("会话记录")
+        .cxID("assistant.history")
     }
     @ViewBuilder private var conversation: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                control("chevron.left","返回") { interruptSpeech(); app.hideAssistant() }.cxID("assistant.close")
-                Text("叠应").cx(17,.semibold)
-                Spacer(minLength:0)
-                historyToggle.disabled(importing || recording || app.assistantBusy)
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                VStack(spacing: 1) {
+                    Text("叠应").cx(16, .semibold, capped: true).foregroundStyle(Color.ink)
+                    if app.studioOptions.provider == .plan {
+                        Text("ChatGPT 套餐").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
+                    } else if app.studioOptions.provider == .compatible && !app.prefs.endpoint.isEmpty {
+                        Text("兼容接口").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
+                    } else {
+                        Text("本机整理").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+
+                HStack(spacing: 8) {
+                    Button {
+                        interruptSpeech()
+                        app.hideAssistant()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Mark("left", 14, .action)
+                            Text("返回").cx(13.5, .medium, capped: true).foregroundStyle(Color.action)
+                        }
+                        .padding(.leading, 8).padding(.trailing, 11)
+                        .frame(minHeight: 34)
+                        .toolbarGlass(in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("返回")
+                    .cxID("assistant.close")
+
+                    Spacer(minLength: 4)
+                    historyToggle.disabled(importing || recording || app.assistantBusy)
+                }
+                .padding(.horizontal, 14)
             }
+            .frame(minHeight: 48)
+            .background { TopBarSurface() }
+
+            VStack(alignment: .leading, spacing: 7) {
             if !voiceReport.isEmpty {
                 HStack(spacing: 8) {
                     Text(voiceReport).cx(13).foregroundStyle(Color.muted).flexStart()
@@ -749,15 +668,14 @@ struct ActionDock: View {
                 }.padding(.vertical,12)
                 Spacer()
             } else if showHistory {
-                if !app.assistantSession.isEmpty {
+                if !app.assistantSession.isEmpty || !app.studio.cards.isEmpty {
                     HStack {
                         Text("会话记录 · \(app.assistantSession.count)").cx(12, .medium).monospacedDigit()
                             .foregroundStyle(Color.muted)
                         Spacer()
                         Button("清空会话") {
-                            app.clearStudio()
-                            showHistory = false
-                        }.cx(12, .medium).foregroundStyle(Color.danger).hitArea(56, 30)
+                            confirmClearHistory = true
+                        }.cx(12.5, .medium).foregroundStyle(Color.danger).hitArea(64, 44).cxID("assistant.history.clear")
                     }.padding(.bottom, 2)
                 }
                 ScrollView {
@@ -803,8 +721,20 @@ struct ActionDock: View {
                 }
             }
             assistantEntry.disabled(importing)
-        }.padding(.horizontal, 14).padding(.vertical, 6)
-            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert("清除本机的助手会话与草稿？", isPresented: $confirmClearHistory) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) {
+                app.clearStudio()
+                showHistory = false
+            }
+        } message: {
+            Text("清除后无法恢复当前设备上的助手对话、暂存草稿与使用记录，已保存的待办和投资记录不受影响。")
+        }
             .sheet(isPresented:Binding(get:{ referencePrompt != nil },set:{ if !$0 { referencePrompt = nil } })) {
                 NavigationStack {
                     ScrollView { Text(referencePrompt ?? "").textSelection(.enabled).padding() }

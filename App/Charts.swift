@@ -14,6 +14,14 @@ enum Figures {
         if abs(value) < pow(10.0, -Double(n)) * 0.5 { return amount }
         return (value < 0 ? "−" : signed ? "+" : "") + amount
     }
+    static func price(_ value: Double?, minimum: Int = 2) -> String {
+        guard let value, value.isFinite else { return "—" }
+        var text = digits(value, 6)
+        while text.last == "0", (text.split(separator: ".").last?.count ?? 0) > minimum {
+            text.removeLast()
+        }
+        return text
+    }
     static func units(_ value: Double?) -> String {
         guard let value else { return "—" }
         return digits(value, value.rounded() == value ? 0 : 4)
@@ -87,6 +95,7 @@ enum PrototypeLines {
 
 struct PeriodSeries {
     var note: String?
+    var amount: Double?
     var supplied = false
     func title(_ window: ReturnWindow) -> String {
         window.rawValue + (supplied ? "收益率 · 外部来源" : "持仓参考收益率")
@@ -97,7 +106,7 @@ struct PeriodSeries {
     let illustration: Bool
     var rate: Double? { Figures.rate(rateText) }
     var color: Color {
-        if let rate { return rate > 0 ? Color(cx: 0xdb394b) : rate < 0 ? Color(cx: 0x2565d9) : Color(cx: 0x828995) }
+        if let rate { return rate > 0 ? .chartUp : rate < 0 ? .chartDown : .chartFlat }
         return Color.fog
     }
     init(_ w: Workspace, period index: Int, today: DayBoundary, mini: Bool = false) {
@@ -114,6 +123,7 @@ struct PeriodSeries {
             if let value = result.values.last {
                 rateText = Figures.digits(value, signed: true, grouped: false) + "%"
                 data = result.values
+                amount = result.amount
                 note = result.note
                 let count = min(4, result.days.count)
                 let span = max(1, count - 1)
@@ -248,26 +258,6 @@ struct TrendPlot: View {
                 width: CGFloat(range.upperBound - range.lowerBound) * width, height: height)
             context.fill(Path(rect), with: .color(Color(cx: palette.action).opacity(0.12)))
         }
-    }
-}
-struct HomeReturn: View {
-    @Environment(AppStore.self) var app
-    var body: some View {
-        let series = PeriodSeries(app.workspace, period: 1, today: app.day, mini: true)
-        HStack(spacing: 0) {
-            if series.rateText != nil && !app.isLocked {
-                TrendPlot(values: series.data, tint: series.color, demo: series.illustration, mini: true)
-                    .frame(height: 69).padding(.trailing, 10)
-                Rectangle().fill(Color.hair).frame(width: 0.75, height: 61)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(app.isPreview ? "本月收益率" : series.title(.month)).cx(12).foregroundStyle(Color.muted).frame(minHeight: 19)
-                Text(app.figure(series.rateText ?? "—")).cx(32, .bold).tracking(-0.7).monospacedDigit()
-                    .foregroundStyle(app.colorFor(series.rate))
-                    .lineLimit(1).minimumScaleFactor(0.67).frame(minHeight: 40)
-                if series.rateText == nil { Text("暂无完整估值").cx(11).foregroundStyle(Color.muted) }
-            }.padding(.leading, series.rateText == nil ? 0 : 18).frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(minHeight: 69)
     }
 }
 struct StatNumber: View {

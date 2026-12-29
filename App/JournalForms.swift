@@ -125,7 +125,9 @@ struct BasketPicker: View {
 
 // Ignore marked pinyin until the input method commits it. Keep this transient text out of saved drafts.
 private struct SymbolInput: UIViewRepresentable {
-    let palette: AppTheme.Palette
+    @Environment(\.cxLargerText) private var large
+    @Environment(\.cxSmallerText) private var small
+    @ScaledMetric(relativeTo: .body) private var typeScale: CGFloat = 1
     let change: (String) -> Void
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
@@ -143,8 +145,11 @@ private struct SymbolInput: UIViewRepresentable {
     }
     func updateUIView(_ field: UITextField, context: Context) {
         context.coordinator.change = change
-        field.textColor = UIColor(Color(cx: palette.ink))
-        field.tintColor = UIColor(Color(cx: palette.action))
+        field.textColor = UIColor(Color.ink)
+        field.tintColor = UIColor(Color.action)
+        field.font = .systemFont(ofSize: max(13, 15 * typeScale * (large ? 1.10 : small ? 0.93 : 1)))
+        field.attributedPlaceholder = NSAttributedString(string: "输入名称或证券代码",
+                                                          attributes: [.foregroundColor: UIColor(Color.placeholderInk)])
     }
     func makeCoordinator() -> Coordinator { Coordinator(change) }
     final class Coordinator: NSObject {
@@ -273,7 +278,7 @@ struct CompanyEditor: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Mark("Search", 15, .muted)
-                SymbolInput(palette: Appearance.shared.theme.palette) { search.begin($0) }.frame(height: 44)
+                SymbolInput() { search.begin($0) }.frame(height: 44)
             }.fieldStyle()
             if search.pending {
                 ProgressView("查找中").frame(minHeight: 44)

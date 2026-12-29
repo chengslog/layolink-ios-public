@@ -1,13 +1,5 @@
 import SwiftUI
 
-extension Color {
-    static var optionBlue: Color { .action }
-    static var optionSlate: Color { .muted }
-    static var optionViolet: Color { .action }
-    static var optionOrange: Color { .action }
-    static var optionPink: Color { .action }
-}
-
 enum StatusTone {
     case success, warn, danger, accent, neutral
 
@@ -55,19 +47,19 @@ enum SettingsActionRole {
 
 struct SettingsActionStyle: ButtonStyle {
     let role: SettingsActionRole
+    var loading = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let foreground: Color = !enabled ? .faint : role == .danger ? .danger : role == .primary ? .white : .action
-        let fill: Color = !enabled ? .surfaceSoft : role == .danger ? .surfaceDanger :
-            role == .primary ? (configuration.isPressed ? .pressedAction : .action) : .surfaceTint
-        let shape = RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous)
+        let foreground: Color = loading ? .btnStrongLoadingFg : !enabled ? .btnStrongDisabledFg :
+            role == .danger ? .danger : role == .primary ? .btnStrongFg : .btnSoftPrimaryFg
+        let fill: Color = loading ? .btnStrongLoadingBg : !enabled ? .btnStrongDisabledBg :
+            role == .danger ? .surfaceDanger : role != .primary ? .btnSoftPrimaryBg :
+            configuration.isPressed ? .pressedAction : .btnStrongBg
         return configuration.label
             .foregroundStyle(foreground)
-            .background(fill, in: shape)
-            .opacity(configuration.isPressed && role != .primary ? 0.76 : 1)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .frame(minHeight: 44)
+            .background(fill, in: Capsule())
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
 }
@@ -78,22 +70,24 @@ struct SettingsButton: View {
     var icon: String? = nil
     var loading: Bool = false
     var action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if loading {
-                    ProgressView().controlSize(.small)
-                        .tint(role == .primary ? .white : role == .danger ? .danger : .action)
+                    ProgressView().controlSize(.small).tint(Color.btnStrongLoadingFg)
                 } else if let icon {
-                    Mark(icon, 15, role == .primary ? .white : role == .danger ? .danger : .action)
+                    Mark(icon, 15, !enabled ? .btnStrongDisabledFg :
+                        role == .primary ? .btnStrongFg : role == .danger ? .danger : .btnSoftPrimaryFg)
                 }
-                Text(title).cx(14, .semibold).lineLimit(1).minimumScaleFactor(0.85)
+                Text(title).cx(13, .medium).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 38)
         }
-        .buttonStyle(SettingsActionStyle(role: role))
+        .buttonStyle(SettingsActionStyle(role: role, loading: loading))
         .disabled(loading)
     }
 }
@@ -167,31 +161,36 @@ struct AdaptiveButtonPair<First: View, Second: View>: View {
 }
 
 struct SettingsSegment<Option: Hashable>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var dynamicSize
     let options: [(Option, String)]
     @Binding var selection: Option
     var key: String? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        HStack(spacing: 2) {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        layout {
             ForEach(Array(options.enumerated()), id: \.offset) { index, item in
                 let selected = selection == item.0
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) { selection = item.0 }
+                    withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.microTap) { selection = item.0 }
                 } label: {
                     Text(item.1)
                         .cx(13, selected ? .semibold : .medium)
                         .foregroundStyle(selected ? Color.ink : Color.muted)
-                        .lineLimit(1).minimumScaleFactor(0.78)
-                        .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                         .background {
                             if selected {
                                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                    .fill(Color.surfaceCardTop)
+                                    .fill(Color.selectedSurface)
                                     .shadow(color: Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(item.1)
@@ -199,10 +198,8 @@ struct SettingsSegment<Option: Hashable>: View {
                 .cxID(key.map { "\($0).\(index)" } ?? "segment.\(item.1)")
             }
         }
-        .padding(3)
-        .frame(minHeight: 44)
-        .background(Color.surfaceControl, in: shape)
-        .overlay { shape.stroke(Color.hair, lineWidth: 0.5) }
+        .padding(.horizontal, 3)
+        .background { shape.fill(Color.surfaceControl).padding(.vertical, dynamicSize.isAccessibilitySize ? 0 : 4) }
     }
 }
 
@@ -248,7 +245,7 @@ struct SettingsNavBar<Trailing: View>: View {
     var body: some View {
         ZStack {
             Text(title)
-                .cx(16, .semibold)
+                .cx(16, .medium, capped: true)
                 .foregroundStyle(Color.ink)
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 88)
@@ -261,14 +258,13 @@ struct SettingsNavBar<Trailing: View>: View {
                     HStack(spacing: 3) {
                         Mark("left", 15, .action)
                         Text(resolvedBackTitle)
-                            .cx(13.5, .medium)
+                            .cx(13, .medium, capped: true)
                             .foregroundStyle(Color.action)
                             .lineLimit(1)
                     }
                     .padding(.leading, 8).padding(.trailing, 11)
                     .frame(minHeight: 32)
-                    .background(Color.glassPillFill, in: Capsule())
-                    .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
+                    .toolbarGlass(in: Capsule())
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
@@ -282,14 +278,7 @@ struct SettingsNavBar<Trailing: View>: View {
             .padding(.horizontal, 14)
         }
         .frame(minHeight: 48)
-        .background {
-            Color.glassBarFill
-                .background(.ultraThinMaterial)
-                .ignoresSafeArea(edges: .top)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color.hair).frame(height: 0.5)
-        }
+        .background { TopBarSurface() }
     }
 }
 
@@ -321,9 +310,10 @@ struct SettingsShell<Trailing: View, Content: View>: View {
         VStack(spacing: 0) {
             SettingsNavBar(title, backTitle: backTitle, onBack: onBack) { trailing }
             ResultScroll(empty: empty, tail: 32, feather: false) {
-                VStack(alignment: .leading, spacing: 18) { content }
+                VStack(alignment: .leading, spacing: 15) { content }
             }
             .scrollDismissesKeyboard(.interactively)
+            .softScrollEdge()
         }
     }
 }
@@ -355,39 +345,24 @@ struct OptionGroup<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !label.isEmpty || badge != nil {
-                HStack(spacing: 8) {
-                    if !label.isEmpty {
-                        Text(label).cx(12, .semibold).foregroundStyle(Color.muted)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    Spacer(minLength: 4)
-                    if let badge {
-                        Text(badge).cx(12, .medium).foregroundStyle(Color.muted).lineLimit(1)
-                    }
-                }.padding(.horizontal, 14)
+            if !label.isEmpty {
+                Text(label).cx(12, .medium).foregroundStyle(Color.muted)
+                    .padding(.horizontal, 6)
+                    .accessibilityAddTraits(.isHeader)
             }
-            let shape = RoundedRectangle(cornerRadius: CXRadius.group, style: .continuous)
             VStack(alignment: .leading, spacing: 0) { content }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.surfaceCardTop, in: shape)
-                .overlay {
-                    shape.stroke(Color.hair, lineWidth: 0.5)
-                }
-                .overlay(alignment: .top) {
-                    shape.stroke(Color.borderHighlight, lineWidth: 0.5)
-                        .mask(VStack(spacing: 0) { Color.black.frame(height: 1.5); Color.clear })
-                        .allowsHitTesting(false)
-                }
-            if let footer, !footer.isEmpty {
-                Footnote(footer)
+                .plate(CXRadius.group)
+            if let note = [badge, footer].compactMap({ $0?.nonempty }).joined(separator: " · ").nonempty {
+                Footnote(note)
             }
         }
     }
 }
 
 struct SettingRow<Control: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicSize
     let icon: String, tint: Color, title: String, hint: String
     var destructive: Bool = false
     let control: Control
@@ -414,7 +389,10 @@ struct SettingRow<Control: View>: View {
                 Mark(icon, 18, destructive ? .danger : tint)
                     .frame(width: 22, height: 22)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+                AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .cx(14.5, .medium)
                     .foregroundStyle(destructive ? Color.danger : Color.ink)
@@ -427,11 +405,12 @@ struct SettingRow<Control: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .flexStart()
-            control
+                .flexStart()
+                control
+            }
         }
-        .padding(.vertical, 8)
-        .frame(minHeight: 46)
+        .padding(.vertical, 2)
+        .frame(minHeight: 48)
         .contentShape(Rectangle())
     }
 }
@@ -463,6 +442,7 @@ struct SettingLink<Trailing: View>: View {
     let icon: String, tint: Color, title: String, hint: String
     let destructive: Bool
     let showChevron: Bool
+    let value: String
     let trailing: Trailing
     let action: () -> Void
 
@@ -473,6 +453,7 @@ struct SettingLink<Trailing: View>: View {
         _ hint: String = "",
         destructive: Bool = false,
         showChevron: Bool = true,
+        value: String = "",
         @ViewBuilder trailing: () -> Trailing,
         action: @escaping () -> Void
     ) {
@@ -482,6 +463,7 @@ struct SettingLink<Trailing: View>: View {
         self.hint = hint
         self.destructive = destructive
         self.showChevron = showChevron
+        self.value = value
         self.trailing = trailing()
         self.action = action
     }
@@ -498,6 +480,7 @@ struct SettingLink<Trailing: View>: View {
             }
         }
         .accessibilityLabel(title)
+        .accessibilityValue(value)
         .accessibilityHint(hint)
         .cxID("settings." + title)
     }
@@ -564,81 +547,128 @@ extension AppStore {
     }
 }
 
-private struct AppearancePicker: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var expanded = false
-
-    private func shortName(_ theme: AppTheme) -> String {
-        switch theme {
-        case .dawn: return "晨光"
-        case .forest: return "雾青"
-        case .sea: return "晴空"
-        case .sand: return "暖砂"
-        case .dusk: return "淡紫"
+private struct ThemeBadge: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(Color.action).frame(width: 6, height: 6)
+            Text(Appearance.shared.theme.shortName + (scheme == .dark ? " · 深" : " · 浅"))
+                .cx(11, .medium, capped: true).foregroundStyle(Color.inkSecondary)
         }
+        .padding(.horizontal, 9).frame(height: 32)
+        .toolbarGlass(in: Capsule())
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AppearancePicker: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicSize
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            ForEach(AppTheme.allCases) { option in
+                let selected = Appearance.shared.theme == option
+                let swatch = scheme == .dark ? option.darkPalette : option.palette
+                let frame = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                Button { Appearance.shared.select(option) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        VStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(Color(cx: swatch.bgHeroEffective)).frame(height: 19)
+                            HStack(spacing: 4) {
+                                Capsule().fill(Color(cx: swatch.bgHeroEffective)).frame(height: 8)
+                                    .frame(maxWidth: 74)
+                                Spacer(minLength: 0)
+                                Circle().fill(Color(cx: swatch.dockBgEffective)).frame(width: 8, height: 8)
+                                Circle().fill(Color(cx: swatch.btnStrongPrimaryBg)).frame(width: 8, height: 8)
+                            }
+                        }
+                        .padding(7)
+                        .background(Color(cx: swatch.bgCanvas), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        HStack(spacing: 3) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(option.displayName).cx(13, .semibold).foregroundStyle(Color.ink)
+                                Text(option.englishSubtitle).cx(11).foregroundStyle(Color.inkSecondary)
+                            }
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(selected ? Color.action : Color.muted)
+                        }
+                    }
+                    .padding(10).frame(maxWidth: .infinity)
+                    .background(selected ? Color.surfaceTint : Color.selectedSurface, in: frame)
+                    .overlay { frame.stroke(selected ? Color.action : opaque ? Color.borderInput : Color.hair,
+                                             lineWidth: selected ? 1.5 : 0.85) }
+                    .contentShape(frame)
+                }
+                .accessibilityLabel(option.displayName)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .cxID("theme." + option.rawValue)
+            }
+        }
+    }
+}
+
+struct AppearanceSettingsView: View {
+    @Environment(AppStore.self) private var app
+    @AppStorage(AssistantAppearance.key) private var mode: AssistantAppearance = .light
+
+    private var size: Binding<String> {
+        Binding(
+            get: { app.prefs.largerText ? "大号" : app.prefs.smallerText == true ? "小号" : "标准" },
+            set: { label in app.change { $0.largerText = label == "大号"; $0.smallerText = label == "小号" } }
+        )
+    }
+
+    private var handedness: Binding<Bool> {
+        Binding(get: { app.workspace.local.leftHanded }, set: { left in app.update { $0.local.leftHanded = left } })
     }
 
     var body: some View {
-        let current = Appearance.shared.theme
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: dynamicTypeSize.isAccessibilitySize ? 3 : 5)
-        VStack(spacing: 0) {
-            Button { expanded.toggle() } label: {
-                SettingRow("sun", .action, "全局主题") {
-                    HStack(spacing: 6) {
-                        Circle().fill(Color.action).frame(width: 11, height: 11)
-                        Text(current.palette.name).cx(13, .regular).foregroundStyle(Color.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Mark("ChevronDown", 12, .fog).rotationEffect(.degrees(expanded ? 180 : 0))
-                    }
-                }
+        SettingsShell("外观与显示", trailing: { ThemeBadge() }) {
+            OptionGroup("外观与主题", footer: "明暗模式应用于所有页面、弹层与输入框。旧版的五种风景主题已迁移到晨雾玻璃，原有明暗偏好保持不变。") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("风格预设").cx(14.5, .medium)
+                    AppearancePicker()
+                }.padding(.vertical, 12)
+                SettingsDivider(inset: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("外观模式").cx(14.5, .medium)
+                    SettingsSegment(options: AssistantAppearance.allCases.map { ($0, $0.rawValue) },
+                                    selection: $mode, key: "appearance.mode")
+                }.padding(.top, 12).padding(.bottom, 8)
             }
-            .accessibilityLabel("全局主题")
-            .accessibilityValue(current.palette.name)
-            .accessibilityHint(expanded ? "收起主题选项" : "展开五套全局主题")
-            .cxID("settings.theme")
-
-            if expanded {
-                LazyVGrid(columns: cols, spacing: 6) {
-                    ForEach(AppTheme.allCases) { option in
-                        let selected = option == current
-                        let preview = colorScheme == .dark ? option.darkPalette : option.palette
-                        Button { Appearance.shared.select(option) } label: {
-                            VStack(spacing: 5) {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color(cx: preview.edge))
-                                    .frame(width: 28, height: 18)
-                                    .overlay {
-                                        Circle().fill(Color(cx: preview.action)).frame(width: 9, height: 9)
-                                    }
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(Color.hair, lineWidth: 0.5)
-                                    }
-                                Text(shortName(option))
-                                    .cx(12, selected ? .semibold : .regular)
-                                    .foregroundStyle(selected ? Color.ink : Color.muted)
-                                    .lineLimit(1).minimumScaleFactor(0.8)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .padding(.vertical, 5)
-                            .background(
-                                selected ? Color.surfaceTint : Color.surfaceInset,
-                                in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous)
-                            )
-                            .overlay {
-                                RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous)
-                                    .stroke(selected ? Color.action : Color.clear, lineWidth: 1.5)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(option.palette.name)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .cxID("theme." + option.rawValue)
+            OptionGroup("文字与布局", footer: "文字和金额会随系统字号缩放。选择左手后，底部导航和两个操作按钮会一起换边。") {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("文字大小").cx(14.5, .medium)
+                        Spacer()
+                        Text(app.prefs.largerText ? "1.10×" : app.prefs.smallerText == true ? "0.93×" : "1.00×")
+                            .cx(12).monospacedDigit().foregroundStyle(Color.muted)
                     }
+                    SettingsSegment(options: ["小号", "标准", "大号"].map { ($0, $0) },
+                                    selection: size, key: "appearance.size")
+                }.padding(.top, 12).padding(.bottom, 8)
+                SettingsDivider(inset: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("底部操作球位置").cx(14.5, .medium)
+                    SettingsSegment(options: [(false, "右手"), (true, "左手")],
+                                    selection: handedness, key: "appearance.hand")
+                }.padding(.top, 12).padding(.bottom, 8)
+                SettingsDivider(inset: false)
+                SettingRow("date", .action, "日期格式") {
+                    InlineSelect(app.prefs.shortDate ? "数字日期" : "中文日期") {
+                        Button("中文日期") { app.change { $0.shortDate = false } }
+                        Button("数字日期") { app.change { $0.shortDate = true } }
+                    }
+                    .accessibilityLabel("日期格式")
+                    .accessibilityValue(app.prefs.shortDate ? "数字日期" : "中文日期")
                 }
-                .padding(.top, 2)
-                .padding(.bottom, 12)
             }
         }
     }
@@ -652,31 +682,14 @@ struct PreferenceView: View {
     @State private var requestingAlerts = false
     @AccessibilityFocusState private var focusFigures: Bool
 
-    private var versionSummary: String {
-        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "" }
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        return build.map { "\(version) (\($0))" } ?? version
-    }
-
     private var nasStatusPill: (String, StatusTone) {
-        guard let status = app.homeSyncStatus() else { return ("未启用", .neutral) }
-        switch status {
-        case .synced: return ("已同步", .success)
-        case .syncing: return ("同步中", .accent)
-        case .conflict:
-            let count = app.linkConflicts.count
-            return (count > 0 ? "待处理 \(count)" : "待处理", .warn)
-        case .problem: return ("同步异常", .warn)
-        case .pending: return ("待传", .warn)
-        case .waiting: return ("等待资料", .neutral)
-        case .paused: return ("已暂停", .neutral)
-        }
+        app.homeSyncStatus()?.badge(on: app.day) ?? ("未启用", .neutral)
     }
 
     private var assistantStatusPill: (String, StatusTone) {
         switch app.studioOptions.provider {
         case .local: return ("本机整理", .neutral)
-        case .compatible: return app.prefs.endpoint.isEmpty ? ("未配置", .neutral) : ("兼容接口", .accent)
+        case .compatible: return app.prefs.endpoint.isEmpty ? ("未配置", .neutral) : ("兼容接口", .neutral)
         case .plan:
             let status = PlanSession.shared.status
             if status.hasSuffix(" · 已授权") { return ("ChatGPT", .success) }
@@ -712,24 +725,12 @@ struct PreferenceView: View {
     }
 
     var body: some View {
-        let currentTheme = Appearance.shared.theme
         ScrollViewReader { scroll in
-            SettingsShell("设置", trailing: {
-                HStack(spacing: 5) {
-                    Circle().fill(Color.action).frame(width: 7, height: 7)
-                    Text(String(currentTheme.palette.name.prefix(2)))
-                        .cx(11.5, .medium)
-                        .foregroundStyle(Color.muted)
-                }
-                .padding(.horizontal, 9).frame(height: 28)
-                .background(Color.glassPillFill, in: Capsule())
-                .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
-                .accessibilityHidden(true)
-            }) {
+            SettingsShell("设置", trailing: { ThemeBadge() }) {
                 coreServicesSection
+                appearanceSection
                 tasksSection
                 investmentSection
-                appearanceSection
                 securityAndUpdatesSection
                 if app.isPreview { Footnote("正在使用示例数据。你的修改会保存在本机。") }
                 brandFooter
@@ -771,23 +772,23 @@ struct PreferenceView: View {
     var coreServicesSection: some View {
         let nas = nasStatusPill
         let ai = assistantStatusPill
-        return OptionGroup("核心状态与服务", footer: "同步、助手与行情服务独立运行；登录凭据与密钥仅存于本机钥匙串。") {
-            SettingLink("layers13", .action, "同步与数据", trailing: {
+        return OptionGroup("核心状态与服务") {
+            SettingLink("layers13", .action, "同步与数据", value: nas.0, trailing: {
                 StatusPill(text: nas.0, tone: nas.1)
             }) { app.go(.transfer) }
             SettingsDivider()
-            SettingLink("Sparkles", .action, "助手服务", trailing: {
+            SettingLink("Sparkles", .action, "助手服务", value: ai.0, trailing: {
                 StatusPill(text: ai.0, tone: ai.1)
             }) { app.go(.service) }
             SettingsDivider()
-            SettingLink("chart", .action, "行情与显示", trailing: {
+            SettingLink("chart", .action, "行情与显示", value: quoteStatusText, trailing: {
                 Text(quoteStatusText).cx(13).foregroundStyle(Color.muted).lineLimit(1)
             }) { app.editor = .quoteSource }
         }
     }
 
     var tasksSection: some View {
-        OptionGroup("待办", footer: "项目内新增任务会沿用当前项目；开启提醒需允许本机发送系统通知。") {
+        OptionGroup("待办") {
             SettingRow("box", .action, "新任务默认归属") {
                 InlineSelect(app.workspace.title(for: app.workspace.preferredScope)) {
                     Button("收件箱") { app.change { $0.defaultScope = "inbox" } }
@@ -831,13 +832,8 @@ struct PreferenceView: View {
         let pendingRates = pendingRatesCount
         let studies = studyCount
         let tracking = trackingCount
-        return OptionGroup("投资手记", footer: "开启「隐藏金额」将遮住盈亏、持仓与交易金额，切换后重新锁定资金视图。") {
-            PrefToggle(
-                "chart", .action, "显示涨跌幅", "",
-                Binding(get: { !app.prefs.hideChanges }, set: { on in app.change { $0.hideChanges = !on } })
-            )
-            SettingsDivider()
-            SettingRow("eyeOff22", .action, "隐藏金额") {
+        return OptionGroup("投资手记") {
+            SettingRow("eyeOff22", .action, "隐藏金额", "遮住收益、曲线与报告转存的复盘") {
                 Toggle("隐藏金额", isOn: Binding(
                     get: { app.prefs.privateFigures },
                     set: { on in
@@ -848,73 +844,41 @@ struct PreferenceView: View {
                     .accessibilityLabel("隐藏金额").accessibilityFocused($focusFigures).cxID("switch.隐藏金额")
             }.id("settings.figures")
             SettingsDivider()
-            SettingLink("fx", .action, "汇率与费用", trailing: {
+            PrefToggle(
+                "chart", .action, "显示涨跌幅", "",
+                Binding(get: { !app.prefs.hideChanges }, set: { on in app.change { $0.hideChanges = !on } })
+            )
+            SettingsDivider()
+            SettingLink("fx", .action, "汇率与费用", value: pendingRates == 0 ? "已核对" : "\(pendingRates) 笔待核对", trailing: {
                 if pendingRates > 0 {
                     StatusPill(text: "\(pendingRates) 待核对", tone: .warn, dot: false)
                 }
             }) { app.go(.rates) }
             SettingsDivider()
-            SettingLink("tool", .action, "投资工具", trailing: {
+            SettingLink("tool", .action, "投资工具", value: "\(studies) 组指标", trailing: {
                 if studies > 0 {
                     Text("\(studies) 组指标").cx(13).foregroundStyle(Color.muted).monospacedDigit()
                 }
             }) { app.go(.studies) }
             SettingsDivider()
-            SettingLink("bag", .action, "公司管理", trailing: {
+            SettingLink("bag", .action, "公司管理", value: "\(tracking) 家跟踪", trailing: {
                 Text("\(tracking) 家跟踪").cx(13).foregroundStyle(Color.muted).monospacedDigit()
             }) { app.go(.tracking) }
         }
     }
 
     var appearanceSection: some View {
-        let left = app.workspace.local.leftHanded
+        let theme = Appearance.shared.theme.displayName + " · " + assistantAppearance.rawValue
         let size = app.prefs.largerText ? "大号" : app.prefs.smallerText == true ? "小号" : "标准"
-        return OptionGroup("偏好与显示", badge: "跟随全局主题", footer: "全部设置页、弹窗与助手界面均统一跟随所选全局主题色板；主页加号轻点新建、长按听写。") {
-            AppearancePicker()
+        let layout = size + (app.workspace.local.leftHanded ? " · 左手" : " · 右手")
+        return OptionGroup("外观与显示") {
+            SettingLink("moon", .action, "外观与主题", value: theme, trailing: {
+                Text(theme).cx(13).foregroundStyle(Color.inkSecondary)
+            }) { app.go(.appearance) }
             SettingsDivider()
-            SettingRow("moon", .action, "外观模式") {
-                InlineSelect(assistantAppearance.rawValue) {
-                    ForEach(AssistantAppearance.allCases, id: \.self) { mode in
-                        Button {
-                            assistantAppearance = mode
-                        } label: {
-                            if assistantAppearance == mode { Label(mode.rawValue, systemImage: "checkmark") }
-                            else { Text(mode.rawValue) }
-                        }
-                    }
-                }
-                .accessibilityLabel("外观模式").accessibilityValue(assistantAppearance.rawValue)
-                .cxID("settings.appearance")
-            }
-            SettingsDivider()
-            SettingRow("log", .action, "文字大小") {
-                InlineSelect(size) {
-                    ForEach(["小号", "标准", "大号"], id: \.self) { label in
-                        Button(label) {
-                            app.change {
-                                $0.smallerText = label == "小号"
-                                $0.largerText = label == "大号"
-                            }
-                        }
-                    }
-                }
-            }
-            SettingsDivider()
-            SettingRow("date", .action, "日期格式") {
-                InlineSelect(app.prefs.shortDate ? "数字" : "中文") {
-                    Button("中文") { app.change { $0.shortDate = false } }
-                    Button("数字") { app.change { $0.shortDate = true } }
-                }
-            }
-            SettingsDivider()
-            SettingRow("plus", .action, "加号位置") {
-                InlineSelect(left ? "左下" : "右下") {
-                    Button("右下") { app.update { $0.local.leftHanded = false } }
-                    Button("左下") { app.update { $0.local.leftHanded = true } }
-                }
-                .accessibilityLabel("加号位置").accessibilityValue(left ? "左下" : "右下")
-                .cxID("settings.plusPosition")
-            }
+            SettingLink("log", .action, "文字与布局", value: layout, trailing: {
+                Text(layout).cx(13).foregroundStyle(Color.inkSecondary)
+            }) { app.go(.appearance) }
         }
     }
 
@@ -922,12 +886,12 @@ struct PreferenceView: View {
         let batches = app.workspace.local.recycle ?? []
         return VStack(alignment: .leading, spacing: 6) {
             OptionGroup("安全、维护与更新", footer: "关闭「保留助手会话」将清除本机对话与草稿，不影响待办与投资记录。") {
-                SettingLink("lock", .muted, "验证方式", trailing: {
-                    StatusPill(text: app.prefs.useBiometrics ? "面容 ID" : "未开启",
-                               tone: app.prefs.useBiometrics ? .accent : .neutral, dot: false)
+                SettingLink("lock", .muted, "验证方式", value: app.prefs.useBiometrics ? DeviceVerification.name : "未开启", trailing: {
+                    StatusPill(text: app.prefs.useBiometrics ? DeviceVerification.name : "未开启",
+                               tone: app.prefs.useBiometrics ? .success : .neutral, dot: false)
                 }) { app.go(.privacy) }
                 SettingsDivider()
-                SettingLink("Trash2", .muted, "最近删除", trailing: {
+                SettingLink("Trash2", .muted, "最近删除", value: batches.isEmpty ? "为空" : "\(batches.count) 批", trailing: {
                     Text(batches.isEmpty ? "为空" : "\(batches.count) 批")
                         .cx(13).foregroundStyle(Color.muted).monospacedDigit()
                 }) { app.go(.recycle) }
@@ -947,9 +911,7 @@ struct PreferenceView: View {
                             ProgressView().controlSize(.small).tint(.action)
                         } else {
                             HStack(spacing: 6) {
-                                if !versionSummary.isEmpty {
-                                    Text(versionSummary).cx(13).monospacedDigit().foregroundStyle(Color.muted)
-                                }
+                                Text(updates.summary).cx(13).foregroundStyle(Color.inkSecondary)
                                 Mark("ChevronRight", CXIcon.chevron, .fog)
                             }
                         }
@@ -957,27 +919,26 @@ struct PreferenceView: View {
                 }
                 .disabled(updates.checking)
                 .accessibilityLabel("检查更新")
+                .accessibilityValue(updates.summary)
                 .cxID("updates.check")
             }
-            if !updates.status.isEmpty {
+            if !updates.status.isEmpty && updates.status != "已是最新版本。" {
                 Footnote(updates.status)
             }
         }
     }
 
     private var brandFooter: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Image("LayoLinkSignature").renderingMode(.original).resizable().scaledToFit()
-                .frame(height: 15).fixedSize().accessibilityLabel("叠应 LayoLink")
-            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-                Text("版本 " + version + (build.map { "（" + $0 + "）" } ?? ""))
-                    .cx(12, .medium).monospacedDigit().foregroundStyle(Color.muted)
-                    .lineLimit(1).minimumScaleFactor(0.8)
+        VStack(spacing: 4) {
+            LayoBrandMark(height: 32).accessibilityHidden(true)
+            Text("叠应 LayoLink").cx(14.5, .medium).foregroundStyle(Color.ink)
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                Text("版本 \(version) (\(build))").cx(12).monospacedDigit().foregroundStyle(Color.muted)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 4)
+        .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
         .cxID("settings.brand")
     }

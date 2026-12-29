@@ -207,39 +207,42 @@ extension AppStore {
     }
 }
 
+extension HomeSyncStatus {
+    func badge(on day: DayBoundary) -> (String, StatusTone) {
+        if case .synced = self { return ("已同步", .success) }
+        return (title(on: day), tone)
+    }
+    var tone: StatusTone {
+        switch self {
+        case .synced: return .success
+        case .problem, .conflict: return .danger
+        case .pending, .paused: return .warn
+        case .syncing: return .accent
+        case .waiting: return .neutral
+        }
+    }
+}
+
 struct HomeSyncButton: View {
     @Environment(AppStore.self) private var app
     let status: HomeSyncStatus
-
-    private var symbol: (name: String, tint: Color) {
-        switch status {
-        case .synced: return ("CircleCheck", .action)
-        case .syncing: return ("repeat19", .action)
-        case .conflict, .problem: return ("info18", .warn)
-        case .paused: return ("Pause", .muted)
-        case .waiting: return ("History", .muted)
-        case .pending: return ("ArrowUp", .action)
-        }
-    }
-
     var body: some View {
         let text = status.title(on: app.day)
-        let icon = symbol
-        Button {
-            app.go(.transfer)
-        } label: {
+        Button { app.go(.transfer) } label: {
             HStack(spacing: 4) {
-                Mark(icon.name, 14, icon.tint)
-                Text(text).cx(12, .medium).monospacedDigit().foregroundStyle(Color.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                Circle().fill(status.tone.foreground).frame(width: 6, height: 6)
+                Text(text).cx(11, .medium, capped: true).monospacedDigit()
+                    .foregroundStyle(status.tone.foreground).lineLimit(1)
             }
-            .hitArea()
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(status.tone.background, in: Capsule()).hitArea()
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("NAS 同步，" + text)
         .accessibilityHint("打开同步与数据")
+        .accessibilityShowsLargeContentViewer { Text(text) }
         .cxID("home.sync")
-        // Keep the 44-point button target without making the subtitle row taller.
-        .padding(.vertical, -14)
+        .padding(.vertical, -12)
     }
 }
 
@@ -261,12 +264,7 @@ struct LinkSettings: View {
         let hasPending = state?.dirty == true || state?.pending != nil
         let hasConflict = !app.linkConflicts.isEmpty || state?.unresolved == true
         let isIssue = app.linkIssue
-        let pill: (String, StatusTone) = !enabled
-            ? (state == nil ? ("未启用", .neutral) : ("已暂停", .neutral))
-            : hasConflict ? ("待处理冲突", .warn)
-            : isIssue ? ("同步异常", .warn)
-            : hasPending ? ("待传", .warn)
-            : ("已同步", .success)
+        let pill = app.homeSyncStatus()?.badge(on: app.day) ?? ("未启用", StatusTone.neutral)
         let footerText = enabled
             ? "暂停后会保留未上传修改，重新启用时自动合并。"
             : "使用这台 iPhone 的编辑令牌（editor）。手机或电脑都能先配对，已有资料会合并。"
@@ -277,10 +275,18 @@ struct LinkSettings: View {
                     HStack(spacing: 8) {
                         Text("叠应 NAS 同步").cx(14.5, .semibold).foregroundStyle(Color.ink)
                         if let device = state?.device.nonempty {
-                            StatusPill(text: device, tone: .accent, dot: false)
+                            StatusPill(text: device, tone: .neutral, dot: false)
                         }
                         Spacer(minLength: 4)
                         StatusPill(text: pill.0, tone: pill.1)
+                    }
+                    if enabled && (hasConflict || isIssue) {
+                        if hasConflict && isIssue {
+                            Text("连接异常，请检查网络或访问凭证。").cx(12).foregroundStyle(Color.muted)
+                        }
+                        if hasPending {
+                            Text("本机还有待上传的修改，已保留。").cx(12).foregroundStyle(Color.muted)
+                        }
                     }
                     if enabled, let link = state {
                         LinkProgressView(link: link, progress: app.linkProgress, transport: app.linkTransport)

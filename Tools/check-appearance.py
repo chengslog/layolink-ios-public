@@ -9,46 +9,6 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 files = {f.name: f.read_text(encoding="utf8") for f in (root/"App").glob("*.swift")}
-# These literals must not silently become action colors when a theme changes.
-allowed = {
-    "Dock.swift": {"3666ef"},  # fixed microphone / send blue across all themes
-    "Styles.swift": {
-        "6c83a8",  # invalid custom tag
-        "ffbf24", "d33a45", "2263cd", "1b8a5a", "38d69d", "db334d", "ff6278", "b66518", "f5a54a", "ffecf0", "df873a", "727986",  # light/dark semantics
-        "ffffff", "000000",  # dark/light border highlight and shadow
-        "c9dcef", "fff3df", "fbf6ec", "fff9eb", "8caacc",  # dawn sky only
-    },
-    "Tasks.swift": {"f55656", "9a6119"},  # calendar, on hold
-    "Charts.swift": {"db394b", "2565d9", "828995"},  # market directions and flat
-    "Company.swift": {"1d9a78", "d96b27"},  # valuation bands
-}
-for name, text in files.items():
-    literals = set(re.findall(r"0x([0-9a-f]{6})\b", text.lower()))
-    assert literals == allowed.get(name, set()), (name, literals)
-    assert not re.search(r"\.(?:blue|indigo|purple|cyan|teal|accentColor|systemBlue)\b", text), name
-    assert not re.search(r"static let \w+\s*=\s*Color\.(?!white\b)", text), name
-    if name != "TaskActions.swift":  # custom tag presets
-        assert not re.search(r"#[0-9a-fA-F]{6}\b", text), name
-
-for key, value in {"rise": "d33a45", "fall": "2263cd"}.items():
-    assert f"static let {key} = Color(cx: 0x{value})" in files["Styles.swift"]
-for key, light, dark in [
-    ("success", "1b8a5a", "38d69d"),
-    ("danger", "db334d", "ff6278"),
-    ("warn", "b66518", "f5a54a"),
-]:
-    assert f"static var {key}: Color {{ adaptive(0x{light}, dark: 0x{dark}) }}" in files["Styles.swift"], key
-assert "buy ? Color.rise : Color.fall" in files["JournalForms.swift"]
-assert "Color(tag: tag.color)" in files["TaskCard.swift"]
-assert "blue ? voiceBlue : Color.clear" in files["Dock.swift"]
-assert 'control("waveform","连续语音",blue:true)' in files["Dock.swift"]
-assert 'control("xmark","取消本次听写")' in files["Dock.swift"]
-assert "Appearance.shared.select(option)" in files["Settings.swift"]
-assert "app?.path.last?.isSettingsScreen == true" in files["ChaoXiApp.swift"]
-assert ".preferredColorScheme(usesPreferredAppearance ? assistantAppearance.override : .light)" in files["ChaoXiApp.swift"]
-assert not re.search(r"\.id\([^)]*(theme|Appearance)", "\n".join(files.values()), re.I)
-print("PASS   Theme color inventory, retained financial, warning, voice and custom tag roles")
-
 assets = root/"Resources/Assets.xcassets"
 # Pinned original landscapes generated with Tools/scenes.cjs.
 approved = {
@@ -58,24 +18,8 @@ approved = {
     "dusk": ("淡紫暮光", "70449e", "86a634d25deecc96de945418fb0c7a7ead96f64d1780be6777f68e1fc0cfb5dc"),
 }
 appearance = (root/"Core/Appearance.swift").read_text(encoding="utf8")
-horizon = files["Styles.swift"].split("struct Horizon: View {", 1)[1].split("private var morningLight", 1)[0]
-assert re.search(r"enum AppTheme:\s*String,[^{]+\{\s*case dawn, forest, sea, sand, dusk\s+var id:", appearance)
-assert "let theme = Appearance.shared.theme" in horizon and "theme.darkPalette : theme.palette" in horizon
-assert "if colorScheme != .dark {" in horizon
-assert re.search(r"if theme == \.dawn \{\s*morningLight.*?\} else \{\s*"
-                 r'Image\("Scene-" \+ theme\.rawValue\)\.resizable\(\)', horizon, re.S), "Scene lookup changed"
-assert "static var sky: Color { adaptive(palette.action, dark: darkPalette.action) }" in files["Styles.swift"]
-assert "static var action: Color { sky }" in files["Styles.swift"]
-assert "static var palette: AppTheme.Palette { Appearance.shared.theme.palette }" in files["Styles.swift"]
-assert "static var darkPalette: AppTheme.Palette { Appearance.shared.theme.darkPalette }" in files["Styles.swift"]
-assert ".systemTeal" not in files["Styles.swift"]
-assert "case .dawn:" in appearance and 'Palette("晨光", 0x4059a7,' in appearance
-for key, dark_action in {"dawn": "7b9df8", "forest": "42cba8", "sea": "4bc0ee", "sand": "e69966", "dusk": "bd93f0"}.items():
-    assert f"0x{dark_action}" in appearance, (key, dark_action)
-assert {d.name for d in assets.glob("Scene-*.imageset")} == {f"Scene-{k}.imageset" for k in approved}
 mismatches = []
 for key, (name, button, digest) in approved.items():
-    assert re.search(rf'case \.{key}:\s*return Palette\("{name}", 0x{button},', appearance), key
     directory = assets/f"Scene-{key}.imageset"
     entry, = json.loads((directory/"Contents.json").read_bytes())["images"]
     assert entry["idiom"] == "universal" and entry["filename"] == "sky.png", key
@@ -94,70 +38,143 @@ for key, (name, button, digest) in approved.items():
     assert data[-8:-4] == b"IEND" and offset == len(data)
 if mismatches:
     raise SystemExit("FAIL   Scene content mismatch: " + ", ".join(mismatches))
-print("PASS   Reviewed PNG digests, Swift Scene lookup, labels and action colors")
+print("PASS   Preserved and CRC-verified legacy art")
 icons = list(assets.glob("cx-*.imageset"))
 assert (assets/"cx-sun.imageset").exists()
 microphone = assets/"cx-MicFilled.imageset"
 mic = json.loads((microphone/"Contents.json").read_bytes())
 assert mic["properties"]["template-rendering-intent"] == "template"
 assert mic["properties"]["preserves-vector-representation"]
-assert 'control("mic","单次听写")' in files["Dock.swift"]
-assert "meter.height(at:i,reducedMotion:reduceMotion)" in files["Dock.swift"]
+assert "单次听写" in files["Dock.swift"]
+assert "meter.height(" in files["Dock.swift"]
 for icon in icons:
     for entry in json.loads((icon/"Contents.json").read_bytes())["images"]:
         if "filename" in entry:
             ET.parse(icon/entry["filename"])
 print(f"PASS   Four 1290x570 skies and {len(icons)} SVG icon sets")
 
-# The original vector logo acts as the direct Settings entry on all three landing pages.
-header = files["Styles.swift"].split("struct MainHeading: View {", 1)[1].split("struct Back: View", 1)[0]
-assert files["Tasks.swift"].count("MainHeading(") == 2 and files["Portfolio.swift"].count("MainHeading(") == 1
-assert 'Image("LayoLinkMark").renderingMode(.original).resizable().scaledToFit()' in header
-assert 'app.go(.settings)' in header and '.cxID("settings")' in header and 'LayoLinkSignature' not in header
-assert 'VStack(alignment: .leading' in header and 'Text(subtitle)' in header and '.isHeader' in header
-assert 'homeScene(theme)' in horizon and horizon.count('Image("Scene-" + theme.rawValue)') == 2
-assert 'shortcut("import18"' not in files["Tasks.swift"] and 'shortcut("gear18"' not in files["Tasks.swift"]
-assert 'settings.advanced' not in files["Settings.swift"] and '高级选项' not in files["Settings.swift"]
-brand = assets / "LayoLinkMark.imageset"
+
+import argparse
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--spec", type=Path, help="read-only directory containing the approved iOS tokens")
+args = parser.parse_args()
+colors = {}
+for name, body in re.findall(r"private static let (\w+) = Palette\((.*?)\n    \)", appearance, re.S):
+    pairs = re.findall(r"(\w+):\s*(0x[0-9a-fA-F]{6}|\d+\.\d+)", body)
+    colors[name] = {k: int(v, 16) if v.startswith("0x") else float(v) for k,v in pairs}
+    assert len(colors[name]) == len(pairs)
+assert set(colors) == {"airLight", "airDark", "softLight", "softDark"}
+tags = []
+for line in appearance.splitlines():
+    if "zhName:" in line and "lightDot:" in line:
+        tag = {k: v if v else "#" + rgb for k,v,rgb in re.findall(r'(\w+): (?:"([^"]+)"|0x([0-9A-F]{6}))', line)}
+        assert tag.pop("lightHex") == tag["lightDot"]
+        tags.append(tag)
+assert len(tags) == 8
+fingerprint = hashlib.sha256(json.dumps([colors,tags],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+assert fingerprint == "e86a90cde6d5ac812c0ebf2859c06b8df6fc11427a4cabaa9c4d2eb5f35bfeb5", "unreviewed palette change " + fingerprint
+
+if args.spec:
+    spec = json.loads((args.spec / "tokens.json").read_text(encoding="utf8"))
+    assert spec["meta"]["version"] == "2.4.0"
+    assert tags == spec["tagPalette"]
+    # Match all native fields, including rgba opacity, independently of the fingerprint.
+    renamed = {"inkOnHeroPrimary":"heroInkPrimary", "inkOnHeroSecondary":"heroInkSecondary",
+               "statusUpOnHeroBg":"heroStatusUpBg", "statusUpOnHeroFg":"heroStatusUpFg"}
+    opacity = {"bgCard":"bgCardAlpha","bgHero":"bgHeroAlpha","bgSubtle":"bgSubtleAlpha",
+               "bgFocusRow":"bgFocusAlpha","specularTopEdge":"specularTopAlpha",
+               "hairlineDivider":"hairlineAlpha","chartSelectionBand":"chartSelectionAlpha",
+               "ringTrack":"ringTrackAlpha","dockBg":"dockBgAlpha","dockRim":"dockRimAlpha",
+               "dockActiveHalo":"dockActiveHaloAlpha"}
+    count = 0
+    for preset,prefix in [("air_glass","air"),("soft_monolith","soft")]:
+        for mode in ("light","dark"):
+            fields = colors[prefix + mode.title()]
+            for key, token in spec["presets"][preset][mode].items():
+                field = renamed.get(key, key.removesuffix("Hex"))
+                if key in ("bgCard","bgHero","dockBg"): field += "Tint"
+                if token.startswith("#"):
+                    rgb, alpha = int(token[1:],16), 1.0
+                else:
+                    red, green, blue, value = re.findall(r"[\d.]+", token)
+                    rgb, alpha = int(red)*65536 + int(green)*256 + int(blue), float(value)
+                assert fields[field] == rgb, (prefix,mode,key,token)
+                if key in opacity: assert fields[opacity[key]] == alpha, (prefix,mode,key,alpha)
+                count += 1
+    print(f"PASS   Matched {count} authoritative color and alpha tokens and 8 named swatches")
+
+def luminance(rgb):
+    def linear(shift):
+        v = ((rgb >> shift) & 255) / 255
+        return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+    return .2126 * linear(16) + .7152 * linear(8) + .0722 * linear(0)
+
+results = {}
+def require(name, fg, bg, minimum=4.5):
+    a,b = sorted([luminance(fg),luminance(bg)])
+    ratio = (b + .05) / (a + .05)
+    assert ratio >= minimum, (name, hex(fg), hex(bg), ratio, minimum)
+    results.setdefault(minimum,[]).append((ratio,name))
+
+for name,p in colors.items():
+    card = p["bgCardEffective"]
+    for role in ("inkPrimary","inkSecondary","inkMuted","inkPlaceholder","accentSignal","chartPercentileLabel"):
+        require(name+"."+role, p[role], card)
+    for prefix in ("btnStrongPrimary","btnStrongPressed","btnStrongLoading","btnStrongDisabled","btnPrimary","btnSecondary",
+                   "statusUp","statusWarn","statusAlert","marketUp","marketDown"):
+        require(name+"."+prefix,p[prefix+"Fg"],p[prefix+"Bg"])
+    for role in ("borderInput","chartTrendUp","chartTrendDown","chartTrendFlat","chartPercentileLine","chartEtfLow","chartEtfHigh"):
+        require(name+"."+role,p[role],card,3)
+    for role in ("dockIcon","dockIconActive"):
+        require(name+"."+role,p[role],p["dockBgEffective"],3)
+    require(name+".starlight",p["starlightAiOrbFg"],p["dockBgEffective"])
+    require(name+".starlightSolid",p["starlightAiOrbReduceTransparencyFg"],p["reduceTransparencyCardBg"])
+    require(name+".inputCanvas",p["borderInput"],p["bgCanvas"],3)
+    mode = "dark" if name.endswith("Dark") else "light"
+    for tag in tags:
+        dot, check = [int(tag[mode+suffix][1:],16) for suffix in ("Dot","CheckFg")]
+        require(name+"."+tag["id"],dot,card,3)
+        require(name+"."+tag["id"]+".tick",check,dot,7 if mode == "dark" else 3)
+p = colors["softLight"]
+require("softLight.heroInk",p["heroInkPrimary"],p["bgHeroEffective"])
+require("softLight.heroSub",p["heroInkSecondary"],p["bgHeroEffective"])
+require("softLight.heroStatus",p["heroStatusUpFg"],p["heroStatusUpBg"])
+assert sum(map(len, results.values())) == 183
+for gate,pairs in sorted(results.items()):
+    minimum, role = min(pairs)
+    print(f"PASS   {len(pairs):3d} pairs >= {gate}:1, lowest {role} {minimum:.3f}:1")
+for name,p in colors.items():
+    for prefix in ("heroMarketUp", "heroMarketDown"):
+        require(name+"."+prefix,p[prefix+"Fg"],p[prefix+"Bg"])
+    for role in ("heroChartUp","heroChartDown"):
+        require(name+"."+role,p[role],p["bgHeroEffective"],3)
+    for role in ("inkPrimary","inkSecondary","inkMuted","inkPlaceholder","accentSignal"):
+        require(name+".opaque."+role,p[role],p["reduceTransparencyCardBg"])
+print("PASS   Additional hero directions and opaque fallback text")
+brand = assets/"LayoLinkMark.imageset"
 entry, = json.loads((brand/"Contents.json").read_text("utf8"))["images"]
 drawing = brand / entry["filename"]
 assert drawing.read_bytes() == (root/"Brand/LayoLink-Mark.svg").read_bytes()
 assert ET.parse(drawing).getroot().get("viewBox") == "0 0 671 744"
-print("PASS   Three home headers, original standalone SVG and themed scene overlays")
-
-sync = files["PhoneSync.swift"].split("struct HomeSyncButton: View {", 1)[1].split("struct LinkSettings:", 1)[0]
-assert "app.homeSyncStatus(showPoll:" in header and "HomeSyncButton(status:" in header
-assert "ViewThatFits(in: .horizontal)" in header and ".task(id: app.linkBusy)" in header
-assert '.cxID("home.sync")' in sync and "app.go(.transfer)" in sync and ".hitArea()" in sync
-assert "status.title(on: app.day)" in sync and ".accessibilityLabel(" in sync
-assert not any(token in sync for token in ("linkMessage", "linkToken", "linkConflicts", "workspace.", "syncLink("))
-markers = set(re.findall(r'return \("([^"]+)", \.', sync))
-assert markers and all((assets/f"cx-{name}.imageset").exists() for name in markers)
-assert "static let defaultValue = PageSpacing.standardMargin" in files["Styles.swift"]
-print("PASS   Home sync status, icon assets, accessible shortcut and shared margins")
-
-lead = files["Styles.swift"].split("struct HomeLeadGroup<", 1)[1].split("struct MainHeading:", 1)[0]
-assert "PageSpacing.HomeHeading.separation" in lead and "HomeGroup(" in lead
-assert ".background(" not in lead and ".overlay(" not in lead and ".padding(.horizontal" not in header
-assert ".pageMargins()" in files["TaskCard.swift"] and "taskAnchor(.section," in files["TaskPage.swift"]
+path, = re.findall(rb"<path\b[^>]+/>", drawing.read_bytes())
+assert hashlib.sha256(path).hexdigest() == "0c41414622bb117a57cef41cd574be0647ca9cc7d60e2ef7070d9b0f43f62ad3"
+assert hashlib.sha256((assets/"AppIcon.appiconset/LayoLink.png").read_bytes()).hexdigest() == (
+    "100f511188d784b6d0be494b578308aeef4ba898499b99ae7fad1509cfe182b3")
+header = files["Styles.swift"].split("private struct HomeSettings:", 1)[1].split("private struct HomeMetadata:", 1)[0]
+assert 'app.go(.settings)' in header and '.cxID("settings")' in header and "Circle()" not in header
+assert "LayoBrandMark(height: height).frame(width: 44, height: 44)" in header
+assert files["Tasks.swift"].count("HomeFeed(title:") == 2 and files["Portfolio.swift"].count("HomeFeed(title:") == 1
+assert "HomeSyncButton(status:" in files["Styles.swift"] and ".task(id: app.linkBusy)" in files["Styles.swift"]
+assert '.cxID("home.sync")' in files["PhoneSync.swift"]
 assert all(".taskSectionAnchor(group," in files[name] for name in ["Tasks.swift", "TaskPage.swift"])
 assert ".taskAnchor(.context)" in files["Tasks.swift"] and ".taskAnchor(.context)" in files["TaskPage.swift"]
-print("PASS   Standalone headings, shared margins and measured editor anchors")
-
-# Conservative character advance estimate. Verify actual text and hit targets in the simulator.
-for width in (430, 393, 390, 375, 360, 320):
-    margin = 18 if width >= 390 else 16 if width > 360 else 12
-    content = width - 2 * (margin + 14)
-    for scale in (1, 1.21, 1.46 * 1.10):
-        # Allow the full date and the longest receipt to occupy separate lines on small screens.
-        mark = 36 if width <= 360 else 40 if scale > 1.21 else 47
-        title_space = width - 2 * margin - mark - 16
-        date_width = 11 * 13 * scale
-        receipt_width = 14 + 4 + 11 * 12 * scale
-        assert max(date_width, receipt_width) <= title_space
-        if width == 430 and scale == 1:
-            assert date_width + 12 + receipt_width <= title_space
-        assert 20 + 37 + 24 + 4 * 14 * scale + 19 + 4 <= content
-        assert 30 + 10 + 2 * 14 * scale + 15 + 14 + 4 * 13 * scale + 13 <= content
-        assert (width - 32 - 68 - 8) / 3 >= 44
-print("PASS   Width budgets at 430/393/390/375/360/320 pt through 1.606x (estimates only)")
+assert ".pageMargins()" in files["TaskCard.swift"]
+assert 'tabBarMinimizeBehavior' not in "".join(files.values())
+assert not any(re.search(r'"[^"\n]*(?:LayoDS|v2\.[34]|Apple 智能|从思源创建)', x, re.I) for x in files.values())
+for width in (320,360,375,390,402,430,440):
+    inset = 20 if width >= 430 else 16
+    orb = 46 if width <= 360 else 48
+    assert (width - 2 * (inset + orb + 8) - 8) / 3 >= 44
+    assert width - 2 * (inset + 16) >= 5 * 44 + 6
+print("PASS   Brand vector, app icon, shared headers, anchored editors and 320–440pt touch budgets")

@@ -39,22 +39,22 @@ final class Checker {
         defer { defaults.removePersistentDomain(forName: suite) }
         func load() -> Appearance { Appearance(defaults: defaults, key: "choice") }
         let model = load()
-        try check(model.theme == .dawn, "theme default")
+        try check(model.theme == .airGlass, "theme default")
         defaults.set("future", forKey: "choice")
-        try check(load().theme == .dawn, "unknown theme")
+        try check(load().theme == .airGlass, "unknown theme")
         defaults.set(123, forKey: "choice")
-        try check(load().theme == .dawn, "invalid theme type")
+        try check(load().theme == .airGlass, "invalid theme type")
         let invalidated = DispatchSemaphore(value: 0)
         _ = withObservationTracking {
             model.theme.palette.action
         } onChange: {
             invalidated.signal()
         }
-        model.select(.forest)
+        model.select(.softMonolith)
         try check(invalidated.wait(timeout: .now()) == .success, "notify rendered theme readers")
-        let colors: [UInt32] = [0x4059a7, 0x146553, 0x00668b, 0x904b22, 0x70449e]
+        let colors: [UInt32] = [0x4A41D9, 0x5248E8]
         try check(AppTheme.allCases.map { $0.palette.action } == colors, "approved themes")
-        let darkColors: [UInt32] = [0x7b9df8, 0x42cba8, 0x4bc0ee, 0xe69966, 0xbd93f0]
+        let darkColors: [UInt32] = [0xA59EFF, 0xACA6FF]
         try check(AppTheme.allCases.map { $0.darkPalette.action } == darkColors, "approved dark themes")
         func luminance(_ rgb: UInt32) -> Double {
             func channel(_ shift: Int) -> Double {
@@ -67,24 +67,53 @@ final class Checker {
             let la = luminance(a), lb = luminance(b)
             return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
         }
+        for legacy in ["dawn", "forest", "sea", "sand", "dusk"] {
+            defaults.set(legacy, forKey: "choice")
+            defaults.set("深色", forKey: "layolink.assistant.appearance")
+            try check(load().theme == .airGlass && defaults.string(forKey: "choice") == "air_glass", "upgrade " + legacy)
+            try check(defaults.string(forKey: "layolink.assistant.appearance") == "深色", "preserve display mode")
+        }
+        try check(LayoTagSwatch.all.count == 8 && LayoTagSwatch.match("#377EF6")?.id == "azure", "legacy tag contrast")
         for theme in AppTheme.allCases {
             model.select(theme)
             try check(model.theme == theme && load().theme == theme, "switch and restore " + theme.rawValue)
-            let p = theme.palette
-            try check(luminance(p.pressed) < luminance(p.action), "pressed state")
-            for (fg, bg) in [(p.action, UInt32(0xffffff)), (p.action, p.selected), (p.ink, p.edge),
-                             (p.muted, p.soft), (p.secondary, p.paper)] {
-                try check(contrast(fg, bg) >= 4.5, "theme contrast " + p.name)
-            }
-            let d = theme.darkPalette
-            try check(luminance(d.pressed) < luminance(d.action), "dark pressed state " + d.name)
-            for (fg, bg) in [(d.ink, d.edge), (d.ink, d.paper), (d.muted, d.paper),
-                             (d.muted, d.soft), (d.action, d.paper), (d.action, d.selected),
-                             (d.secondary, d.paper)] {
-                try check(contrast(fg, bg) >= 4.5, "dark theme contrast " + d.name)
+            for (dark, p) in [(false, theme.palette), (true, theme.darkPalette)] {
+                let pairs: [(UInt32, UInt32)] = [
+                    (p.inkPrimary,p.paper), (p.inkSecondary,p.paper), (p.inkMuted,p.paper),
+                    (p.inkPlaceholder,p.paper), (p.accentSignal,p.paper), (p.btnStrongPrimaryFg,p.btnStrongPrimaryBg),
+                    (p.btnStrongPressedFg,p.btnStrongPressedBg), (p.btnStrongLoadingFg,p.btnStrongLoadingBg),
+                    (p.btnStrongDisabledFg,p.btnStrongDisabledBg), (p.btnPrimaryFg,p.btnPrimaryBg), (p.btnSecondaryFg,p.btnSecondaryBg),
+                    (p.statusUpFg,p.statusUpBg), (p.statusWarnFg,p.statusWarnBg), (p.statusAlertFg,p.statusAlertBg),
+                    (p.marketUpFg,p.marketUpBg), (p.marketDownFg,p.marketDownBg), (p.heroInkPrimary,p.bgHeroEffective),
+                    (p.heroInkSecondary,p.bgHeroEffective), (p.heroMarketUpFg,p.heroMarketUpBg), (p.heroMarketDownFg,p.heroMarketDownBg),
+                    (p.chartPercentileLabel,p.paper), (p.starlightAiOrbFg,p.dockBgEffective),
+                    (p.starlightAiOrbReduceTransparencyFg,p.reduceTransparencyCardBg)
+                ]
+                for (fg, bg) in pairs {
+                    try check(contrast(fg, bg) >= 4.5, "text contrast \(p.name) \(dark) \(String(fg, radix: 16))")
+                }
+                let strokes = [p.borderInput,p.chartTrendUp,p.chartTrendDown,p.chartTrendFlat,p.chartPercentileLine,p.chartEtfLow,p.chartEtfHigh]
+                for stroke in strokes {
+                    try check(contrast(stroke, p.paper) >= 3.0, "UI contrast \(p.name) \(dark) \(String(stroke, radix: 16))")
+                }
+                for swatch in LayoTagSwatch.all {
+                    let dot = dark ? swatch.darkDot : swatch.lightDot
+                    try check(contrast(dot,p.paper) >= 3, "tag " + swatch.zhName)
+                    try check(contrast(dark ? swatch.darkCheckFg : swatch.lightCheckFg,dot) >= (dark ? 7 : 3), "check " + swatch.zhName)
+                }
             }
         }
-        let settingsScreens: [Screen] = [.settings, .advanced, .transfer, .service, .tracking, .rates, .studies, .recycle, .privacy]
+        let day = try DayBoundary(iso: "2026-12-29")
+        let noon = day.start + 43_200_000
+        let now = DayBoundary.date(noon)
+        try check(TaskDeadline(day.start, day: day, now: now)?.overdue == false, "date-only includes today")
+        try check(TaskDeadline(day.adding(-1), day: day, now: now)?.overdue == true, "yesterday overdue")
+        try check(TaskDeadline(noon - 60_000, day: day, now: now)?.overdue == true, "past minute overdue")
+        try check(TaskDeadline(noon + 60_000, day: day, now: now)?.label == "今天 12:01 截止", "later today is neutral and timed")
+        try check(TaskDeadline(nil, day: day, now: now) == nil, "no invented deadline")
+        try check(LayoUndoDuration.inlineTaskTapOutsideSaveMs == 2000 && LayoUndoDuration.standardActionMs == 5000,
+                  "inline autosave and ordinary undo lanes")
+        let settingsScreens: [Screen] = [.settings, .appearance, .advanced, .transfer, .service, .tracking, .rates, .studies, .recycle, .privacy]
         try check(settingsScreens.allSatisfy(\.isSettingsScreen), "settings routes")
         try check(![Screen.catalog, .proposals, .allRecords, .funds].contains(where: \.isSettingsScreen), "non-settings routes")
     }
@@ -608,9 +637,9 @@ final class Checker {
         try check(capture.meter == nil, "old tap cannot start next timer")
         try check(VoiceHold.delay == .milliseconds(360), "single hold deadline")
         try check(!VoiceHold.moved(CGSize(width: 6, height: 8)) &&
-                  VoiceHold.moved(CGSize(width: 6, height: 9)), "stationary versus insertion drag")
-        try check(!VoiceHold.cancelling(CGSize(width: 90, height: -54)) &&
-                  VoiceHold.cancelling(CGSize(width: 0, height: -55)) &&
+                  VoiceHold.moved(CGSize(width: 8, height: 10)), "stationary versus insertion drag")
+        try check(!VoiceHold.cancelling(CGSize(width: 90, height: -56)) &&
+                  VoiceHold.cancelling(CGSize(width: 0, height: -57)) &&
                   !VoiceHold.cancelling(.zero), "slide up and return")
         try check([0, 3, 59, 60, 601].map(VoiceHold.clock) == ["0:00", "0:03", "0:59", "1:00", "10:01"],
                   "elapsed recording time")
@@ -1237,7 +1266,7 @@ extension Checker {
             == ordered.firstIndex(of: ids[1]), "preview follows evening reorder")
         try check(w.todayPreview(on: DayBoundary(DayBoundary.date(day.next))).allSatisfy { $0.id != "evening" },
                   "yesterday evening rolls forward as ordinary work")
-        let clearances: [(CGFloat, CGFloat)] = [(0, 12), (12, 12), (20, 20), (21, 21), (34, 21), (40, 27)]
+        let clearances: [(CGFloat, CGFloat)] = [(0, 12), (12, 12), (20, 18), (21, 19), (34, 32), (40, 38)]
         for (safe, expected) in clearances {
             let bottom = DockLayout.bottomInset(safeArea: safe, keyboard: false)
             try check(bottom == expected, "floating dock follows the device, not a second safe-area margin")
@@ -1248,7 +1277,7 @@ extension Checker {
             try check(DockLayout.contentInset(bottom: bottom) >= bottom + DockLayout.height + DockLayout.menuGap,
                       "menu clears dock")
             let home = DockLayout.contentInset(bottom: bottom, home: true)
-            try check(home == bottom + DockLayout.height + 24, "home content clears the glass at the end of the feed")
+            try check(home == max(96, bottom + DockLayout.height + 26), "home content clears the glass at the end of the feed")
             try check(DockLayout.contentInset(bottom: bottom) == bottom + DockLayout.height + 14,
                       "last row clears the floating button when scrolled to the end")
         }
@@ -1422,57 +1451,38 @@ extension Checker {
     }
 
     private func exerciseFloatingDock() throws {
-        let phone = DockLayout(safeArea: 34, keyboard: false, assistant: false, systemTabs: true)
-        try check(phone.bottom == 21 && phone.bottom - 13 == 8 && phone.editorBottom - phone.bottom == 19,
-                  "15 Pro Max: match the reference gap above the home indicator")
-        try check(DockLayout.height == 58 && phone.homeHeight == 62 && DockLayout.actionSpace == 68,
-                  "independent add target, system bar and 10 pt separation")
         let window = CGRect(x: 0, y: 59, width: 430, height: 873)
-        let devices: [(CGFloat, CGFloat)] = [(0, 12), (21, 21), (34, 21), (40, 27)]
-        for (safe, gap) in devices {
-            let root = DockLayout(safeArea: safe, keyboard: false, assistant: false, systemTabs: true)
-            let slot = CGRect(x: 16, y: window.maxY - gap - root.homeHeight, width: 330, height: root.homeHeight)
-            try check(root.bottom == gap && root.systemBarFrame(in: slot).maxY == window.maxY,
-                      "adaptive native frame ends at the window bottom")
-            let detail = DockLayout.detail(bottom: root.bottom, floating: true, assistant: false, editing: false)
-            try check(detail.reserved == 0 && detail.tail == gap + 58 + 14,
-                      "secondary list scrolls under the floating add control")
-            let keyboard = DockLayout(safeArea: safe, keyboard: true, assistant: true, systemTabs: true)
-            let panel = DockLayout.home(bottom: keyboard.bottom, assistant: true, barHeight: keyboard.homeHeight)
-            try check(keyboard.bottom == 6 && keyboard.editorBottom == 6 && panel.reserved == 6 + 58 + 24
-                      && panel.tail == 0, "keyboard reserve is independent of the device chin")
-        }
-        for native in [false, true] {
-            let dock = DockLayout(safeArea: 34, keyboard: false, assistant: false, systemTabs: native)
+        for (safe, gap) in [(0, 12), (21, 19), (34, 32), (40, 38)] {
+            let dock = DockLayout(safeArea: CGFloat(safe), keyboard: false, assistant: false)
+            try check(dock.bottom == CGFloat(gap) && dock.homeHeight == 50, "stable floating capsule and home clearance")
             let home = DockLayout.home(bottom: dock.bottom, assistant: false, barHeight: dock.homeHeight)
+            try check(home.reserved == 0 && home.tail == max(96, CGFloat(gap) + 76), "feed passes behind tabs")
             let top = window.maxY - dock.bottom - dock.homeHeight
-            try check(home.reserved == 0 && home.tail == window.maxY - top + 24, "feed passes behind tabs")
-            try check(top - VoiceHold.gap == (native ? 836 : 840), "voice pill clears the entire dock")
+            try check(window.maxY - home.tail <= top - 26, "last item clears dock")
             let drag: (CGFloat) -> Bool = { y in
                 DockLayout.canLift(at: CGPoint(x: window.midX, y: y), frame: window, bottom: dock.bottom,
                                    home: true, plus: nil, barHeight: dock.homeHeight)
             }
-            try check(drag(top - 1) && !drag(top) && !drag(top + 2), "no row pickup inside a native tab")
-            try check(window.maxY - home.tail - PageSpacing.homeEnd == top - 37,
-                      "last shortcut clears the bar at maximum scroll")
-            let expanded = DockLayout(safeArea: 34, keyboard: false, assistant: true, systemTabs: native)
-            let typing = DockLayout(safeArea: 34, keyboard: true, assistant: true, systemTabs: native)
-            try check(expanded.bottom == 40 && expanded.homeHeight == 58 && typing.bottom == 6
-                      && typing.editorBottom == 6 && typing.homeHeight == 58, "assistant and keyboard stay independent")
-        }
-        for width in [CGFloat(320), 375, 390, 430] {
-            let inset = DockLayout.sideInset
-            for left in [false, true] {
-                let plus = CGRect(x: left ? inset : width - inset - 58, y: window.maxY - 21 - 58, width: 58, height: 58)
-                let slot = CGRect(x: left ? inset + DockLayout.actionSpace : inset,
-                                  y: window.maxY - phone.bottom - phone.homeHeight,
-                                  width: width - 2 * inset - DockLayout.actionSpace, height: phone.homeHeight)
-                let system = phone.systemBarFrame(in: slot)
-                try check(system.minX >= 0 && system.maxX <= width && system.maxY == window.maxY,
-                          "system bar reaches the physical bottom exactly once")
-                try check(slot.maxY == plus.maxY && (left ? slot.minX - plus.maxX : plus.minX - slot.maxX) == 10,
-                          "both handedness settings keep separate targets on the same baseline")
-                try check((slot.width - 8) / 3 >= 44 && !slot.intersects(plus), "three accessible tabs and independent add")
+            try check(drag(top - 1) && !drag(top) && !drag(top + 2), "no row pickup inside a tab")
+            let keyboard = DockLayout(safeArea: CGFloat(safe), keyboard: true, assistant: true)
+            let panel = DockLayout.home(bottom: keyboard.bottom, assistant: true, barHeight: keyboard.homeHeight)
+            try check(keyboard.bottom == 6 && keyboard.editorBottom == 6 && panel.reserved == 80
+                      && panel.tail == 0, "keyboard reserve is independent of the device chin")
+            for width in [CGFloat(320), 360, 375, 390, 402, 430, 440] {
+                let inset = DockLayout.horizontalInset(for: width)
+                let orb = DockLayout.orbDiameter(for: width)
+                try check(inset >= 16 && orb >= 46 && orb <= 48, "unobstructed circular targets")
+                let slotWidth = width - 2 * (inset + orb + DockLayout.orbSpacing)
+                let midY = top + dock.homeHeight / 2
+                for left in [false, true] {
+                    let plus = CGRect(x: left ? inset : width - inset - orb, y: midY - orb / 2, width: orb, height: orb)
+                    let ai = plus.offsetBy(dx: (left ? 1 : -1) * (orb + DockLayout.orbSpacing), dy: 0)
+                    let slot = CGRect(x: left ? width - inset - slotWidth : inset, y: top, width: slotWidth, height: dock.homeHeight)
+                    try check(!slot.intersects(ai) && !slot.intersects(plus) && !ai.intersects(plus), "three separate targets")
+                    try check((slot.width - 8) / 3 >= 44 && slot.midY == ai.midY && ai.midY == plus.midY,
+                              "three accessible tabs and two centered orbs in both handedness settings")
+                    try check((left ? slot.minX - ai.maxX : ai.minX - slot.maxX) == 8, "spacing survives mirroring")
+                }
             }
         }
     }
@@ -1576,35 +1586,35 @@ extension Checker {
         let heading = PageSpacing.HomeHeading(viewport: phone, largeText: false)
         let titleTop = 59 + heading.topInset
         let cardTop = titleTop + heading.minimumHeight + PageSpacing.HomeHeading.separation
-        try check(titleTop == 83 && heading.markWidth == 47 && heading.titleSize == 30,
+        try check(titleTop == 73 && heading.markHeight == 32 && heading.titleSize == 30,
                   "15 Pro Max standalone heading and full size brand mark")
-        try check(cardTop == 153 && PageSpacing.HomeHeading.separation == 16
-                  && cardTop + PageSpacing.HomeHeading.contentInset == 162 && PageSpacing.HomeHeading.corner == 17,
+        try check(cardTop == 141 && PageSpacing.HomeHeading.separation == 14
+                  && cardTop + PageSpacing.HomeHeading.contentInset == 157 && PageSpacing.HomeHeading.corner == 20,
                   "independent heading preserves the first card's content origin")
         let compactHeader = PageSpacing.HomeHeading(viewport: CGSize(width: 320, height: 475), largeText: false)
-        try check(compactHeader.topInset + compactHeader.minimumHeight + PageSpacing.HomeHeading.separation == 84
-                  && compactHeader.markWidth == 36 && compactHeader.titleSize == 28,
+        try check(compactHeader.topInset + compactHeader.minimumHeight + PageSpacing.HomeHeading.separation == 72
+                  && compactHeader.markHeight == 28 && compactHeader.titleSize == 28,
                   "compact heading preserves usable text space")
         for width in [CGFloat(320), 360, 375, 390, 430] {
             for large in [false, true] {
                 let header = PageSpacing.HomeHeading(viewport: CGSize(width: width, height: 700), largeText: large)
                 let edge = PageSpacing.sideMargin(width: width)
-                try check(edge == (width >= 390 ? 18 : width > 360 ? 16 : 12)
-                          && width - 2 * (edge + PageSpacing.homeInset) >= 270,
+                try check(edge == (width >= 430 ? 20 : width >= 390 ? 18 : width > 360 ? 16 : 12)
+                          && width - 2 * (edge + PageSpacing.homeInset) >= 264,
                           "heading aligns to the outer edge of the card without squeezing the inner text")
                 let labelWidth = width - 2 * edge - PageSpacing.HomeHeading.gap - header.markWidth
                 let titleWidth = 4 * header.titleSize * CGFloat(large ? 1.46 : 1.21) * 1.10
                 let subtitleWidth = 10 * 13 * CGFloat(large ? 1.46 : 1.21) * 1.10
-                try check(labelWidth >= max(titleWidth, subtitleWidth) && header.markWidth >= 36,
+                try check(labelWidth >= max(titleWidth, subtitleWidth) && header.markHeight >= 28,
                           "four-character title and currency/date have space beside the original mark")
                 try check(abs(header.markHeight * 671 - header.markWidth * 744) < 0.001
                           && header.markHeight <= header.minimumHeight,
                           "full uncropped vector height fits header")
             }
         }
-        try check(phone.width - 2 * PageSpacing.sideMargin(width: phone.width) == 394
-                  && PageSpacing.homeInset == 13 && PageSpacing.homeInset + PageSpacing.standardMargin == 31,
-                  "15 Pro Max 18pt outer margins with unchanged card padding")
+        try check(phone.width - 2 * PageSpacing.sideMargin(width: phone.width) == 390
+                  && PageSpacing.homeInset == 16 && PageSpacing.homeInset + PageSpacing.standardMargin == 34,
+                  "15 Pro Max 20pt margins and 16pt card padding")
         try check(PageSpacing.detailCard == 16 && PageSpacing.detailCard > PageSpacing.fade,
                   "first group and controls are clear of the fade")
         try exerciseTaskEditorPlacement()
@@ -1623,8 +1633,8 @@ extension Checker {
             let bottom = DockLayout.bottomInset(safeArea: safe, keyboard: false)
             let home = DockLayout.home(bottom: bottom, assistant: false)
             let writing = DockLayout.home(bottom: bottom, assistant: true)
-            try check(home.reserved == 0 && home.tail == bottom + 58 + 24, "home scrolls behind glass and clears at end")
-            try check(writing.reserved == home.tail && writing.tail == 0, "assistant has separate clearance")
+            try check(home.reserved == 0 && home.tail == max(96, bottom + 50 + 26), "home scrolls behind glass and clears at end")
+            try check(writing.reserved == bottom + 48 + 26 && writing.tail == 0, "assistant has separate clearance")
             let viewport = 873 - home.tail
             for row in [CGFloat(44), 74] {
                 try check(PageSpacing.shortcutOffset(top: viewport - row + 0.33, row: row, viewport: viewport,
@@ -1638,24 +1648,24 @@ extension Checker {
                     }
                     let travel = max(0, top + row + PageSpacing.homeEnd - viewport)
                     try check(top + row <= viewport || top + delta(0) >= 873, "shortcuts initially clear of glass")
-                    try check(delta(travel) == 0 && top + row - travel <= viewport && top <= max(length + 12, viewport),
+                    try check(delta(travel) == 0 && top + row - travel <= viewport && top <= max(length + PageSpacing.groups, viewport),
                               "no dock-sized gap after scrolling")
                     try check(delta(-12) == delta(0) && delta(travel / 2) <= delta(0) && delta(travel + 12) == 0,
                               "monotone shortcut travel without bounce overshoot")
                 }
             }
             let detail = DockLayout.detail(bottom: bottom, floating: true, assistant: false, editing: false)
-            try check(detail.reserved == 0 && detail.tail == bottom + 58 + 14, "only the last row clears the floating plus")
+            try check(detail.reserved == 0 && detail.tail == max(96, bottom + 48 + 14), "only the last row clears the floating plus")
             let plain = DockLayout.detail(bottom: bottom, floating: false, assistant: false, editing: false)
             try check(plain.reserved == 0 && plain.tail == bottom, "no empty strip on read-only or locked pages")
             let assistant = DockLayout.detail(bottom: bottom, floating: true, assistant: true, editing: false)
-            try check(assistant.reserved == detail.tail && assistant.tail == 0, "assistant keeps control clearance")
+            try check(assistant.reserved == bottom + 48 + 14 && assistant.tail == 0, "assistant keeps control clearance")
             let selection = DockLayout.detail(bottom: bottom, floating: false, assistant: false, editing: true)
             try check(selection.reserved == 0 && selection.tail == 0, "no double clearance in selection")
             for width in [CGFloat(320), 375, 430] {
                 let frame = CGRect(x: 0, y: 59, width: width, height: 873)
-                for x in [CGFloat(16), width - 74] {
-                    let button = CGRect(x: x, y: frame.maxY - bottom - 58, width: 58, height: 58)
+                for x in [CGFloat(16), width - 64] {
+                    let button = CGRect(x: x, y: frame.maxY - bottom - 48, width: 48, height: 48)
                     let visible = CGPoint(x: width / 2, y: button.midY)
                     try check(DockLayout.canLift(at: visible, frame: frame, bottom: bottom, home: false, plus: button),
                               "visible row alongside left or right plus accepts drag")
@@ -2984,7 +2994,7 @@ extension Checker {
         state.rev = 1
         state.dirty = false
         try app.checkpoint(state)
-        try check(app.homeSyncStatus() == .pending, "no confirmation means no success claim")
+        try check(app.homeSyncStatus() == .waiting, "no receipt and nothing outstanding is neither a success nor a pending upload")
         state.success = now
         try app.checkpoint(state)
         try check(app.homeSyncStatus()?.title(on: day) == "已同步 08:18", "use NAS receipt time, not current time")
@@ -3001,15 +3011,15 @@ extension Checker {
                   "short background poll keeps last confirmation, long operation shows progress")
         state.pending = Data([1])
         try app.checkpoint(state)
-        try check(app.homeSyncStatus(showPoll: false) == .syncing, "uploads always show progress")
+        try check(app.homeSyncStatus(showPoll: false) == .pending && app.homeSyncStatus() == .pending, "pending must outrank polling")
         app.linkBusy = false
         try check(app.homeSyncStatus() == .pending, "unacknowledged upload outranks previous success")
         app.reportLink("private details", issue: true)
-        try check(app.homeSyncStatus() == .problem && app.homeSyncStatus()?.title(on: day) == "同步异常",
+        try check(app.homeSyncStatus() == .problem && app.homeSyncStatus()?.title(on: day) == "连接异常",
                   "the home hint never exposes raw error text")
         app.linkConflicts = [.init(id: "trade", title: "不应显示", group: "交易", local: "买", remote: "卖",
                                    containsTrade: true)]
-        try check(app.homeSyncStatus() == .conflict && app.homeSyncStatus()?.title(on: day) == "同步冲突",
+        try check(app.homeSyncStatus() == .conflict && app.homeSyncStatus()?.title(on: day) == "有冲突待核对",
                   "conflict takes precedence over generic error without exposing records")
         app.update { $0.local.link?.enabled = false }
         try check(app.homeSyncStatus() == .paused, "paused connection never looks like a successful sync")

@@ -31,6 +31,7 @@ enum Screen: Hashable {
     case allRecords
     case funds
     case settings
+    case appearance
     case advanced
     case transfer
     case service
@@ -42,7 +43,7 @@ enum Screen: Hashable {
 
     var isSettingsScreen: Bool {
         switch self {
-        case .settings, .advanced, .transfer, .service, .tracking, .rates, .studies, .recycle, .privacy:
+        case .settings, .appearance, .advanced, .transfer, .service, .tracking, .rates, .studies, .recycle, .privacy:
             return true
         default:
             return false
@@ -549,7 +550,8 @@ final class AppStore {
             return
         }
         if path.last == .allRecords {
-            editor = .journal(.reviews, nil)
+            let target: JournalSection = [.trades, .reviews, .ideas, .articles].contains(journalFilter) ? journalFilter : .reviews
+            editor = .journal(target, nil)
             return
         }
         if path.last == .funds {

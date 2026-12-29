@@ -5,6 +5,14 @@ import UIKit
 final class PhoneUpdates {
     var checking = false
     var status = ""
+    var summary: String {
+        if checking { return "检查中" }
+        if let release { return "可更新至 \(release.version)" }
+        if status == "已是最新版本。" { return "已是最新" }
+        if status.hasPrefix("请先") { return "未配对" }
+        if status.hasPrefix("无法") { return "检查失败" }
+        return status.isEmpty ? "尚未检查" : "暂无更新"
+    }
     var showing = false
     var release: PhoneRelease?
     private var nextAttempt = Date.distantPast
@@ -45,7 +53,7 @@ final class PhoneUpdates {
                   let number = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
                   let build = Int(number) else { throw LinkAPI.invalid }
             guard try item.isNewer(than: version, build: build) else {
-                if manual { status = "已是最新版本。" }
+                status = "已是最新版本。"
                 return
             }
             if !manual && defaults.string(forKey: "deferredVersion") == key(item)
@@ -113,7 +121,7 @@ struct UpdateSheet: View {
                     .padding(.horizontal, 14)
                 }
                 .frame(minHeight: 52)
-                .background(Color.glassBarFill)
+                .background { TopBarSurface() }
                 .overlay(alignment: .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
 
                 ScrollView {
@@ -128,10 +136,10 @@ struct UpdateSheet: View {
                         }
 
                         VStack(alignment: .leading, spacing: 8) {
+                            Footnote("请先备份并连接 LocalDevVPN，再在 SideStore 确认安装。请勿卸载旧版。")
                             SettingsButton(title: "立即更新", role: .primary) { open(.install) }
                                 .cxID("updates.install")
                             SettingsButton(title: "添加到 SideStore 源", role: .secondary) { open(.source) }
-                            Footnote("请先备份并连接 LocalDevVPN，再在 SideStore 确认安装。请勿卸载旧版。")
                         }
 
                         OptionGroup("无法跳转？") {

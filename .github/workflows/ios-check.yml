@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: quick = Linux checks, package = IPA, regression = all tests without IPA, full = both, targeted = focused UI
+        description: quick = Apple SDK checks, package = IPA, regression = all tests without IPA, full = both, targeted = focused UI
         required: true
         type: choice
         default: quick
@@ -23,13 +23,21 @@ permissions:
 jobs:
   quick:
     if: inputs.mode == 'quick' && github.event.repository.visibility == 'public'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Check icons, validation helpers and Swift syntax without Apple SDKs
+      - name: Require iOS 26 SDK
+        run: |
+          if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" != 26.* ]]; then
+            developer="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -1)/Contents/Developer"
+            export DEVELOPER_DIR="$developer"
+            echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+          fi
+          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 26.* ]]
+      - name: Check icons, public boundaries, validation helpers and Swift syntax
         run: |
           node Tools/icon.cjs --check
           python3 -B Tools/check-public.py
@@ -41,6 +49,17 @@ jobs:
           swiftc -frontend -parse Validation/LocalAuthFlow.swift
           bash -n Tools/check-mac.sh
           python3 -B Tools/check-modes.py
+      - name: Type-check the application and share extension against the Apple SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -parse-as-library -typecheck -target arm64-apple-ios17.0 \
+            -sdk "$sdk" -swift-version 5 -DDEBUG -module-name ChaoXi Core/*.swift App/*.swift
+          xcrun --sdk iphoneos swiftc -parse-as-library -typecheck -application-extension -target arm64-apple-ios17.0 \
+            -sdk "$sdk" -swift-version 5 -DDEBUG -module-name StudioShare Core/ShareInbox.swift Share/ShareController.swift
+          echo "PASS   Apple SDK type-check for ChaoXi and StudioShare"
 
   entries:
     if: inputs.mode == 'entries' && github.event.repository.visibility == 'public'
@@ -67,14 +86,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 40c35ccd5793f7db3b1dbf4c272a3ef36c9e20fb
+          ref: 05490aaeb77ae06a20c2cefe0f1a221511159e83
           path: Build/Previous
       - run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
 
   scenes:
     if: (inputs.mode == 'scenes' || inputs.mode == 'receipt' || inputs.mode == 'controls') && github.event.repository.visibility == 'public'
     runs-on: macos-26
-    timeout-minutes: 34
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -112,7 +131,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 40c35ccd5793f7db3b1dbf4c272a3ef36c9e20fb
+          ref: 05490aaeb77ae06a20c2cefe0f1a221511159e83
           path: Build/Previous
       - name: Require iOS 26 SDK
         run: |
@@ -153,7 +172,7 @@ jobs:
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
-      - name: Install build 47, upgrade to 48 in place and verify the reopened archive and keychain
+      - name: Install build 48, upgrade to 49 in place and verify the reopened archive and keychain
         if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         timeout-minutes: 25
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade

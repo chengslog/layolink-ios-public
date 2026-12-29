@@ -144,7 +144,7 @@ struct Company: Codable, Identifiable, Equatable {
 }
 
 enum HoldingGroup: String, CaseIterable, Identifiable {
-    case holding = "持有中"
+    case holding = "跟踪中"
     case closed = "已结束"
     var id: String { rawValue }
 }
