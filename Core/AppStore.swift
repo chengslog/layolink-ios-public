@@ -427,6 +427,17 @@ final class AppStore {
                     }
                     switch args[n+1] {
                     case "tasks": tab = .tasks
+                    case "archive":
+                        tab = .tasks
+                        if workspace.sample.source == "preview-only" {
+                            let titles = ["核对项目清单", "整理会议纪要", "归档阅读笔记", "更新每日计划"]
+                            let archiveRows = (0..<720).map { index -> TodoItem in
+                                let stamp = day.adding(-(index / 4)) + Int64(9 * 60 - index % 4) * 60_000
+                                return TodoItem(id: "archive-\(index)", title: titles[index % 4], status: "done",
+                                                order: index, completedDate: stamp)
+                            }
+                            workspace.local.tasks.append(contentsOf: archiveRows)
+                        }
                     case "journal": tab = .journal
                     case "funds":
                         tab = .journal

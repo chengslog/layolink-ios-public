@@ -1787,6 +1787,30 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app, "task.group.month-2027-01")
     }
 
+    @MainActor func testArchiveNavigation49() {
+        let app = boot(extraArguments: ["-Scene49", "archive"])
+        let directoryY = find(app, "list.logbook").frame.midY
+        tap(app, "list.logbook")
+        let row = find(app, "task.archive-5")
+        let startY = row.frame.midY
+        let drag = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.70))
+        drag.press(forDuration: 0.04, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -200)),
+                   withVelocity: .slow, thenHoldForDuration: 0.35)
+        let before = row.frame.midY
+        XCTAssertLessThan(before, startY - 100)
+        XCTAssertTrue(row.isHittable)
+        tap(app, "task.archive-5")
+        dismissCard(app)
+        XCTAssertEqual(row.frame.midY, before, accuracy: 3)
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertTrue(find(app, "back").isHittable)
+        XCTAssertTrue(find(app, "assistant.open").isHittable)
+        XCTAssertTrue(find(app, "add").isHittable)
+        layoutEvidence("route-archive")
+        tap(app, "back")
+        XCTAssertEqual(find(app, "list.logbook").frame.midY, directoryY, accuracy: 3)
+    }
+
     @MainActor func testTaskPageRoundTrips() {
         let app = boot()
         tap(app,"tab.tasks")

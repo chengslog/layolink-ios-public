@@ -240,6 +240,16 @@ struct TaskPage: View {
         }.accessibilityElement(children: .contain).cxID("page." + scope.key)
     }
 
+    // Logbook sections can span years. Their rows cannot be reordered, so measuring
+    // only visible dates is safe. Keep editable drop targets in the eager stack.
+    @ViewBuilder private func sections<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if scope == .list(.logbook) {
+            LazyVStack(spacing: 0, content: content)
+        } else {
+            VStack(spacing: 0, content: content)
+        }
+    }
+
     private func listBody(_ reader: ScrollViewProxy, height: CGFloat) -> some View {
         let groups = closingGroups ?? completing ?? buckets
         let entryHeight = TaskCardLayout.entryHeight(body: bodyHeight, available: height - bottom)
@@ -261,7 +271,7 @@ struct TaskPage: View {
                     VStack(alignment: .leading, spacing: 0) { folderControls }
                         .taskAnchor(.context)
                 }
-                VStack(spacing: 0) {
+                sections {
                     // A notification can open a task outside the current Today filter.
                     if editing, let draft = app.taskDraft, draft.existing,
                        !groups.contains(where: { group in
