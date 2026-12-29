@@ -140,7 +140,8 @@ struct Floating<Contents: View, Footer: View>: View {
     }
     var body: some View {
         GeometryReader { proxy in
-            let margin = proxy.size.width < 355 ? CGFloat(12) : 20
+            let calendar = icon == "date" || icon == "flag13"
+            let margin: CGFloat = calendar ? 4 : (proxy.size.width < 355 ? 12 : 20)
             let cap = proxy.size.height - bottom - (hasFooter ? 133 : 86) - (sub == nil ? 0 : 20)
             ZStack {
                 Color.surfaceMask.ignoresSafeArea().contentShape(Rectangle()).onTapGesture {
@@ -168,7 +169,7 @@ struct Floating<Contents: View, Footer: View>: View {
                             Mark("X", 17, .muted).frame(width: 32, height: 32).background(Color.haze, in: Circle())
                                 .hitArea()
                         }.accessibilityLabel("收起").cxID("panel.close")
-                    }.padding(.leading, 7).padding(.trailing, -4).frame(minHeight: sub == nil ? 48 : 64)
+                    }.padding(.leading, calendar ? 12 : 7).padding(.trailing, calendar ? 4 : -4).frame(minHeight: sub == nil ? 48 : 64)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             contents
@@ -183,8 +184,8 @@ struct Floating<Contents: View, Footer: View>: View {
                     }.scrollIndicators(.automatic).scrollBounceBehavior(.basedOnSize)
                         .scrollDismissesKeyboard(.interactively)
                         .frame(height: max(1, min(contentSize, max(40, cap))))
-                    if hasFooter { footer.padding(.top, 7) }
-                }.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, hasFooter ? 14 : 9)
+                    if hasFooter { footer.padding(.horizontal, calendar ? 8 : 0).padding(.top, 7) }
+                }.padding(.horizontal, calendar ? 4 : 14).padding(.top, 10).padding(.bottom, hasFooter ? 14 : 9)
                     .frame(width: max(1, min(width, proxy.size.width - 2 * margin))).plate(CXRadius.sheet)
                     .shadow(color: Color.shadowCool.opacity(0.12), radius: 24, y: 12)
                     .transition(reduced ? .opacity : .scale(scale: 0.965).combined(with: .opacity))

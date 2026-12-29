@@ -65,6 +65,9 @@ struct StartView: View {
                     }
                     .environment(\.cxSmallerText, app.prefs.smallerText == true)
                     .task { await refresh(app) }
+                    .onChange(of: QuickIntentRoute.available(app) && app.studio.cards.isEmpty && !app.isLocked) { _, available in
+                        if available && phase == .active { QuickIntentRoute.handlePending() }
+                    }
                     .onChange(of: app.tab) { _, _ in app.scheduleLink(immediate: true) }
                     .onChange(of: app.path) { _, _ in app.scheduleLink(immediate: true) }
                     .onChange(of: app.workspace.local.link?.enabled) { _, enabled in
@@ -109,7 +112,7 @@ struct StartView: View {
                     if app.path.last == .funds { app.editor = nil }
                     app.finishLink()
                     app.fundsBackgrounded(true)
-                    if let draft = app.taskDraft, draft.hasChanges {
+                    if let draft = app.taskDraft, app.taskDraftChanged {
                         let scope = app.activeScope ?? .list(.today)
                         app.stash(draft, key: draft.existing ? "edit:" + draft.id : "new:" + scope.key)
                     }
@@ -270,6 +273,7 @@ struct RootView: View {
             .onChange(of: phase) { _, phase in
                 if phase != .active { app.folderReveal = nil; app.drag = nil }
             }
+            .sensoryFeedback(.error, trigger: app.message) { _, next in next != nil }
             .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: app.showMenu)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: app.editor != nil)
             .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.microTap, value: app.toast != nil)
@@ -452,6 +456,7 @@ struct LockedPage: View {
 struct NoticeBar: View {
     @Environment(AppStore.self) var app
     var body: some View {
+        let event = app.noticeID
         let canUndo = app.undo != nil || app.undoLocal != nil
         HStack(spacing: 10) {
             Mark(canUndo ? "Undo2" : "CircleCheck", 16, .action)
@@ -460,16 +465,16 @@ struct NoticeBar: View {
                 .foregroundStyle(Color.ink)
                 .lineLimit(2)
             if app.undo != nil {
-                Button("撤销") { app.restoreOrder() }.cx(14, .semibold).foregroundStyle(Color.action).hitArea().cxID(
+                Button("撤销") { app.restoreOrder(event: event) }.cx(14, .semibold).foregroundStyle(Color.action).hitArea().cxID(
                     "undo.order")
             } else if app.undoLocal != nil {
-                Button("撤销") { app.restoreLast() }.cx(14, .semibold).foregroundStyle(Color.action).hitArea().cxID(
+                Button("撤销") { app.restoreLast(event: event) }.cx(14, .semibold).foregroundStyle(Color.action).hitArea().cxID(
                     "undo")
             }
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 16)
-        .glassBar()
+        .glassBar().id(event)
         .padding(.horizontal, 14)
         .transition(.opacity)
         .accessibilityElement(children: .contain)

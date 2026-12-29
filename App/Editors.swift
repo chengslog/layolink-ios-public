@@ -86,6 +86,17 @@ struct EditorScene: View {
     }
 }
 
+extension View {
+    func discardDraftAlert(_ confirm: Binding<Bool>, discard: @escaping () -> Void) -> some View {
+        alert("放弃本次修改？", isPresented: confirm) {
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃修改", role: .destructive, action: discard)
+        } message: {
+            Text("尚未保存的内容将丢失。")
+        }
+    }
+}
+
 struct EditDraft<Value: Codable & Equatable, Fields: View>: View {
     @Environment(AppStore.self) var app
     @Environment(\.scenePhase) private var phase
@@ -100,6 +111,7 @@ struct EditDraft<Value: Codable & Equatable, Fields: View>: View {
     var save: (Value) -> Bool
     @ViewBuilder var fields: (Binding<Value>) -> Fields
     @State private var value: Value
+    @State private var discarding = false
     init(
         _ title: String, icon: String, hint: String? = nil, key: String, value: Value, label: String = "保存",
         restore: Bool = true, valid: @escaping (Value) -> Bool = { _ in true }, save: @escaping (Value) -> Bool,
@@ -125,8 +137,7 @@ struct EditDraft<Value: Codable & Equatable, Fields: View>: View {
         } footer: {
             HStack(spacing: 9) {
                 PanelButton("取消", primary: false) {
-                    app.discard(key)
-                    close()
+                    if value != original { discarding = true } else { close() }
                 }.cxID("editor.cancel")
                 PanelButton(commitLabel) {
                     if save(value) {
@@ -135,6 +146,10 @@ struct EditDraft<Value: Codable & Equatable, Fields: View>: View {
                     }
                 }.disabled(!valid(value)).cxID("editor.save")
             }
+        }
+        .discardDraftAlert($discarding) {
+            app.discard(key)
+            close()
         }
         .onAppear { if restore, let prior = app.unpack(Value.self, key: key) { value = prior } }
         .onChange(of: app.closeRequest) { _, _ in outside() }

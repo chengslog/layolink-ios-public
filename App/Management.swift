@@ -228,6 +228,7 @@ struct RecycleView: View {
 
     var body: some View {
         let batches = app.workspace.local.recycle ?? []
+        let total = batches.reduce(0) { $0 + $1.tasks.count + $1.records.count }
         let placeholder = batches.isEmpty ? NoRows(
             title: "最近删除为空", caption: "从这台设备移除的待办和投资记录会出现在这里。", icon: "History"
         ) : nil
@@ -240,27 +241,19 @@ struct RecycleView: View {
                         badge: "\(item.tasks.count + item.records.count) 项"
                     ) {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(item.tasks.prefix(4)) { task in
+                            ForEach(item.tasks) { task in
                                 HStack(spacing: 8) {
-                                    Mark("yes", 15, .action).frame(width: 18, height: 18)
+                                    Mark("yes", 15, .muted).frame(width: 18, height: 18)
                                     Text(task.title).cx(14.5, .medium).foregroundStyle(Color.ink)
-                                        .lineLimit(2).flexStart()
+                                        .fixedSize(horizontal: false, vertical: true).flexStart()
                                 }
                             }
-                            if item.tasks.count > 4 {
-                                Text("还有 \(item.tasks.count - 4) 项待办未展开")
-                                    .cx(12).monospacedDigit().foregroundStyle(Color.muted)
-                            }
-                            ForEach(item.records.prefix(4), id: \.key) { row in
+                            ForEach(item.records, id: \.key) { row in
                                 HStack(spacing: 8) {
                                     Mark("journal", 15, .muted).frame(width: 18, height: 18)
                                     Text(app.visibleHeadline(row)).cx(14.5, .medium).foregroundStyle(Color.ink)
-                                        .lineLimit(2).flexStart()
+                                        .fixedSize(horizontal: false, vertical: true).flexStart()
                                 }
-                            }
-                            if item.records.count > 4 {
-                                Text("还有 \(item.records.count - 4) 项记录未展开")
-                                    .cx(12).monospacedDigit().foregroundStyle(Color.muted)
                             }
                         }
                         .padding(.vertical, 12)
@@ -271,7 +264,7 @@ struct RecycleView: View {
                             Button(role: .destructive) {
                                 deleting = item
                             } label: {
-                                Text("彻底删除")
+                                Text("彻底删除 \(item.tasks.count + item.records.count) 项")
                                     .cx(14, .semibold)
                                     .foregroundStyle(Color.danger)
                                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -304,7 +297,7 @@ struct RecycleView: View {
             Button("取消", role: .cancel) {}
             Button("清空", role: .destructive) { app.update { $0.local.recycle = [] } }
         } message: {
-            Text("清空后无法从这里恢复。")
+            Text("将永久删除 \(batches.count) 批共 \(total) 项，清空后无法恢复。")
         }
         .alert(
             "彻底删除这批内容？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -312,6 +305,28 @@ struct RecycleView: View {
         ) { item in
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { app.update { w in w.local.recycle?.removeAll { $0.id == item.id } } }
+        } message: { item in
+            Text("将永久删除这批 \(item.tasks.count) 条待办及清单项、\(item.records.count) 条投资记录，共 \(item.tasks.count + item.records.count) 项。删除后无法恢复。")
+        }
+    }
+}
+
+struct MarketChangeList: View {
+    let changes: MarketChanges
+
+    var body: some View {
+        if !changes.rows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(changes.rows) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.action + " · " + row.label).cx(14, .medium)
+                            .foregroundStyle(row.after == nil ? Color.danger : Color.ink)
+                        Text([row.before, row.after].compactMap { $0 }.joined(separator: " → "))
+                            .cx(13).monospacedDigit().foregroundStyle(Color.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.flexStart().accessibilityElement(children: .combine)
+                }
+            }.padding(.vertical, 10)
         }
     }
 }
@@ -323,6 +338,7 @@ struct RatesView: View {
     @State private var day = Date()
     @State private var initialDayISO = ""
     @State private var showAll = false
+    @State private var removal: MarketChanges?
 
     private var currencies: [String] {
         let stocks = app.workspace.allCompanies.map(\.currency)
@@ -369,6 +385,7 @@ struct RatesView: View {
                     .frame(minHeight: 48)
                 }
                 SettingsDivider(inset: false)
+                if isDirty, let changes = try? changes() { MarketChangeList(changes: changes) }
                 SettingsButton(title: "保存当前汇率", role: .primary) { save() }
                     .disabled(!isDirty)
                     .padding(.vertical, 12)
@@ -414,6 +431,13 @@ struct RatesView: View {
                     }
                 }
             }
+        }
+        .alert("确认移除汇率？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+               presenting: removal) { review in
+            Button("返回核对", role: .cancel) {}
+            Button("确认移除", role: .destructive) { save(approved: review) }
+        } message: { review in
+            Text("将移除 \(review.removals.count) 项汇率，相关资产可能暂时无法折算。")
         }
         .onAppear {
             let loadedDay = app.prefs.rateDate.flatMap(DayBoundary.stamp).map(DayBoundary.date) ?? app.now
@@ -472,17 +496,26 @@ struct RatesView: View {
         .contentShape(Rectangle())
     }
 
-    func save() {
-        let date = DayBoundary.iso(day)
-        if app.perform("当前汇率已更新", { w in
-            var rates = ["CNY": 1.0]
-            for code in currencies {
-                if let amount = try TransactionForm.amount(values[code] ?? "", label: code) { rates[code] = amount }
-            }
-            try w.updateRates(rates, date: date)
-        }) {
-            initialValues = values
-            initialDayISO = date
+    private func rates() throws -> [String: Double] {
+        var rates = ["CNY": 1.0]
+        for code in currencies {
+            if let amount = try TransactionForm.amount(values[code] ?? "", label: code) { rates[code] = amount }
         }
+        return rates
+    }
+    private func changes() throws -> MarketChanges {
+        try MarketChanges(previous: app.workspace.sample.feeds.rates ?? [:], proposed: rates())
+    }
+    private func save(approved: MarketChanges? = nil) {
+        do {
+            let date = DayBoundary.iso(day)
+            let proposed = try rates()
+            let review = try changes()
+            if !review.removals.isEmpty && review != approved { removal = review; return }
+            if app.perform("当前汇率已更新", { w in try w.updateRates(proposed, date: date) }) {
+                initialValues = values
+                initialDayISO = date
+            }
+        } catch { app.message = error.localizedDescription }
     }
 }

@@ -49,6 +49,13 @@ struct AssistantDeck: View {
     @State private var updating = false
     @State private var reportWithFigures = false
     @State private var articleTarget: UUID?
+    private struct ArticleReplacement: Identifiable {
+        let id: UUID
+        let original: AssistantCard
+        let text: String
+        let generation: UUID
+    }
+    @State private var replacement: ArticleReplacement?
     @State private var file = false
     @State private var photo: PhotosPickerItem?
     @State private var edit: UUID?
@@ -319,6 +326,13 @@ struct AssistantDeck: View {
             photo = nil
         }
         .onChange(of:cards.map(\.id)) { _,_ in page = 0; edit = nil }
+        .alert("替换文章正文？", isPresented:Binding(get:{ replacement != nil },set:{ if !$0 { replacement = nil } }),
+               presenting:replacement) { pending in
+            Button("保留原文",role:.cancel) {}
+            Button("替换正文",role:.destructive) { applyArticle(pending) }
+        } message: { pending in
+            Text("原正文 \(pending.original["正文"].count) 字，新正文 \(pending.text.count) 字。将同时清除旧链接。\n\n" + String(pending.text.prefix(180)))
+        }
         .alert("已有相同安排",isPresented:$showMatch) {
             Button("取消",role:.cancel) { matchingRows = [:] }
             Button(confirmationCards.first?.kind == .edit ? "仍然保存" : "仍然添加") {
@@ -539,13 +553,12 @@ struct AssistantDeck: View {
                 let (text,image) = try result.get()
                 if let article {
                     guard let index = app.studio.cards.firstIndex(where:{ $0.kind == .article && $0.id == article }) else { return }
-                    app.priorCards = app.studio.cards
-                    app.studio.cards[index]["正文"] = text
-                    app.studio.cards[index]["来源"] = ""
-                    app.studio.cards[index].external = true
-                    app.studio.cards[index].original = text
-                    app.studio.cards[index].keepOriginal = false
-                    if app.prefs.keepChat { app.stash(app.studio,key:"studio") }
+                    guard text.nonempty != nil else { throw ChaoXiError.invalid("附件没有可用正文。") }
+                    let current = app.studio.cards[index]
+                    let pending = ArticleReplacement(id:article, original:current, text:StudioDraft.clippedMaterial(text),
+                                                     generation:generation)
+                    if current["正文"].nonempty != nil || current["来源"].nonempty != nil { replacement = pending }
+                    else { applyArticle(pending) }
                     return
                 }
                 app.studio.parkCurrent()
@@ -563,6 +576,20 @@ struct AssistantDeck: View {
                 }
             } catch { app.message = error.localizedDescription }
         }
+    }
+    private func applyArticle(_ pending: ArticleReplacement) {
+        guard app.studioGeneration == pending.generation, !app.assistantBusy, app.assistantOpen,
+              let index = app.studio.cards.firstIndex(of:pending.original) else {
+            app.message = "文章草稿已变更，请重新选择附件。"
+            return
+        }
+        app.priorCards = app.studio.cards
+        app.studio.cards[index]["正文"] = pending.text
+        app.studio.cards[index]["来源"] = ""
+        app.studio.cards[index].external = true
+        app.studio.cards[index].original = pending.text
+        app.studio.cards[index].keepOriginal = false
+        if app.prefs.keepChat { app.stash(app.studio,key:"studio") }
     }
     private func attachment(_ label:String, _ icon:String, _ id:String, action:@escaping () -> Void) -> some View {
         Button {
@@ -667,7 +694,7 @@ struct AssistantDeck: View {
         let danger = selected.contains { $0.kind.destructive }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Text(selectedCount).cx(13,.semibold).monospacedDigit().contentTransition(.numericText())
+                Text(selectedCount).cx(13,.semibold).financialDigits()
                     .foregroundStyle(danger ? Color.danger : Color.ink)
                     .fixedSize(horizontal: false, vertical: true).cxID("studio.summary")
                 Spacer(minLength: 0)
@@ -805,6 +832,7 @@ private struct StudioRow: View {
     var attach: (() -> Void)? = nil
     @FocusState private var taskFocus: TaskField?
     @State private var active = ""
+    @State private var choosingOwner = false
     @State private var dateKey = ""
     @State private var chosenDate = Date()
     @Environment(\.dynamicTypeSize) private var size
@@ -821,7 +849,7 @@ private struct StudioRow: View {
     }
     private var tone: Color {
         switch card.kind {
-        case .area: return ["薄荷绿":Color.mint,"琥珀":.orange,"紫罗兰":Color(red:0.55,green:0.42,blue:0.78)][card["颜色"]] ?? .action
+        case .area: return Color(tag: LayoTagSwatch.named(card["颜色"])?.lightHex)
         case .review: return Color(red:0.55,green:0.42,blue:0.78)
         case .idea: return .orange
         default: return card.kind.financial || card.securityCard ? .auxiliary : .action
@@ -877,11 +905,26 @@ private struct StudioRow: View {
         if card.needsCheck {
             Divider()
             let label = card.kind == .flow ? "已核对方向、金额与账户" : "已核对这项" + card.kind.rawValue
-            Toggle(label,isOn:Binding(get:{ card.reviewed },set:{ checked in
-                card.reviewed = checked
-                if single { card.selected = checked }
-            })).tint(.action).frame(minHeight:44).cxID("studio.review." + card.kind.rawValue)
-                .id("review." + card.id.uuidString)
+            Button {
+                var updated = card
+                updated.reviewed.toggle()
+                if single { updated.selected = updated.reviewed }
+                card = updated
+            } label: {
+                HStack(spacing: 10) {
+                    Text(label).cx(14).foregroundStyle(Color.ink)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Toggle("", isOn: .constant(card.reviewed)).labelsHidden().tint(.action)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel(label)
+            .accessibilityValue(card.reviewed ? "已开启" : "未开启")
+            .accessibilityAddTraits(card.reviewed ? .isSelected : [])
+            .sensoryFeedback(.impact(weight: .medium), trigger: card.reviewed) { _, value in value }
+            .cxID("studio.review." + card.kind.rawValue).id("review." + card.id.uuidString)
             if singleLedger {
                 let layout = stackActions ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
                 layout {
@@ -909,8 +952,7 @@ private struct StudioRow: View {
                 StatusTag(text:card.flowDirection, tint:card.flowIsDebit ? .danger : .success,
                           background:card.flowIsDebit ? .surfaceDanger : .surfaceSuccess)
                     .cxID("studio.direction")
-                Text(Figures.cash(value,card["币种"].nonempty ?? "",signed:true)).cx(20,.medium).monospacedDigit()
-                    .contentTransition(.numericText()).foregroundStyle(Color.ink).cxID("studio.signed.amount")
+                Text(Figures.cash(value,card["币种"].nonempty ?? "",signed:true)).cx(20,.medium).financialDigits().foregroundStyle(Color.ink).cxID("studio.signed.amount")
                 if ["转账","兑换"].contains(card["类别"]), let summary = card.flowSummary {
                     Text(summary).cx(13,.medium).monospacedDigit().foregroundStyle(Color.inkSecondary)
                         .fixedSize(horizontal:false,vertical:true).cxID("studio.pair")
@@ -920,11 +962,7 @@ private struct StudioRow: View {
     }
     private var taskBinding: Binding<TaskDraft> {
         Binding(get:{
-            var row = TodoItem.blank(.list(.inbox),on:app.day)
-            row.title = card["标题"]; row.notes = card["备注"].nonempty
-            row.startDate = DayBoundary.stamp(card["计划"]); row.deadline = DayBoundary.stamp(card["截止"])
-            row.status = card.draftDone == true ? "done" : "todo"
-            return TaskDraft(item:row,checks:[],existing:false)
+            TaskDraft(item:card.taskPreview(in:app.workspace, day:app.day), checks:[], existing:false)
         },set:{ value in
             card["标题"] = value.item.title
             card["备注"] = value.item.notes ?? ""
@@ -934,7 +972,7 @@ private struct StudioRow: View {
     private func openPanel(_ panel:TaskPanel) {
         switch panel {
         case .time,.repeatRule: active = "计划"
-        case .owner: active = "项目"
+        case .owner: taskFocus = nil; active = ""; choosingOwner = true
         case .tags: active = "标签"
         default: active = "截止"
         }
@@ -962,7 +1000,7 @@ private struct StudioRow: View {
     private func options(_ key:String) -> [String] {
         switch key {
         case "图标": return ["房子","公文包","书本","星星"]
-        case "颜色": return ["雾蓝","薄荷绿","琥珀","紫罗兰"]
+        case "颜色": return LayoTagSwatch.all.map(\.zhName)
         case "方向": return ["买入","卖出"]
         case "成交状态": return ["已成交","部分成交","未成交"]
         case "周期": return ["日复盘","周复盘","月复盘"]
@@ -1035,7 +1073,7 @@ private struct StudioRow: View {
         let choices = options(key)
         let icon = ["来源":"link","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"pencil","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
         let memo = ["正文","指令内容","目标"].contains(key)
-        let layout = large || memo || card.kind.financial ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
+        let layout = large || memo || card.kind.financial || key == "颜色" || key == "图标" ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
         layout {
             HStack(alignment:.firstTextBaseline,spacing:6) {
                     Image(systemName:icon).frame(width:19)
@@ -1062,9 +1100,9 @@ private struct StudioRow: View {
                         Button { card[key] = choices[i] } label: {
                             Image(systemName:["house","briefcase","book","star"][i])
                                 .foregroundStyle(card[key] == choices[i] ? tone : Color.muted)
-                                .frame(width:34,height:36)
+                                .frame(width:44,height:44)
                                 .background(card[key] == choices[i] ? tone.opacity(0.12) : Color.clear,in:RoundedRectangle(cornerRadius:9))
-                        }.accessibilityLabel(choices[i])
+                        }.accessibilityLabel(choices[i]).accessibilityAddTraits(card[key] == choices[i] ? .isSelected : [])
                     }
                 }
             } else if ["日期","计划","截止"].contains(key) {
@@ -1080,21 +1118,14 @@ private struct StudioRow: View {
                     }.frame(minHeight:36)
                 }.cxID("studio.field." + key)
             } else if key == "颜色" {
-                HStack(spacing:8) {
-                    ForEach(choices.indices,id:\.self) { i in
-                        Button { card[key] = choices[i] } label: {
-                            Circle().fill([Color.action,.mint,.orange,Color(red:0.55,green:0.42,blue:0.78)][i]).frame(width:27,height:27)
-                                .overlay { if card[key] == choices[i] { Image(systemName:"checkmark").foregroundStyle(.white) } }
-                        }.accessibilityLabel(choices[i])
-                    }
-                }
+                DirectoryColorGrid(current: LayoTagSwatch.named(card[key])?.lightHex) { card[key] = $0.zhName }
             } else {
                 HStack(alignment:.center,spacing:3) {
                 TextField(prompt(key),text:value(key),axis:.vertical)
                     .accessibilityLabel(label(key)).font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo || card.kind.financial ? .leading : .trailing)
                     .cxID("studio.field." + key)
                 if key == "来源", card.kind == .article, let attach {
-                    Button(action:attach) { Image(systemName:"paperclip").foregroundStyle(Color.action).frame(width:38,height:40) }
+                    Button(action:attach) { Image(systemName:"paperclip").foregroundStyle(Color.action).frame(width:44,height:44) }
                         .accessibilityLabel("选择附件").cxID("studio.article.attach")
                 }
                 if !choices.isEmpty {
@@ -1135,9 +1166,19 @@ private struct StudioRow: View {
                 TaskCard(draft:taskBinding,focus:$taskFocus,extra:false,show:openPanel,save:{ taskFocus = nil },
                          assistantActions:AnyView(actions))
                 TaskActionRow(draft:taskBinding.wrappedValue,show:openPanel,addCheck:{ active = "清单" })
-                let summary = ["项目","标签","清单","截止","提醒","重复"].compactMap { card[$0].nonempty }.joined(separator:" · ")
-                if !summary.isEmpty { Text(summary).font(.footnote).foregroundStyle(Color.muted).padding(.horizontal,12) }
+                Text(card.taskSummary(day:app.day, alerts:app.prefs.alerts))
+                    .font(.footnote).foregroundStyle(Color.muted).padding(.horizontal,12)
+                    .fixedSize(horizontal:false,vertical:true).cxID("studio.task.summary")
                 if !active.isEmpty {
+                    if active == "计划" {
+                        Button {
+                            card["时段"] = card["时段"] == "今晚" ? "" : "今晚"
+                            card["计划"] = app.day.iso
+                        } label: {
+                            Label("安排到今晚组", systemImage:card["时段"] == "今晚" ? "checkmark.circle.fill" : "moon")
+                                .cx(14).frame(minHeight:44)
+                        }.accessibilityAddTraits(card["时段"] == "今晚" ? .isSelected : [])
+                    }
                     ForEach(panelFields,id:\.self) { field($0) }
                 }
             }
@@ -1231,6 +1272,12 @@ private struct StudioRow: View {
             if card.kind == .holding { Text("期初持仓按含费成本记入，不扣现金。").font(.footnote) }
             reviewFooter
         }.padding(.horizontal,card.kind == .task ? 3 : 14).padding(.vertical,10).plate(19)
+            .sheet(isPresented:$choosingOwner) {
+                TaskOwnerBoard(item:Binding(get:{ taskBinding.wrappedValue.item },set:{ row in
+                    card.assignOwner(row, in:app.workspace)
+                }), closeBoard:{ choosingOwner = false })
+                .presentationDetents([.medium, .large])
+            }
             .sheet(isPresented:Binding(get:{ !dateKey.isEmpty },set:{ if !$0 { dateKey = "" } })) {
                 NavigationStack {
                     DatePicker(dateKey,selection:$chosenDate,displayedComponents:.date)
@@ -1239,10 +1286,10 @@ private struct StudioRow: View {
                         .toolbar {
                             ToolbarItem(placement:.cancellationAction) { Button("取消") { dateKey = "" } }
                             ToolbarItem(placement:.confirmationAction) {
-                                Button("完成") { if !dateKey.isEmpty { card[dateKey] = DayBoundary.iso(chosenDate) }; dateKey = "" }
+                                Button("完成") { if !dateKey.isEmpty { card[dateKey] = DayBoundary.iso(chosenDate); if dateKey == "计划" { card["时段"] = "" } }; dateKey = "" }
                             }
                             ToolbarItem(placement:.bottomBar) {
-                                Button("清除日期") { if !dateKey.isEmpty { card[dateKey] = "" }; dateKey = "" }
+                                Button("清除日期") { if !dateKey.isEmpty { card[dateKey] = ""; if dateKey == "计划" { card["时段"] = "" } }; dateKey = "" }
                             }
                         }
                 }.presentationDetents([.medium,.large])
@@ -1286,13 +1333,6 @@ private struct SavedTaskLine: View {
     @State private var panel: TaskPanel?
     private func open(_ next:TaskPanel) { focus = nil; panel = next }
     private func close() { panel = nil }
-    private func owner(_ project:String?, _ area:String?) {
-        editing?.item.projectId = project
-        editing?.item.areaId = area
-        editing?.item.headingId = nil
-        editing?.item.goalStageId = nil
-        close()
-    }
     @ViewBuilder private var board: some View {
         switch panel {
         case .time:
@@ -1308,15 +1348,7 @@ private struct SavedTaskLine: View {
                 close()
             }
         case .owner:
-            Floating("归属",icon:"move18",dismiss:close) {
-                Choice("无归属") { owner(nil,nil) }
-                ForEach(app.workspace.groups(.projects)) { group in
-                    Choice(group.name,icon:"project13",checked:editing?.item.projectId == group.id) { owner(group.id,nil) }
-                }
-                ForEach(app.workspace.groups(.areas)) { group in
-                    Choice(group.name,icon:"folder",checked:editing?.item.areaId == group.id) { owner(nil,group.id) }
-                }
-            }
+            TaskOwnerBoard(item:Binding(get:{ editing?.item ?? row },set:{ editing?.item = $0 }),closeBoard:close)
         case .repeatRule:
             Floating("重复",icon:"repeat19",dismiss:close) {
                 Choice("不重复") { editing?.item.repeatRule = nil; close() }
@@ -1383,7 +1415,7 @@ private struct SavedTaskLine: View {
                 .sheet(isPresented:Binding(get:{ panel != nil },set:{ if !$0 { close() } })) { board }
         } else {
             TaskLine(row:row,scope:.list(.inbox),simple:true,selecting:false,showStar:true,context:"",
-                     onEdit:{ original = row; editing = app.workspace.draft(for:row.id); expanded = true },onSchedule:{},onSelect:{})
+                     onEdit:{ original = row; editing = app.workspace.draft(for:row.id); expanded = true },onSchedule:nil,onSelect:nil)
                 .padding(.horizontal,12).accessibilityElement(children:.contain).cxID("studio.saved.task")
         }
     }

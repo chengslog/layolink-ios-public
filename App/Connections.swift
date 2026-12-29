@@ -50,11 +50,21 @@ extension AppStore {
             guard !Task.isCancelled, profile == workspace.local.pairedID, source == workspace.sample.source,
                 url == prefs.quotesEndpoint, usePublic == (prefs.publicPrices == true), !inTransfer
             else { return }
+            let changes = MarketChanges(feed, in: workspace)
+            if !changes.removals.isEmpty {
+                var copy = workspace
+                try feed.apply(to: &copy, now: now)
+                priceReview = feed
+                serviceIssue = "更新包含移除项，已保留旧数据。请在「行情与显示」核对。"
+                if !silent && editor == nil && taskDraft == nil { editor = .quoteSource }
+                return
+            }
             if update({ w in
                 try feed.apply(to: &w, now: now)
                 return true
             }) == true {
                 if !silent { notice(warning ?? "行情已更新") }
+                priceReview = nil
                 serviceIssue = warning
             }
         } catch {
@@ -97,17 +107,28 @@ struct ServiceView: View {
     @State private var probeWarning = false
 
     var unchanged: Bool { app.prefs.endpoint == endpoint.trimmed && !app.prefs.endpoint.isEmpty }
-    private var provider: StudioOptions.Provider { app.studioOptions.provider }
+    @State private var preview: StudioOptions.Provider?
+    @State private var confirmSwitch = false
+    private var active: StudioOptions.Provider { app.studioOptions.provider }
+    private var provider: StudioOptions.Provider { preview ?? active }
+    private var configured: Bool {
+        switch provider {
+        case .local: return true
+        case .plan: return PlanSession.shared.configured
+        case .compatible: return app.prefs.endpoint.nonempty != nil && app.prefs.chatModel.nonempty != nil
+        }
+    }
 
     private var providerBinding: Binding<StudioOptions.Provider> {
         Binding(
-            get: { app.studioOptions.provider },
+            get: { provider },
             set: { service in
                 guard provider != service else { return }
                 cancelProbe()
                 probeFeedback = ""
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                app.configureStudio { $0.provider = service }
+                token = ""
+                preview = service
             }
         )
     }
@@ -115,17 +136,31 @@ struct ServiceView: View {
     var body: some View {
         SettingsShell("助手服务", onBack: onBack) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("服务模式")
-                    .cx(12, .semibold)
-                    .foregroundStyle(Color.muted)
-                    .padding(.horizontal, 14)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 7) {
+                    Text("当前生效 · " + active.rawValue).cx(13, .semibold)
+                        .foregroundStyle(Color.ink).cxID("service.active")
+                    Spacer(minLength: 0)
+                    if provider != active { StatusPill(text: "正在查看", tone: .neutral) }
+                }.padding(.horizontal, 8).accessibilityAddTraits(.isHeader)
                 SettingsSegment(
                     options: StudioOptions.Provider.allCases.map { ($0, $0.rawValue) },
                     selection: providerBinding
                 )
                 .accessibilityElement(children: .contain)
                 .cxID("service.provider")
+                if provider != active {
+                    HStack {
+                        Text(provider.rawValue + (configured ? " · 已配置" : " · 未配置"))
+                            .cx(12, .medium).foregroundStyle(Color.muted)
+                            .fixedSize(horizontal:false,vertical:true)
+                        Spacer(minLength: 2)
+                        if provider != .compatible {
+                            Button("切换到" + provider.rawValue) { confirmSwitch = true }
+                                .cx(13, .medium).foregroundStyle(Color.action).frame(minHeight: 44)
+                                .cxID("service.activate")
+                        }
+                    }.padding(.horizontal, 8)
+                }
 
                 Group {
                     switch provider {
@@ -145,7 +180,7 @@ struct ServiceView: View {
                             .padding(.vertical, 12)
                         }
                     case .plan:
-                        StudioSettings()
+                        StudioSettings().disabled(active != .plan)
                     case .compatible:
                         compatible
                     }
@@ -153,7 +188,7 @@ struct ServiceView: View {
                 .id(provider.rawValue)
             }
 
-            if provider != .local {
+            if provider != .local && provider == active {
                 OptionGroup(
                     "对话行为",
                     footer: "修改时可引用当前草稿，连续语音保留最近四轮，不发送本机报告。"
@@ -178,7 +213,21 @@ struct ServiceView: View {
             search = app.prefs.searchEndpoint
             browsing = app.prefs.useSearch
         }
-        .onDisappear { cancelProbe() }
+        .onDisappear { cancelProbe(); token = "" }
+        .confirmationDialog("切换到" + provider.rawValue + "？", isPresented: $confirmSwitch, titleVisibility: .visible) {
+            Button("确认切换") {
+                if provider == .compatible {
+                    save()
+                } else {
+                    let chosen = provider
+                    app.configureStudio { $0.provider = chosen }
+                    preview = nil
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("切换后会停止当前请求。本机保留的历史对话和草稿不会自动发送给新服务。")
+        }
         .alert("移除这台设备的兼容接口与密钥？", isPresented: $remove) {
             Button("取消", role: .cancel) {}
             Button("移除", role: .destructive) { if provider == .compatible { save(clear: true) } }
@@ -229,6 +278,7 @@ struct ServiceView: View {
                     EntryText("模型名称", $model, "填写服务中的模型名", key: "service.model")
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     PasswordEntry("访问密钥", $token, unchanged ? "留空沿用本机授权" : "按服务要求填写")
+                        .onChange(of: endpoint) { _, _ in token = "" }
                 }
                 .padding(.vertical, 12)
 
@@ -246,7 +296,9 @@ struct ServiceView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if unchanged {
                         AdaptiveButtonPair {
-                            SettingsButton(title: "保存并使用兼容接口", role: .primary) { save() }
+                            SettingsButton(title: "保存并使用兼容接口", role: .primary) {
+                                if active == .compatible && unchanged && token.isEmpty { save() } else { confirmSwitch = true }
+                            }
                                 .cxID("service.save")
                         } second: {
                             SettingsButton(
@@ -259,7 +311,9 @@ struct ServiceView: View {
                             .cxID("service.probe")
                         }
                     } else {
-                        SettingsButton(title: "保存并使用兼容接口", role: .primary) { save() }
+                        SettingsButton(title: "保存并使用兼容接口", role: .primary) {
+                                if active == .compatible && unchanged && token.isEmpty { save() } else { confirmSwitch = true }
+                            }
                             .cxID("service.save")
                     }
 
@@ -342,12 +396,15 @@ struct ServiceView: View {
                 if browsing { _ = try HTTPSClient.address(search) }
             }
             let auth = clear || !unchanged || !token.isEmpty ? [(Secret.modelKey, clear ? "" : token.trimmed)] : []
-            app.isolateStudio()
+            let keepActive = clear && active != .compatible
+            if !keepActive { app.isolateStudio() }
             try app.configure(auth) {
                 var studio = $0.studio ?? StudioOptions()
-                studio.provider = clear ? .local : .compatible
-                if clear || !unchanged || !token.isEmpty { studio.context = false }
-                studio.audience = UUID()
+                if !keepActive {
+                    studio.provider = clear ? .local : .compatible
+                    if clear || !unchanged || !token.isEmpty || active != .compatible { studio.context = false }
+                    studio.audience = UUID()
+                }
                 $0.studio = studio
                 $0.endpoint = clear ? "" : endpoint.trimmed
                 $0.chatModel = clear ? "" : model.trimmed
@@ -356,7 +413,7 @@ struct ServiceView: View {
             }
             token = ""
             if let onBack { onBack() } else { app.back() }
-            app.notice(clear ? "已切换到本机整理" : "助手服务已保存")
+            app.notice(clear ? (keepActive ? "已移除兼容接口" : "已切换到本机整理") : "助手服务已保存")
         } catch { app.message = error.localizedDescription }
     }
 }
@@ -370,6 +427,14 @@ struct QuoteEditor: View {
     @State private var usePublic = false
     @State private var importing = false
     @State private var pending: PriceFeed?
+    @State private var confirmRemoval: MarketChanges?
+    @State private var cancelDraft = false
+    @Environment(\.cxReduceTransparency) private var opaque
+    private var dirty: Bool {
+        let initialPublic = !app.isPreview && (!app.prefs.hasPriceService || app.prefs.publicPrices == true)
+        return usePublic != initialPublic || endpoint != app.prefs.quotesEndpoint || !token.isEmpty
+            || automatic != app.prefs.updatePrices || minutes != (app.prefs.refreshInterval ?? 15) || pending != nil
+    }
     @State private var clear = false
     @State private var ready = false
 
@@ -399,6 +464,12 @@ struct QuoteEditor: View {
                         .frame(width: 36, height: 4)
                         .padding(.top, 8)
                         .padding(.bottom, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 8).onEnded { value in
+                            if value.translation.height > 38 && value.translation.height > abs(value.translation.width) { close() }
+                        })
+                        .accessibilityHidden(true)
 
                     ZStack {
                         Text("行情与显示")
@@ -410,14 +481,14 @@ struct QuoteEditor: View {
 
                         HStack {
                             Button {
-                                if pending == nil { close() } else { pending = nil }
+                                if pending == nil { cancel() } else { backToSource() }
                             } label: {
                                 Text(pending == nil ? "取消" : "返回")
                                     .cx(13.5, .medium)
                                     .foregroundStyle(Color.action)
                                     .padding(.horizontal, 12)
                                     .frame(minHeight: 32)
-                                    .background(Color.glassPillFill, in: Capsule())
+                                    .background(opaque ? Color.surfaceCardSolid : Color.glassPillFill, in: Capsule())
                                     .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
                                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
@@ -446,6 +517,7 @@ struct QuoteEditor: View {
                                             .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
                                     }
                                     .padding(.vertical, 12)
+                                    MarketChangeList(changes: MarketChanges(pending, in: app.workspace))
                                 }
                             } else {
                                 if !app.isPreview {
@@ -518,7 +590,7 @@ struct QuoteEditor: View {
 
                     AdaptiveButtonPair {
                         if pending != nil {
-                            SettingsButton(title: "返回", role: .secondary) { pending = nil }
+                            SettingsButton(title: "返回", role: .secondary) { backToSource() }
                         } else if unchanged {
                             SettingsButton(
                                 title: app.quoteBusy ? "刷新中…" : "立即刷新",
@@ -529,15 +601,12 @@ struct QuoteEditor: View {
                             }
                             .disabled(app.quoteBusy || !token.isEmpty)
                         } else {
-                            SettingsButton(title: "取消", role: .secondary) { close() }
+                            SettingsButton(title: "取消", role: .secondary) { cancel() }
                         }
                     } second: {
                         SettingsButton(title: saveTitle, role: .primary) {
-                            if let pending {
-                                if app.perform("已导入行情", { w in try pending.apply(to: &w, now: app.now) }) {
-                                    self.pending = nil
-                                    close()
-                                }
+                            if pending != nil {
+                                commitFeed()
                             } else {
                                 save()
                             }
@@ -569,6 +638,28 @@ struct QuoteEditor: View {
             endpoint = app.prefs.quotesEndpoint
             automatic = app.prefs.updatePrices
             minutes = app.prefs.refreshInterval ?? 15
+            if let draft = app.priceDraft {
+                endpoint = draft.endpoint
+                automatic = draft.automatic
+                minutes = draft.minutes
+                usePublic = draft.usePublic
+                pending = draft.feed
+            }
+            if pending == nil { pending = app.priceReview }
+        }
+        .onChange(of: app.priceReview?.asOf) { _, _ in
+            if pending == nil { pending = app.priceReview }
+        }
+        .alert("放弃行情设置？", isPresented: $cancelDraft) {
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃修改", role: .destructive) { close(preserve: false) }
+        }
+        .alert("确认移除旧数据？", isPresented: Binding(get: { confirmRemoval != nil },
+            set: { if !$0 { confirmRemoval = nil } }), presenting: confirmRemoval) { review in
+            Button("返回核对", role: .cancel) {}
+            Button("确认移除", role: .destructive) { commitFeed(approved: review) }
+        } message: { review in
+            Text("本次导入将移除 \(review.removals.count) 项。请确认已核对明细。")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do {
@@ -587,7 +678,31 @@ struct QuoteEditor: View {
         }
     }
 
-    func close() {
+    private func cancel() {
+        if dirty { cancelDraft = true } else { close(preserve: false) }
+    }
+
+    private func backToSource() {
+        pending = nil
+        app.priceReview = nil
+    }
+
+    private func commitFeed(approved: MarketChanges? = nil) {
+        guard let pending else { return }
+        let changes = MarketChanges(pending, in: app.workspace)
+        if !changes.removals.isEmpty && approved != changes { confirmRemoval = changes; return }
+        if app.perform("已导入行情", { w in try pending.apply(to: &w, now: app.now) }) {
+            app.serviceIssue = nil
+            backToSource()
+            close(preserve: true)
+        }
+    }
+
+    func close(preserve: Bool = true) {
+        if preserve && dirty && app.prefs.keepInput {
+            app.priceDraft = .init(endpoint: endpoint, automatic: automatic, minutes: minutes, usePublic: usePublic, feed: pending)
+            app.notice(token.isEmpty ? "已暂存本次修改" : "已暂存设置，密钥需重新填写")
+        } else { app.priceDraft = nil }
         token = ""
         app.editor = nil
     }
@@ -606,7 +721,8 @@ struct QuoteEditor: View {
                 $0.refreshInterval = minutes
             }
             app.serviceIssue = nil
-            close()
+            app.priceReview = nil
+            close(preserve: false)
             app.notice(clear ? "已移除行情服务" : "行情设置已保存")
             if !clear && (automatic || firstPublic) { Task { await app.requestPrices(silent: true) } }
         } catch { app.message = error.localizedDescription }

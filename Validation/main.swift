@@ -204,7 +204,7 @@ final class Checker {
         try MainActor.assumeIsolated { try exerciseVoice(first, day) }
         try MainActor.assumeIsolated { try exerciseTodayPlus(first, day) }
         try exercisePageSpacingAndDrag()
-        try MainActor.assumeIsolated { try exerciseCardCommit(first, day) }
+        try MainActor.assumeIsolated { try exerciseCardCommit(first, day); try exerciseRelease49(first, day) }
         try reject("partial") { _ = try Snapshot.load(firstBytes.prefix(50)) }
         var json = try JSONSerialization.jsonObject(with: firstBytes) as! [String: Any]
         for (key, v) in [("complete", false as Any), ("source", "other"), ("schema", 2)] {
@@ -1764,6 +1764,125 @@ extension Checker {
 
 
     @MainActor
+    private func exerciseRelease49(_ seed: Snapshot, _ day: DayBoundary) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = LocalArchive(file: root.appendingPathComponent("preview49.json"))
+        let app = try AppStore(sample: seed, archive: archive, now: DayBoundary.date(day.start + 3_600_000))
+        let scope = TaskScope.list(.today)
+        app.openList(scope, adding: true)
+        app.startTask(in: scope)
+        app.taskDraft?.item.title = "测试事件绑定"
+        let id = app.taskDraft!.id
+        try check(app.commitTaskCard(in: scope, tapOutside: true), "outside save")
+        app.finishEditing(preserve: false)
+        let event = app.noticeID
+        let row = app.workspace.task(id)!
+        try check(app.noticeDurationMs == 2000 && app.undoTitle == app.toast && !app.isCompleted(row), "inline save lifetime")
+        try check(app.perform("勾选", { $0.toggle(id, now: app.now) }), "toggle after adding")
+        let second = app.noticeID
+        try check(event != second && app.noticeDurationMs == 5000 && app.isCompleted(row), "latest completion cache and lifetime")
+        app.restoreLast(event: event)
+        try check(app.isCompleted(row) && app.noticeID == second, "stale undo cannot clear or revert a new event")
+        app.restoreLast(event: second)
+        try check(!app.isCompleted(row) && app.workspace.task(id)?.title == "测试事件绑定", "undo only the matching event")
+        app.notice("已完成")
+        try check(app.noticeDurationMs == 3000 && app.undoLocal == nil && app.undoTitle == nil, "notice without undo")
+
+        for width: CGFloat in [250, 296, 343, 382, 740] {
+            for count in [2, 7, 365, 12000] {
+                let axis = TrendAxis(width:width, count:count)
+                try check(axis.index(at:-10) == 0 && axis.index(at:width + 10) == count - 1,
+                          "brush clamps to the first and last point")
+                try check((0..<count).allSatisfy { axis.index(at:axis.x($0)) == $0 },
+                          "every plotted observation maps to its own brush index")
+            }
+        }
+        var context = AssistantCard(kind:.task,values:["标题":"晚上8点交材料"],selected:true)
+        var source = app.workspace
+        var initial = TodoItem.blank(.directory(.projects,"project-0"),on:day)
+        initial.headingId = "section-0"
+        initial.startDate = day.eveningStart
+        context.inheritTaskContext(.directory(.projects,"project-0"),filter:"tag:tag-0", current:initial,
+                                   input:"今晚8点交材料",in:source,day:day)
+        let ownerPreview = context.taskPreview(in:source,day:day)
+        let savedTask = try context.saveTask(in:&source,day:day)
+        let actual = source.task(savedTask)
+        try check(actual?.projectId == "project-0" && actual?.headingId == "section-0" && actual?.tags == ["tag-0"]
+                  && actual?.projectId == ownerPreview.projectId && actual?.isEvening(day) == true && actual?.reminder == nil,
+                  "assistant preview and saved project, section, tag, and evening group agree")
+        try check(context.taskSummary(day:day, alerts:true).contains("仅标题含时刻") && context.confirmationText.contains("今晚组"),
+                  "clock in title is not a scheduled notification")
+        var missingOwner = AssistantCard(kind:.task,values:["标题":"无对应项目"])
+        missingOwner.inheritTaskContext(.directory(.projects,"missing"),filter:nil,current:nil,input:"无对应项目",in:source,day:day)
+        try check(missingOwner.taskSummary(day:day,alerts:false).contains("收件箱") && !missingOwner["归属提示"].isEmpty,
+                  "unavailable task context clearly falls back to inbox")
+        let previous = ["USD": 7.1, "HKD": 0.9, "JPY": 0.04]
+        let rates = MarketChanges(previous: previous, proposed: ["USD": 7.2, "EUR": 8, "HKD": 0.9, "CNY": 1])
+        try check(rates.rows.map(\.action) == ["新增", "移除", "替换"] && rates.removals.first?.id == "fx/JPY",
+                  "complete sorted rate delta distinguishes additions, replacements, unchanged and removals")
+        try check(MarketChanges(previous: previous, proposed: nil).rows.isEmpty, "omitted rate table preserves all values")
+        var w = app.workspace
+        try w.updateRates(previous, date: day.iso)
+        let partial = PriceFeed(asOf: day.iso, market: [:], rates: ["USD": 7.2])
+        try check(MarketChanges(partial, in: w).removals.count == 2 && w.sample.feeds.rates == previous,
+                  "network feed preview leaves live rates unchanged")
+        var fx = AssistantCard(kind: .flow, values: ["类别":"兑换", "账户":"甲", "日期":day.iso, "金额":"72",
+            "币种":"CNY","转入币种":"USD","转入金额":"10"], selected:true, reviewed:true)
+        try check(fx.destinationAccount == "甲" && fx.flowSummary?.contains("− CNY 72 → 甲 + USD 10") == true,
+                  "default conversion account and signed summary")
+        fx.updateField("对方账户", value:"乙")
+        fx.updateField("备注", value:"更正说明")
+        fx.updateField("账户", value:"丙")
+        try check(fx.destinationAccount == "乙" && fx.confirmationText.contains("丙") && fx.confirmationText.contains("乙"),
+                  "preserve explicit cross-account FX destination")
+        try check(!fx.reviewed, "financial edits invalidate the previous review")
+        try reject("unreviewed conversion after an edit") { try AssistantCard.apply([fx], to:&w, on:day, unlocked:true) }
+        fx.reviewed = true
+        try AssistantCard.apply([fx], to:&w, on:day, unlocked:true)
+        let entries = Array((w.local.fundsLog ?? []).prefix(2))
+        let paired = LedgerOperation.grouped(entries)
+        try check(paired.count == 1 && paired[0].debitOrSingle.account == "丙" && paired[0].credit?.account == "乙"
+                  && paired[0].debitOrSingle.amount == -72 && paired[0].credit?.amount == 10, "one operation, two signed raw entries")
+        try check(LedgerOperation.grouped(Array(entries.reversed())) == paired, "pair order is independent of source order")
+        try check(LedgerOperation.grouped(Array(entries.prefix(1))).first?.credit == nil
+                  && LedgerOperation.grouped(entries + entries).count == 4, "malformed pair is never discarded or guessed")
+        var mixed = [AssistantCard(kind:.task, values:["标题":"保留"], selected:true),
+                     AssistantCard(kind:.delete, values:[:], selected:true, reviewed:true),
+                     AssistantCard(kind:.removeTrade, values:[:], selected:true, reviewed:true)]
+        AssistantCard.clearDestructiveSelections(&mixed)
+        try check(mixed[0].selected && mixed.dropFirst().allSatisfy { !$0.selected && !$0.reviewed },
+                  "destructive cards are not selected when mixed")
+        let input = String(repeating: "中", count: 11_999) + "👋🏾末尾"
+        try check(StudioDraft.clippedMaterial(input).count == 12_000 && StudioDraft.clippedMaterial(input).last == "👋🏾",
+                  "material uses the same grapheme-safe limit everywhere")
+        for item in LayoTagSwatch.all {
+            try check(LayoTagSwatch.named(item.zhName) == item && LayoTagSwatch.match(item.lightHex) == item, "swatch round trip")
+        }
+        try check(LayoTagSwatch.named("薄荷绿")?.id == "emerald" && LayoTagSwatch.match("#4786E4")?.id == "azure",
+                  "legacy swatches survive edits and migration")
+        let report = "资产报告 · \(day.iso)\n保密账户金额 9876543.21，市值 ¥100"
+        let safe = AssistantCard.reportDraft(report)
+        let full = AssistantCard.reportDraft(report, includeFigures:true)
+        try check(safe.isReportDraft && !safe["正文"].contains("保密账户") && !safe["正文"].contains("9876543")
+                  && full["正文"] == report, "source-aware report with explicit opt in for original figures")
+        try AssistantCard.apply([full], to:&w, on:day, unlocked:true)
+        let manual = AssistantCard(kind:.review, values:["标题":"手写 2026 年", "正文":"保留 9876543"], selected:true)
+        try AssistantCard.apply([manual], to:&w, on:day, unlocked:true)
+        let visible = w.search("9876543",section:.reviews,maskTrades:false)
+        let privateView = w.search("9876543",section:.reviews,maskTrades:true)
+        try check(visible.count == 2 && privateView.count == 1 && privateView[0].title == "手写 2026 年",
+                  "masked search hides report contents but preserves handwritten numbers")
+        app.change { $0.privateFigures = false; $0.useBiometrics = false }
+        app.toggleAmountVisibility()
+        try check(app.isLocked && app.prefs.privateFigures, "hero privacy control hides figures persistently")
+        app.toggleAmountVisibility()
+        try check(!app.isLocked && app.prefs.privateFigures, "show figures for this session only")
+        app.fundsBackgrounded(true)
+        try check(app.isLocked, "background reapplies financial privacy")
+    }
+
+    @MainActor
     private func exerciseCardCommit(_ seed: Snapshot, _ day: DayBoundary) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1804,6 +1923,12 @@ extension Checker {
         let first = app.taskDraft!.newCheck()
         let reused = app.taskDraft!.newCheck()
         try check(first == reused && app.taskDraft?.checks.count == 1, "repeated checklist taps focus one empty row")
+        try check(!app.commitTaskCard(in: today, tapOutside: true) && app.taskDraft?.id == blank
+                  && app.workspace.task(blank) == nil && app.taskDraftChanged, "date-only draft requires a title")
+        app.taskDraft?.item.startDate = app.initialTaskItem?.startDate
+        app.taskDraft?.item.areaId = "area-1"
+        try check(!app.commitTaskCard(in: today, tapOutside: true), "owner-only draft is not silently dismissed")
+        app.taskDraft?.item.areaId = nil
         try check(app.commitTaskCard(in: today) && app.workspace.task(blank) == nil, "empty new card dismisses")
         app.finishEditing(preserve: false)
         for (scope, heading, key) in [(today, "evening", "evening"), (project, "section-0", "section-0"),

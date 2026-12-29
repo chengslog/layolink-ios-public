@@ -142,6 +142,28 @@ struct BatchMove {
         return orderedIDs.filter(changed.contains)
     }
 
+    struct Difference: Identifiable {
+        let id: String
+        let title: String
+        let detail: String
+    }
+
+    func preview(in book: Workspace, changes: [String]) -> [Difference] {
+        let changed = Set(changes)
+        let rows = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return selection.compactMap { id -> Difference? in
+            guard let row = rows[id] else { return nil }
+            let source = book.taskGroup(row).nonempty ?? "无归属"
+            var details = [changed.contains(id) ? source + " → " + target.name : source + " · 不变"]
+            if target.clearSchedule && changed.contains(id) {
+                if let date = row.startDate { details.append("移除排期 " + DayBoundary.display(date, clock: true, full: true)) }
+                if row.someday == true { details.append("移除「某天」") }
+                if let time = row.reminder { details.append("移除提醒 " + DayBoundary.display(time, clock: true, full: true)) }
+            }
+            return Difference(id: id, title: row.title, detail: details.joined(separator: " · "))
+        }
+    }
+
     func commit(to book: inout Workspace, orderedIDs: [String]) throws {
         guard let ids = changedIDs(in: book, orderedIDs: orderedIDs), !ids.isEmpty else {
             throw ChaoXiError.invalid("待办或目标已变化，请重新选择。")
@@ -276,6 +298,17 @@ struct TaskDraft: Equatable, Codable, Identifiable {
 
     var hasChanges: Bool {
         !item.title.trimmed.isEmpty || item.notes?.nonempty != nil || checks.contains { !$0.title.trimmed.isEmpty }
+    }
+    // Date, assignment or recurrence can be the only edit made before a title is entered.
+    // Compare against the insertion context, which may itself already contain a date or owner.
+    func changedDetails(from initial: TodoItem?) -> Bool {
+        guard let initial else { return false }
+        return item.startDate != initial.startDate || item.deadline != initial.deadline
+            || item.reminder != initial.reminder || item.repeatRule != initial.repeatRule
+            || item.projectId != initial.projectId || item.areaId != initial.areaId
+            || item.headingId != initial.headingId || item.goalStageId != initial.goalStageId
+            || (item.tags ?? []) != (initial.tags ?? []) || (item.someday ?? false) != (initial.someday ?? false)
+            || item.priority != initial.priority || item.status != initial.status
     }
     enum CardAction { case dismiss, save, needsTitle }
 

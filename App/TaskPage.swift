@@ -4,7 +4,7 @@ enum TaskPanel: Equatable {
     case filter, time, deadline, tags, more, repeatRule, detail
     case check(String)
     case search
-    case owner, bulkMore, bulkTime, bulkMove, bulkTags
+    case owner, convert, bulkMore, bulkTime, bulkMove, bulkTags
     case project
     case stage(String)
     case heading(String?)
@@ -97,6 +97,7 @@ struct TaskPage: View {
         return expansion
     }
     @State var closingCard = false
+    @State var confirmTaskDiscard = false
     @State private var eveningTarget: String?
     @FocusState var focus: TaskField?
     var book: Workspace { app.workspace }
@@ -141,11 +142,13 @@ struct TaskPage: View {
                 .frame(height: editing ? listHeight : nil, alignment: .top)
                 .allowsHitTesting(!editing && panel == nil)
                 .accessibilityHidden(editing || panel != nil)
-                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+                // Let the first-level bar extend under the status area. Clip only the lower editor edge.
+                .padding(.top, embeddedHome ? 96 : 0).clipped().padding(.top, embeddedHome ? -96 : 0)
                 .onChange(of: eveningTarget) { _, target in
                     guard let target, active else { return }
                     eveningTarget = nil
-                    withAnimation(reduceCardMotion ? nil : .easeInOut(duration: 0.24)) {
+                    withAnimation(reduceCardMotion ? nil : LayoMotion.containerLayout) {
                         proxy.scrollTo("evening-row:" + target, anchor: .center)
                     }
                 }
@@ -163,6 +166,7 @@ struct TaskPage: View {
                 if let panel { board(panel).zIndex(3) }
             }
         }
+        .sensoryFeedback(.success, trigger: completionEvent) { _, event in event != nil }
         .task(id: completionEvent) {
             guard let event = completionEvent else { return }
             do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
@@ -189,6 +193,7 @@ struct TaskPage: View {
             if measuredID != id { measuredID = nil }
             showDetail = false
             closingCard = false
+            confirmTaskDiscard = false
             searchTerm = ""
             moving = nil
             guard id != nil else {
@@ -386,7 +391,7 @@ struct TaskPage: View {
                     .accessibilityHint("筛选后未折叠的全部行，含滚出屏幕项")
                     .cxID("selection.all")
                 Spacer()
-                Button("清空选择") { app.selection = [] }.cx(14, .medium).foregroundStyle(Color.muted).hitArea()
+                Button("清空选择") { app.selection = [] }.cx(14, .medium).foregroundStyle(Color.action).hitArea().disabled(app.selection.isEmpty)
             }
             Text("筛选后未折叠的全部行，含滚出屏幕项").cx(11).foregroundStyle(Color.muted).padding(.bottom, 8)
         }

@@ -77,7 +77,7 @@ struct PortfolioView: View {
                 Text(title).cx(15, .medium).foregroundStyle(Color.deep)
                 Spacer()
                 if let count {
-                    Text("\(count)").cx(13).monospacedDigit().contentTransition(.numericText()).foregroundStyle(Color.muted)
+                    Text("\(count)").cx(13).financialDigits().foregroundStyle(Color.muted)
                 } else if app.prefs.useBiometrics {
                     Label(DeviceVerification.name, systemImage: "lock").cx(12).foregroundStyle(Color.muted)
                 }
@@ -247,7 +247,7 @@ struct CompanyLink: View {
                 HStack(spacing: 6) {
                     identity
                     Spacer(minLength: 2)
-                    price(quote, change: change)
+                    price(quote, change: change).fixedSize(horizontal: true, vertical: true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     identity
@@ -260,11 +260,11 @@ struct CompanyLink: View {
 
     private var identity: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
-                Text(stock.name).cx(15, .medium).foregroundStyle(Color.ink).lineLimit(2)
-                if stock.isETF { StatusTag(text: "ETF") }
+            Text(stock.name).cx(15, .medium).foregroundStyle(Color.ink).lineLimit(2)
+            HStack(spacing: 4) {
+                if stock.isETF && stock.market.uppercased() != "ETF" { StatusTag(text: "ETF") }
+                Text(stock.market + " " + stock.code).cx(11).monospacedDigit().foregroundStyle(Color.muted)
             }
-            Text(stock.market + " " + stock.code).cx(11).monospacedDigit().foregroundStyle(Color.muted)
         }
     }
 
@@ -274,11 +274,11 @@ struct CompanyLink: View {
                 Text("••••").cx(14).foregroundStyle(Color.muted).accessibilityLabel("金额已隐藏")
             } else if let quote {
                 Text(Figures.price(quote.last, minimum: stock.isETF ? 3 : 2)).cx(14, .medium)
-                    .monospacedDigit().contentTransition(.numericText()).foregroundStyle(Color.ink)
+                    .financialDigits().foregroundStyle(Color.ink)
                 if !app.prefs.hideChanges {
                     StatusTag(text: Figures.percent(change), tint: .market(change), background: .marketBackground(change),
                               icon: change.map { $0 > 0 ? "arrow.up.right" : $0 < 0 ? "arrow.down.right" : "minus" })
-                        .monospacedDigit().contentTransition(.numericText())
+                        .financialDigits().fixedSize(horizontal: true, vertical: true)
                 }
             } else {
                 Text("暂无行情 · —").cx(12).foregroundStyle(Color.muted)
@@ -297,7 +297,7 @@ struct AllRecordsView: View {
         let results = app.visibleRecords(app.search, section: app.journalFilter)
         VStack(spacing: 0) {
             Heading("全部记录") {
-                StatusTag(text: "\(results.count)", tint: .action, background: .surfaceTint).monospacedDigit()
+                StatusTag(text: "\(results.count)").monospacedDigit()
                 if !showSearch {
                     IconTap("Search", "搜索记录", size: 19) {
                         withAnimation(.easeOut(duration: 0.18)) { showSearch = true }

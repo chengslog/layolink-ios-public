@@ -136,6 +136,15 @@ final class AppStore {
     // Navigation and interactive back gestures repeatedly evaluate page bodies.
     // Invalidate on every workspace replacement, including undo, sync and profile changes.
     @ObservationIgnored private var taskParents: Set<String>?
+    @ObservationIgnored private var taskCompletion: [String: Bool]?
+
+    func isCompleted(_ row: TodoItem) -> Bool {
+        _ = workspace
+        if taskCompletion == nil {
+            taskCompletion = Dictionary(workspace.allTasks.lazy.map { ($0.id, $0.done) }, uniquingKeysWith: { first, _ in first })
+        }
+        return taskCompletion?[row.id] ?? row.done
+    }
     @ObservationIgnored private var counts: [TaskScope:(done:Int,total:Int,ratio:Double)] = [:]
     @ObservationIgnored private var pageGroups: [TaskScope:[TaskBucket]] = [:]
 
@@ -169,11 +178,14 @@ final class AppStore {
     private(set) var workspace: Workspace {
         didSet {
             taskParents = nil
+            taskCompletion = nil
             counts.removeAll()
             pageGroups.removeAll()
             let changedProfile = workspace.sample.source != oldValue.sample.source
                 || workspace.local.pairedID != oldValue.local.pairedID
             if changedProfile {
+                priceDraft = nil
+                priceReview = nil
                 endTradeEditor(previous: oldValue)
             } else if case .entry(let key) = editor, (backgrounded || isLocked),
                       oldValue.record(key: key) != workspace.record(key: key) {
@@ -252,6 +264,7 @@ final class AppStore {
     @ObservationIgnored private var undoTimer: Task<Void, Never>?
     let disk: LocalArchive
     var catalog: Directory = .projects
+    @ObservationIgnored var initialTaskItem: TodoItem?
     var taskDraft: TaskDraft?
     var selection: Set<String> = []
     var isSelecting = false
@@ -343,11 +356,30 @@ final class AppStore {
     }
     var protectedRequest = false
     var quoteBusy = false
+    var priceReview: PriceFeed?
+    struct PriceDraft {
+        var endpoint: String
+        var automatic: Bool
+        var minutes: Int
+        var usePublic: Bool
+        var feed: PriceFeed?
+    }
+    // Session-only drafts never contain the credential or alter the active service.
+    @ObservationIgnored var priceDraft: PriceDraft?
     var serviceIssue: String?
     var receiptWaiting = false
     @ObservationIgnored var lastPriceAttempt: Date?
     var inTransfer = false
     var toast: String?
+    private(set) var noticeID = UUID()
+    private(set) var noticeDurationMs = 0
+    @discardableResult func beginNotice(duration: Int) -> UUID {
+        bannerTimer?.cancel()
+        clearUndo()
+        noticeID = UUID()
+        noticeDurationMs = duration
+        return noticeID
+    }
     var editingContext: String?
     var metricTemplate: MetricForm?
     var selectedProject: String?
@@ -613,10 +645,15 @@ final class AppStore {
         let previous = workspace.local.companyOrder
         let group = holding
         guard update({ $0.moveCompanies(group, from: offsets, to: target) }) == true else { return }
-        undoTimer?.cancel()
+        let event = beginNotice(duration: LayoUndoDuration.standardActionMs)
+        toast = nil
+        undoLocal = nil
+        undoTitle = nil
+        undoBoundary = nil
         undo = previous
         undoTimer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(LayoUndoDuration.standardActionMs)) } catch { return }
+            guard self?.noticeID == event else { return }
             self?.undo = nil
         }
     }
@@ -625,8 +662,8 @@ final class AppStore {
         undoTimer?.cancel()
         undo = nil
     }
-    func restoreOrder() {
-        guard let order = undo else { return }
+    func restoreOrder(event: UUID? = nil) {
+        guard event == nil || event == noticeID, let order = undo else { return }
         if update({ state in
             state.local.companyOrder = order
             return true

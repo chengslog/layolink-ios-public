@@ -68,6 +68,7 @@ extension TaskPage {
         case .check(let key): checkboard(key)
         case .filter: filterBoard
         case .more: extraBoard
+        case .convert: if let draft = app.taskDraft { conversionBoard(draft) }
         case .search: searchBoard
         case .repeatRule: repeatBoard
         case .detail:
@@ -88,7 +89,9 @@ extension TaskPage {
                 let icon =
                     key.hasPrefix("area:")
                     ? "folder" : key.hasPrefix("project:") ? "project13" : key.isEmpty ? "rows22" : "tag13"
-                let option = Choice(name, icon: icon, checked: key == (filter ?? "")) {
+                let area = key.hasPrefix("area:") ? book.group(.areas, id: String(key.dropFirst(5))) : nil
+                let option = Choice(name, icon: area?.icon(.areas) ?? icon, color: area?.directoryTint ?? .muted,
+                                    checked: key == (filter ?? "")) {
                     filter = key.nonempty
                     closeBoard()
                 }
@@ -100,66 +103,12 @@ extension TaskPage {
         }
     }
     private func ownerBoard(_ draft: TaskDraft) -> some View {
-        let isInbox = draft.item.projectId == nil && draft.item.areaId == nil
-            && draft.item.startDate == nil && draft.item.someday != true
-        return Floating("归属", icon: "move18", dismiss: closeBoard) {
-            Choice("收件箱", icon: "box", checked: isInbox) {
-                moveDraftToInbox()
-                closeBoard()
-            }.cxID("owner.inbox")
-            Choice("无归属", checked: draft.item.projectId == nil && draft.item.areaId == nil && !isInbox) {
-                chooseOwner(nil, nil)
-                closeBoard()
-            }.cxID("owner.unassigned")
-            if let id = draft.item.projectId, let project = book.group(.projects, id: id) {
-                FieldCaption(project.name + " · 分组")
-                ForEach(project.groupIDs, id: \.self) { section in
-                    Choice(section == "none" ? "未分组" : project.groupTitle(section),
-                           checked: project.section(for: draft.item) == section) {
-                        chooseOwner(project.id, nil, section: section)
-                        closeBoard()
-                    }
-                }
-            }
-            FieldCaption("项目")
-            ForEach(book.groups(.projects)) { project in
-                Choice(project.name, icon: "project13", checked: draft.item.projectId == project.id) {
-                    if draft.item.projectId != project.id { chooseOwner(project.id, nil) }
-                    if project.groupIDs.count == 1 { closeBoard() }
-                }.cxID("owner.project." + project.id).folderSwipe(.projects, project, active: active, panel: true)
-            }
-            FieldCaption("区域")
-            ForEach(book.groups(.areas)) { area in
-                Choice(area.name, icon: "area13", checked: draft.item.areaId == area.id) {
-                    chooseOwner(nil, area.id)
-                    closeBoard()
-                }.folderSwipe(.areas, area, active: active, panel: true)
-            }
-        }
-    }
-    private func moveDraftToInbox() {
-        guard var draft = app.taskDraft else { return }
-        draft.item.projectId = nil
-        draft.item.areaId = nil
-        draft.item.headingId = nil
-        draft.item.goalStageId = nil
-        draft.item.startDate = nil
-        draft.item.someday = false
-        draft.item.reminder = nil
-        if kind == .projects || kind == .areas { draft.beforeID = nil }
-        app.taskDraft = draft
-    }
-    private func chooseOwner(_ project: String?, _ area: String?, section: String = "none") {
-        guard var draft = app.taskDraft else { return }
-        draft.item.projectId = project
-        draft.item.areaId = area
-        let group = project.flatMap { book.group(.projects, id: $0) }
-        draft.item.headingId = group?.headings?.first { $0.id == section }?.id
-        draft.item.goalStageId = group?.goal?.stages.first {
-            $0.archived != true && ($0.id == section || $0.headingId == section)
-        }?.id
-        if kind == .projects || kind == .areas { draft.beforeID = nil }
-        app.taskDraft = draft
+        TaskOwnerBoard(item: Binding(get: { app.taskDraft?.item ?? draft.item }, set: { item in
+            guard var current = app.taskDraft, current.id == draft.id else { return }
+            current.item = item
+            if kind == .projects || kind == .areas { current.beforeID = nil }
+            app.taskDraft = current
+        }), active: active, closeBoard: closeBoard)
     }
     private var repeatBoard: some View {
         Floating("重复", icon: "repeat19", dismiss: closeBoard) {
@@ -254,8 +203,34 @@ extension TaskPage {
                 } label: {
                     moreLine("复制", "copy18")
                 }.padding(.top, 4).cxID("task.duplicate")
+                Button { panel = .convert } label: {
+                    moreLine("转换为项目", "convert19")
+                }.padding(.bottom, 4).thinLine().cxID("task.convert")
                 Button {
-                    guard let draft = app.taskDraft else { return }
+                    panel = .search
+                } label: {
+                    moreLine("在文本中查找", "find19")
+                }.padding(.top, 4)
+                ShareLink(item: taskText) { moreLine("共享", "share19") }
+            }.padding(8).frame(minWidth: 208, maxWidth: 248).plate(CXRadius.sheet)
+                .padding(.trailing, 18).padding(.bottom, bottom + 62)
+        }
+    }
+    private func conversionBoard(_ draft: TaskDraft) -> some View {
+        let rows = draft.checks.filter { $0.title.nonempty != nil }
+        return Floating("转换为项目", icon: "convert19", sub: "影响 \(rows.count + 1) 项", dismiss: closeBoard) {
+            Text(draft.item.title).cx(16, .semibold).flexStart()
+            Text("原待办将替换为同名项目，保留备注、截止日期与所属区域。原项目分组、排期、提醒、重复规则和标签不会转入新项目。")
+                .cx(13).foregroundStyle(Color.muted).padding(.vertical, 8)
+            Text("检查清单将成为 \(rows.count) 条独立待办").cx(14, .medium)
+            ForEach(rows) { row in
+                Text((row.done ? "已完成 · " : "未完成 · ") + row.title).cx(14).flexStart().padding(.vertical, 6)
+            }
+        } footer: {
+            HStack {
+                PanelButton("返回", primary: false) { panel = .more }
+                PanelButton("确认转换") {
+                    guard app.taskDraft == draft else { return }
                     var project: String?
                     let ok = app.perform("已转换为项目") { w in
                         try w.save(draft, scope: scope, on: app.day, now: app.now)
@@ -268,17 +243,8 @@ extension TaskPage {
                         closeBoard()
                         app.openList(.directory(.projects, project))
                     }
-                } label: {
-                    moreLine("转换为项目", "convert19")
-                }.padding(.bottom, 4).thinLine().cxID("task.convert")
-                Button {
-                    panel = .search
-                } label: {
-                    moreLine("在文本中查找", "find19")
-                }.padding(.top, 4)
-                ShareLink(item: taskText) { moreLine("共享", "share19") }
-            }.padding(8).frame(minWidth: 208, maxWidth: 248).plate(CXRadius.sheet)
-                .padding(.trailing, 18).padding(.bottom, bottom + 62)
+                }.disabled(draft.item.title.nonempty == nil).cxID("task.convert.confirm")
+            }
         }
     }
     private var bulkBoard: some View {
@@ -299,6 +265,70 @@ extension TaskPage {
             }
             ShareLink(item: rows.map(\.title).joined(separator: "\n")) { moreLine("共享", "share19") }
         }
+    }
+}
+
+/// Shared by the regular task card, a proposed assistant task and its saved receipt.
+struct TaskOwnerBoard: View {
+    @Environment(AppStore.self) private var app
+    @Binding var item: TodoItem
+    var active = false
+    var closeBoard: () -> Void
+    private var book: Workspace { app.workspace }
+
+    var body: some View {
+        let isInbox = item.projectId == nil && item.areaId == nil
+            && item.startDate == nil && item.someday != true
+        return Floating("归属", icon: "move18", dismiss: closeBoard) {
+            Choice("收件箱", icon: "box", hint: "移除排期与提醒", checked: isInbox) {
+                moveDraftToInbox()
+                closeBoard()
+            }.cxID("owner.inbox")
+            Choice("无归属", hint: "保留排期与提醒", checked: item.projectId == nil && item.areaId == nil && !isInbox) {
+                chooseOwner(nil, nil)
+                closeBoard()
+            }.cxID("owner.unassigned")
+            if let id = item.projectId, let project = book.group(.projects, id: id) {
+                FieldCaption(project.name + " · 分组")
+                ForEach(project.groupIDs, id: \.self) { section in
+                    Choice(section == "none" ? "未分组" : project.groupTitle(section),
+                           checked: project.section(for: item) == section) {
+                        chooseOwner(project.id, nil, section: section)
+                        closeBoard()
+                    }
+                }
+            }
+            FieldCaption("项目")
+            ForEach(book.groups(.projects)) { project in
+                Choice(project.name, icon: "project13", checked: item.projectId == project.id) {
+                    if item.projectId != project.id { chooseOwner(project.id, nil) }
+                    if project.groupIDs.count == 1 { closeBoard() }
+                }.cxID("owner.project." + project.id).folderSwipe(.projects, project, active: active, panel: true)
+            }
+            FieldCaption("区域")
+            ForEach(book.groups(.areas)) { area in
+                Choice(area.name, icon: area.icon(.areas), color: area.directoryTint, checked: item.areaId == area.id) {
+                    chooseOwner(nil, area.id)
+                    closeBoard()
+                }.folderSwipe(.areas, area, active: active, panel: true)
+            }
+        }
+    }
+    private func moveDraftToInbox() {
+        var row = item
+        BatchDestination.Target(name: "收件箱", clearSchedule: true).apply(to: &row)
+        item = row
+    }
+    private func chooseOwner(_ project: String?, _ area: String?, section: String = "none") {
+        var row = item
+        row.projectId = project
+        row.areaId = area
+        let group = project.flatMap { book.group(.projects, id: $0) }
+        row.headingId = group?.headings?.first { $0.id == section }?.id
+        row.goalStageId = group?.goal?.stages.first {
+            $0.archived != true && ($0.id == section || $0.headingId == section)
+        }?.id
+        item = row
     }
 }
 
@@ -344,35 +374,26 @@ private struct BatchMoveBoard: View {
                         Text("待办或目标已变化，请重新选择。").cx(14).foregroundStyle(Color.danger)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 8) {
-                                Mark("move18", 17, .action)
-                                    .frame(width: 30, height: 30)
-                                    .background(Color.surfaceCardTop.opacity(0.88), in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                                Text(move.target.name).cx(15, .semibold).foregroundStyle(Color.ink).flexStart()
-                                    .cxID("batch.target")
+                            Text(move.target.name).cx(15, .semibold).foregroundStyle(Color.ink)
+                                .flexStart().cxID("batch.target")
+                            Text(count == 0 ? "归属未改变" : "将移动 \(count) 项，\(orderedIDs.count - count) 项不变")
+                                .cx(13, .semibold).monospacedDigit().foregroundStyle(Color.muted).cxID("batch.impact")
+                            Text(move.target.clearSchedule ? "移除排期与提醒，保留截止日期" : "保留排期、提醒与截止日期")
+                                .cx(13).foregroundStyle(Color.muted)
+                            ForEach(move.preview(in: book, changes: changes ?? [])) { line in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(line.title).cx(14, .medium).flexStart()
+                                    Text(line.detail).cx(12).foregroundStyle(Color.muted).flexStart()
+                                }.padding(.vertical, 5).thinLine()
                             }
-                            Text(count == 0 ? "归属未改变" : "将移动 \(count) 项，其余保持不变")
-                                .cx(13, .semibold).monospacedDigit()
-                                .foregroundStyle(count == 0 ? Color.muted : Color.action)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(count == 0 ? Color.surfaceControl : Color.surfaceCardTop.opacity(0.88), in: Capsule())
-                                .cxID("batch.impact")
-                        }
-                        .padding(12).flexStart()
-                        .background(
-                            Color.surfaceTint.opacity(0.65),
-                            in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-                                .stroke(Color.borderAccent, lineWidth: 0.8)
-                        }
+                        }.padding(.vertical, 8).flexStart()
                     }
                     Choice("重新选择归属", icon: "left") { self.move = nil }.cxID("batch.reset")
                 } else {
                     if invalid { Text("待办或目标已变化，请重新选择。").cx(14).foregroundStyle(Color.danger) }
                     FieldCaption("请选择目标归属")
-                    Choice("收件箱", icon: "box") { choose(.inbox) }.cxID("batch.inbox")
-                    Choice("无归属") { choose(.unassigned) }.cxID("batch.unassigned")
+                    Choice("收件箱", icon: "box", hint: "移除排期与提醒") { choose(.inbox) }.cxID("batch.inbox")
+                    Choice("无归属", hint: "保留排期与提醒") { choose(.unassigned) }.cxID("batch.unassigned")
                     FieldCaption("项目")
                     ForEach(book.groups(.projects).filter { $0.status != "canceled" }) { project in
                         let name = BatchDestination.directoryName(project, kind: .projects, in: book)
@@ -383,7 +404,7 @@ private struct BatchMoveBoard: View {
                     FieldCaption("区域")
                     ForEach(book.groups(.areas)) { area in
                         let name = BatchDestination.directoryName(area, kind: .areas, in: book)
-                        Choice(name, icon: "area13") { choose(.area(area.id)) }
+                        Choice(name, icon: area.icon(.areas), color: area.directoryTint) { choose(.area(area.id)) }
                             .accessibilityLabel("区域 · " + name).cxID("batch.area." + area.id)
                     }
                 }
@@ -485,30 +506,12 @@ struct TagBoard: View {
 struct TagFields: View {
     @Environment(AppStore.self) var app
     @Binding var item: GroupItem
-    static let palette = ["#F07C50", "#8970DA", "#4786E4", "#EBAD42", "#D96493", "#657C9D", "#C66753", "#377EF6"]
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             EntryText("标签名称", $item.name, key: "group.name")
             EntryText("备注", $item.notes.plain, "填写备注", lines: true)
             FieldCaption("颜色")
-            HStack(spacing: 0) {
-                ForEach(Self.palette, id: \.self) { hex in
-                    let selected = item.color?.uppercased() == hex
-                    let swatch = Color(tag: hex)
-                    Button {
-                        item.color = hex
-                    } label: {
-                        Circle().fill(swatch).frame(width: 28, height: 28)
-                            .overlay {
-                                if selected {
-                                    Circle().stroke(Color.white, lineWidth: 2).padding(-2)
-                                    Circle().stroke(swatch, lineWidth: 2).padding(-4)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                    }.accessibilityLabel(hex)
-                }
-            }
+            DirectoryColorGrid(current: item.color) { item.color = $0.lightHex }
             ColorPicker(
                 "自定义颜色",
                 selection: Binding(
@@ -523,6 +526,32 @@ struct TagFields: View {
                         }
                     }), supportsOpacity: false
             ).cx(14)
+        }
+    }
+}
+
+struct DirectoryColorGrid: View {
+    let current: String?
+    var choose: (LayoTagSwatch) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4), count: 4), spacing: 8) {
+            ForEach(LayoTagSwatch.all) { item in
+                let selected = item.id == LayoTagSwatch.match(current)?.id
+                Button { choose(item) } label: {
+                    VStack(spacing: 5) {
+                        Circle().fill(Color(tag: item.lightHex)).frame(width: 28, height: 28)
+                            .overlay {
+                                if selected {
+                                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Color.adaptive(item.lightCheckFg, dark: item.darkCheckFg))
+                                }
+                            }
+                        Text(item.zhName).cx(11, selected ? .semibold : .regular)
+                            .foregroundStyle(selected ? Color.ink : Color.muted)
+                    }.frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+                }.accessibilityLabel(item.zhName).accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
     }
 }

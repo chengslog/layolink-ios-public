@@ -18,7 +18,7 @@ struct ReaderView: View {
                 VStack(spacing: 0) {
                     Heading(entry.section.rawValue + "详情") {
                         HStack(spacing: 0) {
-                            IconTap("left", "上一篇", size: 16, color: position == 0 ? .faint : .sky, width: 39) {
+                            IconTap("left", "上一篇", size: 16, color: position == 0 ? .faint : .sky, width: 44) {
                                 turn(-1)
                             }
                             .disabled(position == 0).cxID("reader.previous")
@@ -26,10 +26,10 @@ struct ReaderView: View {
                                 .lineLimit(1).monospacedDigit()
                             IconTap(
                                 "ChevronRight", "下一篇", size: 16, color: position + 1 >= keys.count ? .faint : .sky,
-                                width: 39
+                                width: 44
                             ) { turn(1) }
                             .disabled(position + 1 >= keys.count).cxID("reader.next")
-                        }.frame(height: 40).glassBar()
+                        }.frame(height: 44).glassBar()
                     }
                     ArticleBody(
                         row: entry,
@@ -85,7 +85,7 @@ struct ReaderView: View {
         let next = position + step
         guard keys.indices.contains(next) else { return }
         direction = step
-        withAnimation(reduced ? nil : .easeOut(duration: 0.2)) { app.activeRecord = keys[next] }
+        withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { app.activeRecord = keys[next] }
     }
 }
 

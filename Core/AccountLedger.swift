@@ -1,5 +1,34 @@
 import Foundation
 
+/// A presentation grouping only. Preserve every ledger entry and its original kind for export and reconciliation.
+struct LedgerOperation: Identifiable, Equatable {
+    let debitOrSingle: CashFlow
+    let credit: CashFlow?
+    var id: String { debitOrSingle.id }
+    var kind: String {
+        switch debitOrSingle.kind {
+        case "费用", "支出": return "费用"
+        case "兑换": return "换汇"
+        default: return debitOrSingle.kind
+        }
+    }
+
+    static func grouped(_ flows: [CashFlow]) -> [LedgerOperation] {
+        let pairs = Dictionary(grouping: flows.filter { $0.pairID?.nonempty != nil }, by: { $0.pairID ?? "" })
+        var shown = Set<String>()
+        return flows.compactMap { flow in
+            guard let key = flow.pairID, let legs = pairs[key], legs.count == 2,
+                  ["转账", "兑换"].contains(flow.kind), legs[0].kind == legs[1].kind, legs[0].date == legs[1].date,
+                  let debit = legs.first(where: { $0.amount < 0 }), let credit = legs.first(where: { $0.amount > 0 }) else {
+                // Legacy/malformed pairs stay visible as independent, signed entries.
+                return LedgerOperation(debitOrSingle: flow, credit: nil)
+            }
+            guard shown.insert(key).inserted else { return nil }
+            return LedgerOperation(debitOrSingle: debit, credit: credit)
+        }
+    }
+}
+
 enum LedgerAccount {
     static let legacy = "未分配"
     static func checked(_ raw: String?) throws -> String? {

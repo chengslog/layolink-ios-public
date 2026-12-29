@@ -28,6 +28,17 @@ enum LayoMotion {
     static let reducedFade = Animation.easeOut(duration: 0.16)
 }
 
+private struct FinancialDigits: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func body(content: Content) -> some View {
+        content.monospacedDigit().contentTransition(reduced ? .opacity : .numericText())
+    }
+}
+
+extension View {
+    func financialDigits() -> some View { modifier(FinancialDigits()) }
+}
+
 extension Color {
     init(cx value: UInt32, alpha: Double = 1) {
         self.init(
@@ -178,6 +189,10 @@ extension Color {
     static var surfaceFall: Color { adaptive(palette.marketDownBg, dark: darkPalette.marketDownBg) }
     static var chartUp: Color { adaptive(palette.chartTrendUp, dark: darkPalette.chartTrendUp) }
     static var chartDown: Color { adaptive(palette.chartTrendDown, dark: darkPalette.chartTrendDown) }
+    static func chartTrend(_ value: Double?) -> Color {
+        guard let value, value.isFinite, value != 0 else { return .chartFlat }
+        return value > 0 ? .chartUp : .chartDown
+    }
     static var chartFlat: Color { adaptive(palette.chartTrendFlat, dark: darkPalette.chartTrendFlat) }
     static var chartPercentileLine: Color { adaptive(palette.chartPercentileLine, dark: darkPalette.chartPercentileLine) }
     static var chartPercentileLabel: Color { adaptive(palette.chartPercentileLabel, dark: darkPalette.chartPercentileLabel) }
@@ -773,11 +788,20 @@ private struct HomeMetadata: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(subtitle).cx(12, capped: true).monospacedDigit().foregroundStyle(Color.inkSecondary)
-                .lineLimit(1).cxID("home.subtitle")
-            if let status = app.homeSyncStatus(showPoll: showPoll) {
-                HomeSyncButton(status: status)
+        let caption = Text(subtitle).cx(12, capped: true).monospacedDigit().foregroundStyle(Color.inkSecondary)
+            .fixedSize(horizontal: false, vertical: true).cxID("home.subtitle")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                caption.fixedSize()
+                if let status = app.homeSyncStatus(showPoll: showPoll) {
+                    HomeSyncButton(status: status).fixedSize()
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                caption
+                if let status = app.homeSyncStatus(showPoll: showPoll) {
+                    HomeSyncButton(status: status)
+                }
             }
         }
         .task(id: app.linkBusy) {
@@ -830,17 +854,17 @@ struct HomeFeed<Content: View>: View {
                         .navigationTitle(title)
                         .navigationBarTitleDisplayMode(.large)
                         .toolbarBackground(Color.canvasEdge, for: .navigationBar)
-                        .toolbarBackground(.visible, for: .navigationBar)
-                        .toolbar {
-                            ToolbarItem(placement: .largeTitle) { HomeTitle(title: title, size: layout.titleSize) }
-                            ToolbarItem(placement: .largeSubtitle) { HomeMetadata(hint: hint) }
-                            ToolbarItem(placement: .topBarLeading) {
-                                if compact { CompactSync() }
-                            }.sharedBackgroundVisibility(.hidden)
-                            ToolbarItem(placement: .topBarTrailing) {
-                                HomeSettings(height: compact ? 26 : layout.markHeight)
-                            }.sharedBackgroundVisibility(.hidden)
-                        }
+                        // A custom .largeTitle on an opaque iOS 26 bar can be occluded at rest.
+                        // Leave title placement and its collapse entirely to UINavigationBar.
+                        .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
+                }
+                .overlay(alignment: .top) {
+                    HStack(spacing: 8) {
+                        if compact { CompactSync() }
+                        Spacer(minLength: 0)
+                        HomeSettings(height: compact ? 26 : layout.markHeight)
+                    }
+                    .pageMargins().frame(height: 44)
                 }
                 .background { TopBarSurface() }
             } else {
@@ -871,11 +895,14 @@ struct HomeFeed<Content: View>: View {
                         geo.frame(in: .named("root-feed")).minY < -40
                     } action: { compact = $0 }
                     .accessibilityHidden(compact)
+                } else {
+                    HomeMetadata(hint: hint)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .taskAnchor(.header, when: trackHeaderAnchor)
                 }
                 content(CGSize(width: size.width, height: max(0, size.height - tail)))
             }
             .pageMargins()
-            .padding(.top, customHeader ? 0 : 10)
             .padding(.bottom, max(96, tail))
         }
         .coordinateSpace(name: "root-feed")

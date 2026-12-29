@@ -581,7 +581,7 @@ struct LiftFeedback: View {
             TaskLine(
                 row: row, scope: scope, simple: simple, selecting: false, showStar: isProject(scope),
                 context: simple ? "" : app.workspace.rowContext(row, scope: scope, day: app.day),
-                onEdit: {}, onSchedule: {}, onSelect: {}, planLabel: destination)
+                onEdit: {}, onSchedule: nil, onSelect: nil, planLabel: destination).allowsHitTesting(false).accessibilityHidden(true)
         } else {
             let hint = drag.target == nil ? "拖到目标位置" : drag.after ? "放在下方" : "放在上方"
             let title = drag.cancel ? "松开取消" : (destination ?? hint)

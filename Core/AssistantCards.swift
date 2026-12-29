@@ -91,7 +91,11 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             fields = [flowSummary] + ["日期","标的","备注"].compactMap { key in self[key].nonempty.map { key + " " + $0 } }
         }
         if kind == .project { fields = fields.map { $0.hasPrefix("计划 ") ? "截止 " + $0.dropFirst(3) : $0 } }
-        if draftDone == true && kind == .task { fields.append("标记完成") }
+        if kind == .task {
+            if let period = self["时段"].nonempty { fields.append(period == "今晚" ? "今晚组" : period) }
+            if let note = self["归属提示"].nonempty { fields.append(note) }
+            if draftDone == true { fields.append("标记完成") }
+        }
         if securityCard, let item = chosen {
             fields.append(item.source + " · " + item.label)
             if kind == .trade && item.localID == nil { fields.append("同时添加新标的") }
@@ -791,6 +795,133 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         catch { return nil }
         return nil
     }
+    // Context is applied locally after proposal validation. Only explicitly edited fields are sent to the service.
+    mutating func inheritTaskContext(_ scope: TaskScope?, filter: String?, current: TodoItem?, input: String,
+                                     in book: Workspace, day: DayBoundary) {
+        guard kind == .task else { return }
+        var origin = current ?? TodoItem.blank(scope ?? .list(.inbox), on: day)
+        if let filter, let separator = filter.firstIndex(of: ":") {
+            let id = String(filter[filter.index(after: separator)...])
+            if filter.hasPrefix("project:") {
+                if origin.projectId != id { origin.headingId = nil; origin.goalStageId = nil }
+                origin.projectId = id; origin.areaId = nil
+            } else if filter.hasPrefix("area:"), origin.projectId == nil {
+                origin.areaId = id
+            } else if filter.hasPrefix("tag:") {
+                origin.tags = [id]
+            }
+        }
+        let inbox = input.contains("收件箱")
+        var skipped = false
+        if !inbox && !input.contains("无归属") && self["项目"].isEmpty && self["区域"].isEmpty {
+            if let id = origin.projectId {
+                if let group = book.group(.projects,id:id), group.status != "canceled",
+                   book.groups(.projects).filter({ $0.name == group.name }).count == 1 {
+                    self["项目"] = group.name
+                    let key = group.section(for:origin)
+                    if key != "none" && self["分组"].isEmpty {
+                        if let heading = group.headings?.first(where: { $0.id == key }),
+                           group.headings?.filter({ $0.title == heading.title }).count == 1 {
+                            self["分组"] = heading.title
+                        } else { skipped = true }
+                    }
+                } else { skipped = true }
+            } else if let id = origin.areaId {
+                if let group = book.group(.areas,id:id), book.groups(.areas).filter({ $0.name == group.name }).count == 1 {
+                    self["区域"] = group.name
+                } else { skipped = true }
+            }
+        }
+        if !inbox && self["标签"].isEmpty {
+            let tags = book.groups(.tags)
+            let labels = (origin.tags ?? []).compactMap { id -> String? in
+                guard let tag = tags.first(where: { $0.id == id }), tags.filter({ $0.name == tag.name }).count == 1,
+                      tag.name.rangeOfCharacter(from:CharacterSet(charactersIn:"，,\n")) == nil else {
+                    skipped = true
+                    return nil
+                }
+                return tag.name
+            }
+            if !labels.isEmpty { self["标签"] = labels.joined(separator:"，") }
+        }
+        if skipped { self["归属提示"] = "原归属无法完整继承，请核对实际去向" }
+        if inbox || input.contains("不排期") || input.contains("不要排期") { return }
+        if self["计划"] == "今晚" { self["计划"] = day.iso; self["时段"] = "今晚" }
+        if self["计划"] == "某天" { self["计划"] = ""; self["时段"] = "某天" }
+        let source = self["标题"] + " " + input
+        if source.contains("今晚") && (self["计划"].isEmpty || self["计划"] == day.iso) {
+            self["计划"] = day.iso; self["时段"] = "今晚"
+        } else if self["计划"].isEmpty && self["时段"].isEmpty {
+            if origin.someday == true { self["时段"] = "某天" }
+            else if let start = origin.startDate {
+                self["计划"] = DayBoundary.iso(DayBoundary.date(start))
+                if origin.isEvening(day) { self["时段"] = "今晚" }
+            }
+        }
+    }
+    private static func reminderDate(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.timeZone = DayBoundary.calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        guard let date = formatter.date(from:text), formatter.string(from:date) == text else { return nil }
+        return date
+    }
+
+    func taskPreview(in book: Workspace, day: DayBoundary) -> TodoItem {
+        var row = TodoItem(id: id.uuidString, title:self["标题"], notes:self["备注"].nonempty,
+                           status:draftDone == true ? "done" : "todo", order:0)
+        row.startDate = DayBoundary.stamp(self["计划"])
+        if self["时段"] == "今晚", let stamp = row.startDate {
+            row.startDate = DayBoundary(DayBoundary.date(stamp)).eveningStart
+        }
+        row.someday = self["时段"] == "某天"
+        row.reminder = self["提醒"].nonempty.flatMap(Self.reminderDate).map(DayBoundary.timestamp)
+        row.deadline = DayBoundary.stamp(self["截止"])
+        if let project = book.groups(.projects).first(where: { $0.name == self["项目"] }) {
+            row.projectId = project.id
+            row.headingId = project.headings?.first(where:{ $0.title == self["分组"] })?.id
+        } else { row.areaId = book.groups(.areas).first(where: { $0.name == self["区域"] })?.id }
+        let labels = self["标签"].components(separatedBy:CharacterSet(charactersIn:"，,\n")).compactMap(\.nonempty)
+        row.tags = book.groups(.tags).filter { labels.contains($0.name) }.map(\.id)
+        return row
+    }
+    mutating func assignOwner(_ row: TodoItem, in book: Workspace) {
+        let project = row.projectId.flatMap { book.group(.projects,id:$0) }
+        self["项目"] = project?.name ?? ""
+        self["分组"] = project?.headings?.first(where:{ $0.id == row.headingId })?.title ?? ""
+        self["区域"] = row.areaId.flatMap { book.group(.areas,id:$0)?.name } ?? ""
+        self["归属提示"] = ""
+        createProject = false
+        if row.projectId == nil && row.areaId == nil && row.startDate == nil && row.someday != true && row.reminder == nil {
+            self["计划"] = ""
+            self["时段"] = ""
+            self["提醒"] = ""
+        }
+    }
+    func taskSummary(day: DayBoundary, alerts: Bool) -> String {
+        let owner = self["项目"].nonempty ?? self["区域"].nonempty
+        let planned = self["计划"].nonempty
+        let inbox = owner == nil && planned == nil && self["时段"].isEmpty
+        var parts = [owner ?? (inbox ? "收件箱" : "无归属")]
+        if let heading = self["分组"].nonempty { parts.append(heading) }
+        if self["时段"] == "某天" { parts.append("某天") }
+        if let planned {
+            parts.append(planned == day.iso ? "今天" : planned)
+            if self["时段"] == "今晚" { parts.append(planned == day.iso ? "今晚组" : "晚间组") }
+        }
+        if let reminder = self["提醒"].nonempty {
+            parts.append((alerts ? "保存后设系统提醒 " : "仅保存提醒时间，系统通知未开启 ") + reminder)
+        } else if self["标题"].range(of:#"(\d{1,2}[:：]\d{2}|[零一二两三四五六七八九十0-9]+点)"#,options:.regularExpression) != nil {
+            parts.append("仅标题含时刻，未设系统提醒")
+        } else { parts.append("未设系统提醒") }
+        for key in ["截止","标签","清单","重复"] {
+            if let value = self[key].nonempty { parts.append(key + " " + value) }
+        }
+        if let note = self["归属提示"].nonempty { parts.append(note) }
+        return parts.joined(separator:" · ")
+    }
+
     @discardableResult func saveTask(in w: inout Workspace, day: DayBoundary, allowing allowedRow:TodoItem? = nil) throws -> String {
         var d = TaskDraft(item:.blank(.list(.inbox), on:day), checks:[], existing:false)
         if changesExisting {
@@ -815,14 +946,18 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         if !d.existing { d.item.layoAssistant = true; if draftDone == true { d.item.status = "done" } }
         if let title = self["标题"].nonempty { d.item.title = title }
         if let notes = self["备注"].nonempty { d.item.notes = notes }
-        if let date = self["计划"].nonempty { d.item.startDate = try DayBoundary(iso:date).start; d.item.someday = false }
+        if let date = self["计划"].nonempty {
+            let boundary = try DayBoundary(iso:date)
+            d.item.startDate = self["时段"] == "今晚" ? boundary.eveningStart : boundary.start
+            d.item.someday = false
+        } else if self["时段"] == "某天" {
+            d.item.startDate = nil
+            d.item.someday = true
+            d.item.reminder = nil
+        }
         if let date = self["截止"].nonempty { d.item.deadline = try DayBoundary(iso:date).start }
         if let reminder = self["提醒"].nonempty {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier:"en_US_POSIX")
-            formatter.timeZone = DayBoundary.calendar.timeZone
-            formatter.dateFormat = "yyyy-MM-dd HH:mm"
-            guard let date = formatter.date(from:reminder), formatter.string(from:date) == reminder else {
+            guard let date = Self.reminderDate(reminder) else {
                 throw ChaoXiError.invalid("提醒请用 yyyy-MM-dd HH:mm。")
             }
             d.item.reminder = DayBoundary.timestamp(date)
@@ -847,12 +982,16 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             guard choices.count == 1 else { throw ChaoXiError.invalid("无法唯一匹配「\(name)」。") }
             return choices[0].id
         }
-        if let area = self["区域"].nonempty { d.item.areaId = try match(w.groups(.areas),area) }
+        if let area = self["区域"].nonempty {
+            d.item.areaId = try match(w.groups(.areas),area)
+            if self["项目"].isEmpty { d.item.projectId = nil; d.item.headingId = nil; d.item.goalStageId = nil }
+        }
         if let project = self["项目"].nonempty {
             let projects = w.groups(.projects)
             if createProject && !projects.contains(where: { $0.name == project }) {
                 d.item.projectId = try w.addGroup(.projects,name:project)
             } else { d.item.projectId = try match(projects,project) }
+            d.item.areaId = nil
             d.item.headingId = nil
             d.item.goalStageId = nil
         }
@@ -1079,7 +1218,7 @@ extension AssistantCard {
             group.notes = self["备注"].nonempty
             if kind == .area {
                 group.assistantGlyph = self["图标"].nonempty
-                group.color = ["雾蓝":"#567DC4","薄荷绿":"#309782","琥珀":"#C48A2D","紫罗兰":"#8D6BC6"][self["颜色"]]
+                group.color = LayoTagSwatch.named(self["颜色"])?.lightHex
             } else {
                 if let area = self["区域"].nonempty, area != "未分类" {
                     let hits = w.groups(.areas).filter { $0.name == area }

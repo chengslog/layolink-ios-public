@@ -105,16 +105,10 @@ struct UpdateSheet: View {
 
                     HStack {
                         Button { dismiss() } label: {
-                            Text("稍后")
-                                .cx(13.5, .medium)
-                                .foregroundStyle(Color.action)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 32)
-                                .background(Color.glassPillFill, in: Capsule())
-                                .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
-                                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
+                            Text("稍后").cx(13.5, .medium).frame(minWidth: 44, minHeight: 32)
                         }
+                        .floatingButton(prominent: false)
+                        .frame(minWidth: 44, minHeight: 44)
                         .cxID("updates.later")
                         Spacer()
                     }
@@ -137,8 +131,11 @@ struct UpdateSheet: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             Footnote("请先备份并连接 LocalDevVPN，再在 SideStore 确认安装。请勿卸载旧版。")
-                            SettingsButton(title: "立即更新", role: .primary) { open(.install) }
-                                .cxID("updates.install")
+                            Button { open(.install) } label: {
+                                Text("立即更新").cx(15, .semibold).frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .floatingButton(prominent: true)
+                            .cxID("updates.install")
                             SettingsButton(title: "添加到 SideStore 源", role: .secondary) { open(.source) }
                         }
 
@@ -179,7 +176,7 @@ struct UpdateSheet: View {
                     .pageMargins()
                     .padding(.vertical, 16)
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.hidden).softScrollEdge()
             }
         }
         .buttonStyle(.plain)

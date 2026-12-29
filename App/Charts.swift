@@ -166,13 +166,26 @@ struct TrendPlot: View {
     var bands: [Double] = []
     var range: ClosedRange<Double>?
     var highlight: Int?
+    var selection: ((Int, Int) -> Void)?
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(spacing: 2) {
             if values.count < 2 {
                 Text("暂无完整估值").cx(12).foregroundStyle(Color.fog).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let palette = Appearance.shared.theme.palette
+                let palette = scheme == .dark ? Appearance.shared.theme.darkPalette : Appearance.shared.theme.palette
                 Canvas { context, size in draw(&context, size, palette: palette) }
+                    .overlay {
+                        if let selection {
+                            GeometryReader { proxy in
+                                let axis = TrendAxis(width: proxy.size.width, count: values.count, mini: mini)
+                                Color.clear.contentShape(Rectangle())
+                                    .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                                        selection(axis.index(at: event.startLocation.x), axis.index(at: event.location.x))
+                                    })
+                            }
+                        }
+                    }
                 if !ticks.isEmpty {
                     HStack(spacing: 1) {
                         ForEach(Array(ticks.enumerated()), id: \.offset) { i, value in
@@ -195,10 +208,8 @@ struct TrendPlot: View {
         else { return }
         let width = size.width
         let height = size.height
-        func cx(_ i: Int) -> CGFloat {
-            let p = CGFloat(i) / CGFloat(max(1, values.count - 1))
-            return mini ? p * width : (4 + 332 * p) / 340 * width
-        }
+        let axis = TrendAxis(width: width, count: values.count, mini: mini)
+        func cx(_ i: Int) -> CGFloat { axis.x(i) }
         func cy(_ v: Double) -> CGFloat {
             if demo && mini { return CGFloat(54 - 46 * v / 46) / 62 * height }
             if demo { return CGFloat(138 - v * 2.7) / 150 * height }
@@ -222,7 +233,7 @@ struct TrendPlot: View {
             band.move(to: CGPoint(x: 0, y: cy(level)))
             band.addLine(to: CGPoint(x: width, y: cy(level)))
             context.stroke(
-                band, with: .color(Color(cx: palette.muted).opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                band, with: .color(Color(cx: palette.chartPercentileLine)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         }
         var path = Path()
         for (i, value) in values.enumerated() {
@@ -247,16 +258,16 @@ struct TrendPlot: View {
                 let halo = CGRect(x: x - 7, y: y - 7, width: 14, height: 14)
                 context.fill(Path(ellipseIn: halo), with: .color(tint.opacity(0.18)))
                 let ring = CGRect(x: x - 4.25, y: y - 4.25, width: 8.5, height: 8.5)
-                context.fill(Path(ellipseIn: ring), with: .color(.white))
+                context.fill(Path(ellipseIn: ring), with: .color(Color(cx: palette.bgCardEffective)))
             }
             let point = CGRect(x: x - 3.25, y: y - 3.25, width: 6.5, height: 6.5)
             context.fill(Path(ellipseIn: point), with: .color(tint))
         }
         if let range {
             let rect = CGRect(
-                x: CGFloat(range.lowerBound) * width, y: 0,
-                width: CGFloat(range.upperBound - range.lowerBound) * width, height: height)
-            context.fill(Path(rect), with: .color(Color(cx: palette.action).opacity(0.12)))
+                x: axis.x(Int(range.lowerBound)), y: 0,
+                width: max(1, axis.x(Int(range.upperBound)) - axis.x(Int(range.lowerBound))), height: height)
+            context.fill(Path(rect), with: .color(Color(cx: palette.chartSelectionBand).opacity(palette.chartSelectionAlpha)))
         }
     }
 }

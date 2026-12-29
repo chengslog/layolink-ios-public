@@ -23,6 +23,7 @@ struct AssistantSettingsCard<Content: View>: View {
 // Only mounted for the selected subscription service. A catalog request
 // cannot take ownership of the screen again after a switch or dismissal.
 struct StudioSettings: View {
+    @Environment(\.accessibilityReduceMotion) private var motionReduced
     private enum ActiveJob { case login, refresh, probe, logout }
 
     @Environment(AppStore.self) private var app
@@ -314,7 +315,7 @@ struct StudioSettings: View {
                 if status.contains(" · ") {
                     SettingsDivider(inset: false)
                     Button {
-                        withAnimation(.snappy(duration: 0.18)) { manageOpen.toggle() }
+                        withAnimation(motionReduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { manageOpen.toggle() }
                     } label: {
                         SettingRow("", .muted, "管理授权") {
                             HStack(spacing: 5) {
@@ -364,6 +365,7 @@ struct StudioSettings: View {
 }
 
 struct AssistantGeneralSettings: View {
+    @Environment(\.accessibilityReduceMotion) private var motionReduced
     var showAppearance: Bool = false
 
     @Environment(AppStore.self) private var app
@@ -560,7 +562,7 @@ struct AssistantGeneralSettings: View {
                 let rows = app.workspace.local.assistantLog ?? []
                 OptionGroup("使用记录与清理") {
                     Button {
-                        withAnimation(.snappy(duration: 0.18)) { logsOpen.toggle() }
+                        withAnimation(motionReduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { logsOpen.toggle() }
                     } label: {
                         SettingRow("History", .muted, "最近 80 次操作") {
                             HStack(spacing: 5) {

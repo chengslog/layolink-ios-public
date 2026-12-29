@@ -27,6 +27,11 @@ struct LayoTagSwatch: Equatable, Identifiable {
         .init(id: "emerald", zhName: "青苔绿", lightHex: "#187A56", lightDot: 0x187A56, lightCheckFg: 0xFFFFFF, darkDot: 0x58D6A4, darkCheckFg: 0x111827),
     ]
 
+    static func named(_ name: String) -> LayoTagSwatch? {
+        let legacy = ["雾蓝": "azure", "薄荷绿": "emerald", "琥珀": "amber", "紫罗兰": "violet"]
+        return all.first { $0.zhName == name || $0.id == legacy[name] }
+    }
+
     static func match(_ raw: String?) -> LayoTagSwatch? {
         guard let raw else { return nil }
         let upper = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -41,6 +46,7 @@ struct LayoTagSwatch: Equatable, Identifiable {
             "#657C9D": "slate",
             "#C66753": "terracotta",
             "#377EF6": "azure",
+            "#567DC4": "azure", "#309782": "emerald", "#C48A2D": "amber", "#8D6BC6": "violet",
         ]
         guard let id = legacyMap[upper] else { return nil }
         return all.first { $0.id == id }

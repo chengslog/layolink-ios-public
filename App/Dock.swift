@@ -104,6 +104,9 @@ struct ActionDock: View {
     private var sideInset: CGFloat { DockLayout.horizontalInset(for: viewportWidth) }
     var left: Bool { app.workspace.local.leftHanded }
     var typingNow: Bool { app.voicePhase == .typing }
+    private var holdingVoice: Bool {
+        app.voicePhase == .held || app.voicePhase == .recording || app.voicePhase == .cancelled
+    }
     var body: some View {
         VStack(alignment: left ? .leading : .trailing, spacing: 0) {
             if typingNow {
@@ -151,6 +154,19 @@ struct ActionDock: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if holdingVoice {
+                let cancelled = app.voicePhase == .cancelled
+                Label(cancelled ? "松开取消听写" : recording ? "本机听写 · 上滑取消" : "松开打字 · 上滑取消",
+                      systemImage: cancelled ? "xmark.circle" : "mic.fill")
+                    .cx(14, .medium).foregroundStyle(cancelled ? Color.danger : Color.ink)
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .toolbarGlass(in: Capsule()).padding(.bottom, dock.homeHeight + 13)
+                    .allowsHitTesting(false).cxID("speech.hold")
+            }
+        }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.65), trigger: recording && !continuous) { _, active in active }
+        .sensoryFeedback(.warning, trigger: confirmClearHistory) { _, opening in opening }
         .onDisappear {
             unlockAttempt = nil
             abortTouch()
@@ -158,7 +174,10 @@ struct ActionDock: View {
         .onChange(of: scene) { _, phase in
             if phase == .background { unlockAttempt = nil }
             if phase == .active && voiceReport.contains("语音识别") { voiceReport = VoiceInput.permissionStatus }
-            if phase != .active { interruptSpeech(); abortTouch() }
+            if phase != .active {
+                if !holdingVoice { interruptSpeech() }
+                abortTouch()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -177,7 +196,7 @@ struct ActionDock: View {
             }
         }
         .onChange(of:voice.completedToken) { _, token in
-            if token != nil && recording && !finishing { finishSpeech(send:continuous) }
+            if token != nil && typingNow && recording && !finishing { finishSpeech(send:continuous) }
         }
         .onChange(of: app.voicePhase, initial: true) { _, phase in
             if phase == .typing { typing = app.studio.cards.isEmpty && !continuous && !recording }
@@ -260,6 +279,7 @@ struct ActionDock: View {
         .dockGlass(in: Capsule())
         .chromeIdentity("bottomChrome", in: selectionMotion)
         .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.tabLens, value: app.tab)
+        .sensoryFeedback(.selection, trigger: app.tab)
     }
 
     // Solid full SF Symbols `sparkles` multi-star cluster (19-20pt, WCAG AA >= 4.5:1 across all presets & modes).
@@ -298,7 +318,7 @@ struct ActionDock: View {
             }
             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
             .accessibilityLabel("添加")
-            .accessibilityHint("轻点新建，长按开始单次听写")
+            .accessibilityHint("轻点新建，长按单次听写，向上滑动取消")
             .accessibilityAction { addItem() }
             .accessibilityAction(named:"单次听写") {
                 if !verifySharedChat() { activateKeyboard(); beginSpeech() }
@@ -322,6 +342,7 @@ struct ActionDock: View {
         waiting?.cancel()
         tracking = false
         if moved && app.drag?.source == .insert { app.drag = nil }
+        if holdingVoice { app.cancelVoiceHold() }
         abandonResult()
     }
     private func verifySharedChat() -> Bool {
@@ -341,6 +362,11 @@ struct ActionDock: View {
     }
     private func dragChanged(_ data: DragGesture.Value) {
         guard !typingNow, !verifying, !ignoreUntilLift, scene == .active else { return }
+        if holdingVoice {
+            let next: AppStore.VoicePhase = VoiceHold.cancelling(data.translation) ? .cancelled : (recording ? .recording : .held)
+            if next != app.voicePhase { app.voicePhase = next }
+            return
+        }
         if !tracking {
             tracking = true
             moved = false
@@ -353,10 +379,11 @@ struct ActionDock: View {
                     !app.showMenu, app.drag == nil, !app.assistantBusy else { return }
                 if verifySharedChat() { return }
                 abandonResult()
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                tracking = false
-                activateKeyboard()
+                // Keep the original gesture mounted until lift. A cancelled take must never
+                // open an editor, replace a saved draft, or dispatch a message.
+                app.voicePhase = .held
                 beginSpeech()
+                if recording { app.voicePhase = .recording }
             }
         }
         if app.showMenu || app.assistantBusy { return }
@@ -377,6 +404,15 @@ struct ActionDock: View {
         tracking = false
         waiting?.cancel()
         waiting = nil
+        if holdingVoice {
+            guard scene == .active, !VoiceHold.cancelling(data.translation) else {
+                abortTouch()
+                return
+            }
+            activateKeyboard()
+            if recording { finishSpeech(send: false) }
+            return
+        }
         if app.showMenu {
             if hypot(data.translation.width, data.translation.height) < 24 { app.showMenu = false }
             return
@@ -393,7 +429,7 @@ struct ActionDock: View {
         app.refreshDay()
         app.assistantOpen = true
         app.voicePhase = .typing
-        typing = true
+        typing = !recording
     }
     private func submit() {
         attachments = false
@@ -438,12 +474,12 @@ struct ActionDock: View {
                     }
                     beginSpeech()
                 }
-                else { leaveLive() }
+                else { leaveLive(focusInput: app.studio.cards.isEmpty) }
             }
         }
     }
     private func beginSpeech() {
-        guard typingNow, !importing, !app.assistantBusy, !finishing, !authorizing, scene == .active else { continuous = false; return }
+        guard typingNow || holdingVoice, !importing, !app.assistantBusy, !finishing, !authorizing, scene == .active else { continuous = false; return }
         showHistory = false
         attachments = false
         voiceReport = ""
@@ -453,7 +489,7 @@ struct ActionDock: View {
             voiceReport = VoiceInput.denied ? VoiceInput.permissionStatus :
                 (app.prefs.useSpeech ? voice.hint : "听写未开启，可继续打字")
             continuous = false
-            typing = true
+            typing = typingNow
             return
         }
         take.begin(live:continuous)
@@ -461,6 +497,7 @@ struct ActionDock: View {
         typing = false
     }
     private func interruptSpeech() {
+        if holdingVoice { abortTouch(); return }
         guard recording || continuous else { return }
         if recording { app.assistantInput += voice.transcript }
         abandonResult()
@@ -490,12 +527,12 @@ struct ActionDock: View {
             else { typing = true }
         }
     }
-    private func leaveLive() {
+    private func leaveLive(focusInput: Bool = true) {
         if recording { app.assistantInput += voice.transcript }
         abandonResult()
         continuous = false
         muted = false
-        typing = true
+        typing = focusInput
     }
     private var composerGemColor: Color { Color.btnStrongBg }
     private func control(_ symbol:String, _ label:String, blue:Bool = false, action:@escaping () -> Void) -> some View {
@@ -511,7 +548,7 @@ struct ActionDock: View {
             if recording { control("xmark","取消本次听写") { abandonResult(); typing = true }.cxID("speech.cancel") }
             else { control("plus","添加附件") { showHistory = false
                 voiceReport = ""
-                withAnimation(reduceMotion ? nil : .snappy(duration:0.2)) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
+                withAnimation(reduceMotion ? nil : LayoMotion.glassMorph) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
                 TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
                     .textFieldStyle(.plain).lineLimit(1...5).cx(17).focused($typing)

@@ -21,12 +21,14 @@ struct TopForm<Fields: View>: View {
     var title: String
     var label: String = "保存"
     var cancel: (() -> Void)?
+    var changed = false
     var save: () -> Void
     var dismiss: () -> Void
     @ViewBuilder var fields: () -> Fields
     @Environment(\.cxBottom) private var bottom
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var content: CGFloat = 274
+    @State private var discarding = false
     var body: some View {
         GeometryReader { g in
             let spacing = PageSpacing.TopForm(available: g.size.height - bottom)
@@ -37,8 +39,12 @@ struct TopForm<Fields: View>: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 5) {
                         if let cancel {
-                            Button("取消", action: cancel).cx(14).foregroundStyle(Color.muted).hitArea(58).cxID(
-                                "editor.cancel")
+                            Button("取消") {
+                                if changed { discarding = true } else { cancel() }
+                            }.cx(14).foregroundStyle(Color.action).hitArea(58).cxID("editor.cancel")
+                        } else {
+                            Button("返回", action: dismiss).cx(14).foregroundStyle(Color.action).hitArea(58)
+                                .cxID("editor.back")
                         }
                         Spacer(minLength: 0)
                         Text(title).cx(17, .bold).lineLimit(1).minimumScaleFactor(0.69).accessibilityAddTraits(
@@ -46,7 +52,7 @@ struct TopForm<Fields: View>: View {
                         Spacer(minLength: 0)
                         Button(action: save) {
                             Text(label).cx(14, .semibold).lineLimit(1).minimumScaleFactor(0.72)
-                                .padding(.horizontal, 14).frame(minWidth: 59, minHeight: 36)
+                                .padding(.horizontal, 14).frame(minWidth: 59, minHeight: 44)
                         }.buttonStyle(CapsuleActionStyle()).cxID("editor.save")
                     }.padding(.horizontal, 12).frame(minHeight: PageSpacing.TopForm.bar).thinLine()
                         .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
@@ -74,6 +80,7 @@ struct TopForm<Fields: View>: View {
                     .transition(reduced ? .opacity : .scale(scale: 0.965).combined(with: .opacity))
             }
         }.accessibilityAction(.escape) { dismiss() }
+            .discardDraftAlert($discarding) { cancel?() }
     }
 }
 extension Binding where Value == String? {
@@ -166,6 +173,7 @@ struct CompanyEditor: View {
     @Environment(\.scenePhase) var phase
     var company: Company?
     @State private var draft: Company
+    @State private var initial: Company?
     @State private var search = SecuritySearch()
     @State private var manual = false
     @State private var selected: SecurityMatch?
@@ -190,7 +198,8 @@ struct CompanyEditor: View {
             })
     }
     var body: some View {
-        TopForm(title: company == nil ? "添加公司或 ETF" : "编辑标的", cancel: cancel, save: submit, dismiss: dismiss) {
+        TopForm(title: company == nil ? "添加公司或 ETF" : "编辑标的", cancel: cancel,
+                changed: initial != nil && draft != initial, save: submit, dismiss: dismiss) {
             if company == nil && !manual {
                 lookup
             } else {
@@ -204,6 +213,8 @@ struct CompanyEditor: View {
                 fields
             }
         }.onAppear {
+            guard initial == nil else { return }
+            initial = draft
             if let prior = app.unpack(Company.self, key: key) {
                 draft = prior
                 currencyEdited = true
@@ -215,7 +226,9 @@ struct CompanyEditor: View {
             .onChange(of: app.closeRequest) { _, _ in dismiss() }
     }
     @ViewBuilder private var fields: some View {
+        FieldCaption("证券名称")
         TextField("名称", text: $draft.name).fieldStyle().focused($focus).cxID("company.name")
+        FieldCaption("证券代码")
         TextField("证券代码", text: $draft.code).fieldStyle().textInputAutocapitalization(.characters)
             .autocorrectionDisabled()
             .cxID("company.code")
@@ -276,6 +289,7 @@ struct CompanyEditor: View {
         let token = search.generation
         let term = search.query
         return VStack(alignment: .leading, spacing: 6) {
+            FieldCaption("证券名称或代码")
             HStack(spacing: 8) {
                 Mark("Search", 15, .muted)
                 SymbolInput() { search.begin($0) }.frame(height: 44)
@@ -405,6 +419,7 @@ struct RecordEditor: View {
     var record: Record?
     var seed: AssistantAnswer?
     @State private var draft: TransactionForm
+    @State private var initial: TransactionForm?
     @State private var loaded = false
     @State private var advanced = false
     @State private var staged: Record?
@@ -444,7 +459,7 @@ struct RecordEditor: View {
     private var form: some View {
         TopForm(
             title: staged != nil ? "核对交易" : title, label: staged != nil ? "确认保存" : "保存",
-            cancel: staged == nil ? cancel : nil, save: submit, dismiss: outside
+            cancel: staged == nil ? cancel : nil, changed: initial != nil && initial != draft, save: submit, dismiss: outside
         ) {
             if let staged {
                 tradeCheck(staged)
@@ -475,8 +490,14 @@ struct RecordEditor: View {
                 guard let length = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, length <= 2_400_000
                 else { throw ChaoXiError.invalid("文章文件过大。") }
                 let body = try String(contentsOf: url, encoding: .utf8)
-                if draft.row.title.isEmpty { draft.row.title = url.deletingPathExtension().lastPathComponent }
-                draft.row.body = body
+                guard body.nonempty != nil else { throw ChaoXiError.invalid("文件中没有可导入的正文。") }
+                let title = url.deletingPathExtension().lastPathComponent
+                if draft.row.body?.nonempty == nil {
+                    if draft.row.title.isEmpty { draft.row.title = title }
+                    draft.row.body = body
+                } else {
+                    articleText = ClippedArticle(host: "", title: title, content: body)
+                }
             } catch {
                 if (error as NSError).code != NSUserCancelledError { app.message = error.localizedDescription }
             }
@@ -486,6 +507,7 @@ struct RecordEditor: View {
         guard !loaded else { return }
         session = app.editorSession
         loaded = true
+        initial = draft
         if seed == nil, let previous = app.unpack(TransactionForm.self, key: key) {
             draft = previous
         } else if record == nil {
@@ -497,6 +519,7 @@ struct RecordEditor: View {
                 value.body = nil
             }
             draft = TransactionForm(value)
+            if seed == nil { initial = draft }
             if trade, let seed { draft.applyTradeSuggestion(seed) }
         }
         advanced = draft.row.connectChannel != nil
@@ -575,14 +598,16 @@ struct RecordEditor: View {
         } catch { app.message = error.localizedDescription }
     }
     @ViewBuilder private var writing: some View {
+        FieldCaption(section == .articles ? "文章标题" : "标题")
         TextField(section == .articles ? "文章标题" : "标题", text: $draft.row.title, axis: .vertical)
             .lineLimit(1...3).cx(17, .semibold).focused($focus, equals: .title).fieldStyle().cxID("record.title")
         if section == .articles {
+            FieldCaption("原文链接")
             TextField("原文链接", text: $draft.row.url.plain).keyboardType(.URL).textInputAutocapitalization(.never)
                 .autocorrectionDisabled().fieldStyle().cxID("article.url")
             HStack(spacing: 9) {
-                TextField("来源", text: $draft.row.source.plain).fieldStyle()
-                TextField("作者", text: $draft.row.author.plain).fieldStyle()
+                EntryText("来源", $draft.row.source.plain)
+                EntryText("作者", $draft.row.author.plain)
             }
             EntryText("阅读笔记", $draft.row.note.plain, lines: true)
             HStack(spacing: 13) {
@@ -605,18 +630,18 @@ struct RecordEditor: View {
                             articleText = nil
                         } label: {
                             Text("取消").cx(13, .medium).foregroundStyle(Color.muted)
-                                .padding(.horizontal, 14).frame(minHeight: 34)
+                                .padding(.horizontal, 14).frame(minHeight: 44)
                                 .background(Color.surfaceControl, in: Capsule())
                         }
                         Spacer()
                         Button {
                             if draft.row.title.isEmpty { draft.row.title = preview.title ?? "" }
-                            if draft.row.source?.nonempty == nil { draft.row.source = preview.host }
+                            if draft.row.source?.nonempty == nil, let source = preview.host.nonempty { draft.row.source = source }
                             draft.row.body = preview.content
                             articleText = nil
                         } label: {
                             Text(draft.row.body?.nonempty == nil ? "填入正文" : "替换当前正文")
-                                .cx(13, .semibold).padding(.horizontal, 14).frame(minHeight: 34)
+                                .cx(13, .semibold).padding(.horizontal, 14).frame(minHeight: 44)
                         }.buttonStyle(CapsuleActionStyle())
                     }
                 }.padding(12).background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
@@ -626,6 +651,7 @@ struct RecordEditor: View {
                     }
             }
         }
+        FieldCaption(section == .articles ? "摘要或正文" : "正文")
         TextField(
             section == .ideas ? "记下观察…" : section == .articles ? "摘要或正文" : "回看当时的判断、结果和原因…",
             text: $draft.row.body.plain, axis: .vertical
@@ -665,7 +691,7 @@ struct RecordEditor: View {
                         .foregroundStyle(on ? (buy ? Color.rise : Color.fall) : Color.muted)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(
-                            on ? Color.white : Color.clear,
+                            on ? Color.selectedSurface : Color.clear,
                             in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
                 }.accessibilityAddTraits(on ? .isSelected : []).cxID("trade." + type)
             }

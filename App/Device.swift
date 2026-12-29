@@ -353,33 +353,40 @@ extension AppStore {
 @MainActor enum QuickIntentRoute {
     static weak var current: AppStore?
     static var brief = false
-    static var material: String?
-    static var pending: String?
+    static var materials = [String]()
+    static var pending = [String]()
+
+    static func available(_ app: AppStore) -> Bool {
+        !app.assistantOpen && !app.assistantBusy && app.editor == nil && app.taskDraft == nil
+            && !app.composing && !app.activePanel && !app.isSelecting && !app.inTransfer
+            && !app.showMenu && app.drag == nil && app.folderReveal == nil && !app.editingTrade
+    }
+
     static func handlePending() {
         guard let app = current else { return }
-        if brief, app.studioOptions.proactive, !app.chatRequiresUnlock, !app.assistantBusy,
-           app.editor == nil, app.assistantInput.isEmpty, app.studio == StudioDraft() {
+        // Do not lose a second intent or replace an active editor. Store task proposals in the existing archive.
+        if !pending.isEmpty {
+            let rows = pending.reversed().map { Proposal(title: $0, rows: [.init(title: $0)], source: "快捷指令") }
+            guard app.update({ w in
+                w.pending.insert(contentsOf: rows, at: 0)
+                return true
+            }) == true else { return }
+            pending.removeAll()
+            if available(app), let first = rows.first { app.editor = .proposal(first.id) }
+            else { app.notice("快捷指令已暂存，可在待办目录核对") }
+        }
+        guard available(app), !app.chatRequiresUnlock, app.assistantInput.isEmpty, app.studio == StudioDraft() else { return }
+        if !materials.isEmpty && !app.isLocked {
+            app.studio.consumed = nil
+            app.studio.material = StudioDraft.clippedMaterial(materials.removeFirst())
+            app.assistantOpen = true
+            app.voicePhase = .typing
+        } else if brief && app.studioOptions.proactive {
             brief = false
             app.assistantInput = "每日简报"
             app.assistantOpen = true
             app.voicePhase = .typing
             app.submitStudio(include:false)
-        }
-        if let material, !app.isLocked, !app.assistantBusy, app.studio.material.isEmpty, app.editor == nil {
-            self.material = nil
-            app.studio.consumed = nil
-            app.studio.material = material
-            app.assistantOpen = true
-            app.voicePhase = .typing
-        }
-        guard let title = pending else { return }
-        pending = nil
-        let proposal = Proposal(title: title, rows: [.init(title: title)], source: "快捷指令")
-        if app.update({ w in
-            w.pending.insert(proposal, at: 0)
-            return true
-        }) == true && app.taskDraft == nil && app.editor == nil {
-            app.editor = .proposal(proposal.id)
         }
     }
 }
@@ -388,7 +395,7 @@ struct ShareAssistantIntent: AppIntent {
     static var openAppWhenRun: Bool = true
     @Parameter(title:"分享的文本或链接") var content: String
     @MainActor func perform() async throws -> some IntentResult {
-        QuickIntentRoute.material = try content.required("分享内容",limit:12000)
+        QuickIntentRoute.materials.append(try content.required("分享内容",limit:12000))
         QuickIntentRoute.handlePending()
         return .result()
     }
@@ -398,7 +405,7 @@ struct CaptureIntent: AppIntent {
     static var openAppWhenRun: Bool = true
     @Parameter(title: "待办内容") var titleText: String
     @MainActor func perform() async throws -> some IntentResult {
-        QuickIntentRoute.pending = try titleText.required("待办标题", limit: 1800)
+        QuickIntentRoute.pending.append(try titleText.required("待办标题", limit: 1800))
         QuickIntentRoute.handlePending()
         return .result()
     }

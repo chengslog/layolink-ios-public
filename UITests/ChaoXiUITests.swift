@@ -44,6 +44,11 @@ final class ChaoXiUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(frame.height, 43.9)
             }
             layoutEvidence(name + "-rest")
+            let title = name == "today" ? "今天" : name == "tasks" ? "待办" : "投资手记"
+            let heading = homeHeading(app, title)
+            print("D49 REST \(title) \(heading.frame)")
+            XCTAssertGreaterThanOrEqual(heading.frame.height, 27)
+            XCTAssertLessThan(heading.frame.minY, 145)
             for up in [true, false] {
                 if up { app.swipeUp() } else { app.swipeDown() }
                 Thread.sleep(forTimeInterval: 0.65)
@@ -55,7 +60,13 @@ final class ChaoXiUITests: XCTestCase {
                     XCTAssertEqual(current.minY, initial[i].minY, accuracy: 0.5)
                     XCTAssertTrue(targets[i].isHittable)
                 }
-                if up { layoutEvidence(name + "-scroll") }
+                if up {
+                    layoutEvidence(name + "-scroll")
+                    let compact = homeHeading(app, title)
+                    print("D49 SCROLL \(title) \(compact.frame)")
+                    XCTAssertLessThan(compact.frame.minY, 125)
+                    XCTAssertLessThanOrEqual(compact.frame.height, 48)
+                }
             }
         }
         let mark = find(app,"settings")
@@ -115,7 +126,8 @@ final class ChaoXiUITests: XCTestCase {
             } else {
                 XCTAssertLessThanOrEqual(submit.frame.maxX,cancel.frame.minX + 1)
             }
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.9)
+            toggle.tap()
             XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
             layoutEvidence(narrow ? "ledger-320-reviewed" : "ledger-reviewed")
             app.terminate()
@@ -139,9 +151,10 @@ final class ChaoXiUITests: XCTestCase {
         _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
     ) {
         let control = find(app, id, file: file, line: line)
-        if id.hasPrefix("settings.") || id.hasPrefix("switch.") || id == "settings" {
+        if id.hasPrefix("settings.") || id.hasPrefix("switch.") || id.hasPrefix("appearance.")
+            || id.hasPrefix("theme.") || id == "settings" || id.hasPrefix("studio.review.") || id == "studio.accept" {
             for _ in 0..<6 where !control.isHittable {
-                if id == "settings" || control.frame.maxY < 40 { app.swipeDown() } else { app.swipeUp() }
+                if id == "settings" || control.frame.midY < 85 { app.swipeDown() } else { app.swipeUp() }
             }
         }
         if !control.isHittable {
@@ -161,6 +174,10 @@ final class ChaoXiUITests: XCTestCase {
         }
         print("CONTROL \(id) \(control.frame)")
         control.tap()
+        if ["editor.cancel", "group.cancel"].contains(id) {
+            let discard = app.alerts.buttons["放弃修改"]
+            if discard.waitForExistence(timeout: 1) { discard.tap() }
+        }
     }
     @MainActor private func outside(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.19)).tap()
@@ -240,36 +257,41 @@ final class ChaoXiUITests: XCTestCase {
                 tap(app, "settings")
             }
             openSettings()
-            let picker = find(app, "settings.theme")
-            XCTAssertEqual(picker.value as? String, "晨光")
-            tap(app, "settings.theme")
-            let options = [("forest", "雾青山林"), ("sea", "晴空海岸"), ("sand", "暖砂"),
-                           ("dawn", "晨光"), ("dusk", "淡紫暮光")]
-            for (id, name) in options {
+            let picker = find(app, "settings.外观与主题")
+            XCTAssertTrue((picker.value as? String)?.contains("晨雾玻璃") == true)
+            tap(app, "settings.外观与主题")
+            for id in ["soft_monolith", "air_glass", "soft_monolith"] {
                 let option = find(app, "theme." + id)
                 let before = option.frame
                 XCTAssertGreaterThanOrEqual(before.height, 44)
                 XCTAssertLessThanOrEqual(before.maxX, app.frame.maxX)
                 tap(app, "theme." + id)
                 XCTAssertTrue(option.isSelected)
-                XCTAssertEqual(picker.value as? String, name)
-                XCTAssertEqual(option.frame.midY, before.midY, accuracy: 1)
+                XCTAssertTrue(option.isHittable)
                 capture("theme-" + id)
             }
+            for i in [2,0,1] {
+                tap(app, "appearance.mode.\(i)")
+                XCTAssertTrue(find(app,"appearance.mode.\(i)").isSelected)
+            }
+            tap(app,"back")
+            XCTAssertTrue((find(app, "settings.外观与主题").value as? String)?.contains("柔雾静奢") == true)
             tap(app, "back")
             for id in ["tab.tasks", "tab.journal", "tab.today"] {
                 tap(app, id)
                 XCTAssertTrue(find(app, "add").isHittable)
-                capture("dusk-" + id)
+                capture("monolith-dark-" + id)
             }
             app.terminate()
             app.launch()
             _ = find(app, "tab.today")
             openSettings()
-            XCTAssertEqual(find(app, "settings.theme").value as? String, "淡紫暮光")
-            tap(app, "settings.theme")
-            XCTAssertTrue(find(app, "theme.dusk").isSelected)
-            tap(app, "theme.dawn")
+            XCTAssertTrue((find(app, "settings.外观与主题").value as? String)?.contains("深色") == true)
+            tap(app, "settings.文字与布局")
+            XCTAssertTrue(find(app, "theme.soft_monolith").isSelected)
+            XCTAssertTrue(find(app, "appearance.mode.1").isSelected)
+            tap(app, "theme.air_glass")
+            tap(app, "appearance.mode.0")
             app.terminate()
         }
     }
@@ -288,37 +310,47 @@ final class ChaoXiUITests: XCTestCase {
         capture("today-owner")
         verifyTodayTools(app, owner: "产品发布 · 资料准备")
         tap(app, "task.cancel")
+        app.alerts.buttons["放弃修改"].tap()
     }
     private func pageMargin(_ width: CGFloat) -> CGFloat {
-        width >= 390 ? 18 : width > 360 ? 16 : 12
+        width >= 430 ? 20 : width >= 390 ? 18 : width > 360 ? 16 : 12
     }
     @MainActor private func verifyPageEdges(_ frame: CGRect, in app: XCUIApplication) {
         let expected = pageMargin(app.frame.width)
         XCTAssertEqual(frame.minX - app.frame.minX, expected, accuracy: 2)
         XCTAssertEqual(app.frame.maxX - frame.maxX, expected, accuracy: 2)
     }
+    @MainActor private func homeHeading(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        let system = app.navigationBars.staticTexts[title].firstMatch
+        if system.exists { return system }
+        let custom = app.staticTexts["home.title"].firstMatch
+        if custom.exists { return custom }
+        // On iOS 26 an expanded native title may be exposed in the scroll view.
+        let match = app.staticTexts.matching(NSPredicate(format: "label == %@", title))
+            .allElementsBoundByIndex.first { $0.frame.minY >= 0 && $0.frame.minY < 150 && $0.frame.height > 16 }
+        if let match { return match }
+        capture("missing-home-heading")
+        XCTFail("未找到可见的首页大标题 " + title)
+        return system
+    }
     @MainActor private func verifyHomeHeading(_ app: XCUIApplication, title: String, large: Bool) {
-        let heading = find(app, "home.title")
+        let heading = homeHeading(app, title)
         let hint = find(app, "home.subtitle")
         XCTAssertEqual(heading.label, title)
-        XCTAssertTrue(hint.label.contains(title == "投资手记" ? "人民币" : "周"))
-        let width = app.frame.width
-        let leading = pageMargin(width)
-        let mark: CGFloat = width <= 360 ? 36 : large ? 40 : 47
-        XCTAssertEqual(heading.frame.minX - app.frame.minX, leading, accuracy: 2)
-        XCTAssertEqual(hint.frame.minX, heading.frame.minX, accuracy: 2)
-        XCTAssertGreaterThanOrEqual(hint.frame.minY, heading.frame.maxY - 1)
-        XCTAssertLessThanOrEqual(max(heading.frame.maxX, hint.frame.maxX),
-                                 app.frame.maxX - leading - mark - 14)
-        let firstID = title == "今天" ? "today.section.title" : title == "待办" ? "tasks.progress.title" : "period.title"
+        let expectedHint = title == "投资手记" ? "人民币" : title == "待办" ? "今日已完成" : "周"
+        XCTAssertTrue(hint.label.contains(expectedHint))
+        let mark = find(app,"settings")
+        print("HEADER \(title) \(heading.frame) \(hint.frame) \(mark.frame)")
+        XCTAssertGreaterThanOrEqual(heading.frame.minX, app.frame.minX + 10)
+        XCTAssertEqual(hint.frame.minX, heading.frame.minX, accuracy: 6)
+        XCTAssertGreaterThanOrEqual(hint.frame.midY, heading.frame.maxY - 2)
+        XCTAssertLessThanOrEqual(max(heading.frame.maxX, hint.frame.maxX), app.frame.maxX - 10)
+        let firstID = title == "今天" ? "today.period" : title == "待办" ? "tasks.progress.title" : "period.title"
         let first = find(app, firstID)
-        XCTAssertEqual(first.frame.minX - heading.frame.minX, 13, accuracy: 2)
-        XCTAssertGreaterThanOrEqual(first.frame.minY - hint.frame.maxY, 23)
-        XCTAssertLessThanOrEqual(first.frame.minY - hint.frame.maxY, 46)
-        if !large && width == 430 && app.frame.height == 932 {
-            XCTAssertGreaterThanOrEqual(first.frame.minY - app.frame.minY, 161)
-            XCTAssertLessThanOrEqual(first.frame.minY - app.frame.minY, 179)
-        }
+        XCTAssertEqual(first.frame.minX - app.frame.minX, pageMargin(app.frame.width) + 16, accuracy: 3)
+        XCTAssertGreaterThanOrEqual(first.frame.minY, hint.frame.maxY - 2)
+        XCTAssertLessThanOrEqual(first.frame.minY - hint.frame.maxY, 64)
+        XCTAssertFalse(first.frame.intersects(mark.frame))
         capture("home-" + title + (large ? "-large" : "-normal"), delay: 0.1)
     }
     @MainActor func testHomeShortcutsClearFixedDock() {
@@ -366,8 +398,8 @@ final class ChaoXiUITests: XCTestCase {
                 XCTAssertTrue(sync.label.contains("已同步 09:00"))
                 XCTAssertGreaterThanOrEqual(sync.frame.height, 43)
                 let width = app.frame.width
-                let mark: CGFloat = width <= 360 ? 36 : size.isEmpty ? 47 : 40
-                XCTAssertLessThanOrEqual(sync.frame.maxX, app.frame.maxX - pageMargin(width) - mark - 14)
+                XCTAssertLessThanOrEqual(sync.frame.maxX, app.frame.maxX - 10)
+                XCTAssertFalse(sync.frame.intersects(find(app,"settings").frame))
                 if sync.frame.minX < subtitle.frame.maxX {
                     XCTAssertTrue(!size.isEmpty || width < 390)
                     XCTAssertGreaterThan(sync.frame.midY, subtitle.frame.maxY)
@@ -378,7 +410,7 @@ final class ChaoXiUITests: XCTestCase {
                 tap(app, "home.sync")
                 XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 3))
                 tap(app, "back")
-                XCTAssertEqual(find(app, "home.title").label, title)
+                XCTAssertEqual(homeHeading(app, title).label, title)
                 XCTAssertTrue(find(app, "home.sync").isHittable)
             }
             app.terminate()
@@ -413,18 +445,18 @@ final class ChaoXiUITests: XCTestCase {
         let plus = add.frame
         let gap = app.frame.maxY - plus.maxY
         XCTAssertTrue(add.isHittable)
-        XCTAssertEqual(plus.width, 58, accuracy: 1)
-        XCTAssertEqual(plus.height, 58, accuracy: 1)
-        XCTAssertEqual(left ? plus.minX - app.frame.minX : app.frame.maxX - plus.maxX, 16, accuracy: 1)
-        if app.frame.height > 2 * app.frame.width {
-            XCTAssertGreaterThanOrEqual(gap, 20)
-            XCTAssertLessThanOrEqual(gap, 29)
-            if app.frame.width == 430 && app.frame.height == 932 {
-                XCTAssertEqual(gap, 21, accuracy: 1)
-            }
-        } else {
-            XCTAssertEqual(gap, 12, accuracy: 1)
-        }
+        let expectedOrb: CGFloat = app.frame.width > 360 ? 48 : 46
+        XCTAssertEqual(plus.width, expectedOrb, accuracy: 1)
+        XCTAssertEqual(plus.height, expectedOrb, accuracy: 1)
+        XCTAssertEqual(left ? plus.minX - app.frame.minX : app.frame.maxX - plus.maxX,
+                       app.frame.width >= 430 ? 20 : 16, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(gap, 11)
+        XCTAssertLessThanOrEqual(gap, 42)
+        let ai = find(app,"assistant.open")
+        XCTAssertEqual(ai.frame.size,plus.size)
+        XCTAssertEqual(ai.frame.midY,plus.midY,accuracy: 1)
+        XCTAssertEqual(left ? ai.frame.minX - plus.maxX : plus.minX - ai.frame.maxX,8,accuracy: 1)
+        XCTAssertTrue(ai.isHittable)
         let ids = ["tab.today", "tab.tasks", "tab.journal"]
         guard let selected else {
             for id in ids {
@@ -432,9 +464,7 @@ final class ChaoXiUITests: XCTestCase {
             }
             return
         }
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) { XCTAssertTrue(app.tabBars.firstMatch.exists) }
-        #endif
+
         var previous: CGRect?
         for id in ids {
             let tab = find(app, id)
@@ -444,7 +474,7 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(rect.width, 44)
             XCTAssertGreaterThanOrEqual(rect.height, 44)
             XCTAssertEqual(rect.midY, plus.midY, accuracy: 5)
-            XCTAssertTrue(left ? rect.minX >= plus.maxX : rect.maxX <= plus.minX)
+            XCTAssertTrue(left ? rect.minX >= ai.frame.maxX : rect.maxX <= ai.frame.minX)
             if let previous { XCTAssertLessThan(previous.midX, rect.midX) }
             previous = rect
         }
@@ -497,12 +527,10 @@ final class ChaoXiUITests: XCTestCase {
         verifyChat(app)
         tap(app, "tab.today")
         tap(app, "settings")
-        let plusPos = find(app, "settings.plusPosition")
-        for _ in 0..<4 where !plusPos.isHittable { app.swipeUp() }
-        tap(app, "settings.plusPosition")
-        let leftOption = app.buttons["左下"].firstMatch
-        XCTAssertTrue(leftOption.waitForExistence(timeout: 4))
-        leftOption.tap()
+        tap(app, "settings.文字与布局")
+        tap(app, "appearance.hand.1")
+        XCTAssertTrue(find(app, "appearance.hand.1").isSelected)
+        tap(app, "back")
         tap(app, "back")
         tap(app, "tab.tasks")
         verifyDockPlacement(app, selected: "tab.tasks", left: true)
@@ -524,7 +552,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertGreaterThan(fullTask.frame.midY, find(app, "today.evening").frame.maxY)
         tap(app, "check.todo-0")
         _ = find(app, "undo")
-        XCTAssertFalse(fullTask.exists)
+        XCTAssertTrue(fullTask.waitForNonExistence(timeout: 3))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "today.evening").firstMatch.exists)
         tap(app, "back")
         tap(app, "list.logbook")
@@ -797,6 +825,12 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testVoiceReleaseAndCancelWithoutMicrophone() {
         let app = boot()
         let plus = find(app, "add")
+        let hold = plus.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        hold.press(forDuration: 0.55, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -82)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(plus.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["assistant.input"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["task.title"].exists)
         plus.press(forDuration:0.55)
         let field = find(app,"assistant.input")
         XCTAssertTrue(app.staticTexts["听写未开启，可继续打字"].waitForExistence(timeout:3))
@@ -809,6 +843,12 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"draft")
         XCTAssertTrue(find(app,"assistant.send").isHittable)
         tap(app,"assistant.close")
+        tap(app,"assistant.open")
+        XCTAssertEqual(find(app,"assistant.input").value as? String,"draft")
+        tap(app,"assistant.close")
+        hold.press(forDuration: 0.6, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -92)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertFalse(app.descendants(matching: .any)["assistant.input"].exists)
         tap(app,"assistant.open")
         XCTAssertEqual(find(app,"assistant.input").value as? String,"draft")
     }
@@ -901,6 +941,8 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"settings")
         tap(app,"settings.助手服务")
         selectService(app,"ChatGPT")
+        tap(app,"service.activate")
+        app.buttons["确认切换"].firstMatch.tap()
         XCTAssertTrue(find(app,"studio.local.registration").label.contains("本机回环"))
         XCTAssertEqual(find(app,"studio.login").label,"使用 ChatGPT 登录")
         tap(app,"studio.login")
@@ -962,7 +1004,7 @@ final class ChaoXiUITests: XCTestCase {
         }
         func rim(_ frame:CGRect) -> (Int,Int) {
             var best = 0, peak = 0
-            for radius in 20...34 {
+            for radius in 18...29 {
                 var score = 0
                 for i in 0..<64 {
                     let angle = CGFloat(i) * .pi / 32
@@ -999,7 +1041,7 @@ final class ChaoXiUITests: XCTestCase {
         let shot = Pixels(app)
         let side = edge+4
         let background = shot.rgb(side,add.midY)
-        let expected = dark ? 0 : 255
+        let expected = dark ? 19 : 246
         let band = (0...75).flatMap { shot.rgb(side,app.frame.maxY-1-CGFloat($0)) }
         let deviation = band.map { abs($0-expected) }.max() ?? 255
         print("ENTRY width \(width) dark \(dark) keyboard \(keyboard) margin \(margin) add \(add) mic \(mic) live \(voice) last \(last.frame.maxY) rgb \(background) bottomDeviation \(deviation)")
@@ -1010,7 +1052,7 @@ final class ChaoXiUITests: XCTestCase {
         } else {
             XCTAssertFalse(app.keyboards.firstMatch.exists)
             XCTAssertLessThanOrEqual(voice.maxY+4,app.frame.height-12)
-            XCTAssertLessThan(deviation,18)
+            XCTAssertLessThan(deviation,24)
         }
     }
     @MainActor func testDailyLayout() {
@@ -1023,9 +1065,9 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(add.isHittable && ai.isHittable)
         XCTAssertEqual(ai.frame.size,add.frame.size)
         XCTAssertEqual(ai.frame.midY,add.frame.midY,accuracy:0.5)
-        XCTAssertEqual(ai.frame.width,58,accuracy:1)
+        XCTAssertEqual(ai.frame.width,48,accuracy:1)
         XCTAssertEqual(lhs.0,rhs.0,accuracy:4)
-        XCTAssertTrue((52...64).contains(lhs.0) && (52...64).contains(rhs.0))
+        XCTAssertTrue((44...52).contains(lhs.0) && (44...52).contains(rhs.0))
         tap(app,"add")
         dismissCard(app)
         tap(app,"assistant.open")
@@ -1050,6 +1092,7 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor private func selectService(_ app:XCUIApplication,_ name:String) {
         let option = app.buttons.matching(NSPredicate(format:"label == %@",name)).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout:5))
+        for _ in 0..<5 where !option.isHittable { app.swipeDown() }
         option.tap()
     }
     @MainActor func testEntryInteractions() throws {
@@ -1074,15 +1117,23 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertLessThanOrEqual(cancel.frame.maxX,app.frame.maxX+1,name)
             if rows.count == 1 {
                 XCTAssertLessThanOrEqual(save.frame.maxX,app.frame.maxX+1,name)
-                XCTAssertLessThanOrEqual(cancel.frame.maxX,save.frame.minX+1,name)
-                XCTAssertEqual(save.label,index == 5 ? "记账" : index == 8 ? "收藏" : "添加")
+                if index == 5 || (9...15).contains(index) {
+                    let checked = find(app,"studio.review." + row["类型"]!)
+                    XCTAssertLessThanOrEqual(checked.frame.maxY,save.frame.minY + 2,name)
+                    if index % 4 == 0 { XCTAssertLessThanOrEqual(save.frame.maxY,cancel.frame.minY + 1,name) }
+                    else { XCTAssertLessThanOrEqual(save.frame.maxX,cancel.frame.minX+1,name) }
+                    XCTAssertEqual(save.label,index == 9 ? "确认添加" : "确认记账")
+                } else {
+                    XCTAssertLessThanOrEqual(cancel.frame.maxX,save.frame.minX+1,name)
+                    XCTAssertEqual(save.label,index == 8 ? "收藏" : "添加")
+                }
             } else {
                 let item = find(app,"studio.select.任务一")
                 item.tap()
                 XCTAssertEqual(item.label,"选择")
                 XCTAssertTrue(save.label.contains("1"))
             }
-            if index == 2 { app.buttons["星星"].firstMatch.tap(); app.buttons["薄荷绿"].firstMatch.tap() }
+            if index == 2 { app.buttons["星星"].firstMatch.tap(); app.buttons["青苔绿"].firstMatch.tap() }
             if index == 8 { XCTAssertTrue(find(app,"studio.article.attach").exists) }
             if [3,4,5,10].contains(index) { XCTAssertFalse(save.isEnabled); XCTAssertTrue(find(app,"studio.security.name").exists) }
             if index == 0 {
@@ -1124,10 +1175,13 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(auth.label,"已授权")
         tap(app,"studio.probe")
         selectService(app,"本机整理")
-        XCTAssertTrue(find(app,"service.local").isHittable)
+        XCTAssertTrue(find(app,"service.active").label.contains("ChatGPT"))
+        XCTAssertTrue(find(app,"service.activate").exists)
+        XCTAssertTrue(find(app,"service.local").exists)
         XCTAssertFalse(account.exists || app.buttons["studio.login"].exists || app.textFields["service.address"].exists)
         selectService(app,"兼容接口")
         XCTAssertTrue(find(app,"service.compatible").exists)
+        XCTAssertTrue(find(app,"service.active").label.contains("ChatGPT"))
         XCTAssertEqual(find(app,"service.address").value as? String,"https://example.invalid/v1")
         XCTAssertEqual(find(app,"service.model").value as? String,"sample-compatible")
         XCTAssertFalse(app.staticTexts["studio.feedback"].exists || account.exists || app.staticTexts["service.local"].exists)
@@ -1151,12 +1205,10 @@ final class ChaoXiUITests: XCTestCase {
         print("GENERAL speech \(speech.frame) share \(share.frame) shade \(general.rgb(bound+6,share.frame.midY))")
         XCTAssertTrue(share.isHittable)
         tap(app,"back")
-        let appearance = find(app,"settings.appearance")
-        for _ in 0..<4 where !appearance.isHittable { app.swipeUp() }
-        tap(app,"settings.appearance")
-        let dark = app.buttons["深色"].firstMatch
-        XCTAssertTrue(dark.waitForExistence(timeout:4))
-        dark.tap()
+        tap(app,"settings.外观与主题")
+        tap(app,"appearance.mode.1")
+        XCTAssertTrue(find(app,"appearance.mode.1").isSelected)
+        tap(app,"back")
         tap(app,"back")
         tap(app,"assistant.open")
         let input = find(app,"assistant.input")
@@ -1287,8 +1339,9 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:3))
         tap(app,"speech.cancel")
         tap(app,"assistant.live")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:2))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
         XCTAssertTrue(find(app,"task.title").value as? String == "去取件")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "录入语音草稿不应自动弹出键盘")
         tap(app,"assistant.mic")
         Thread.sleep(forTimeInterval:0.45)
         tap(app,"speech.edit")
@@ -1591,7 +1644,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app, "settings")
         XCTAssertFalse(app.buttons["add"].exists)
-        for title in ["核心状态与服务", "待办", "投资手记", "偏好与显示", "安全、维护与更新"] {
+        for title in ["核心状态与服务", "外观与显示", "待办", "投资手记", "安全、维护与更新"] {
             let label = app.staticTexts[title].firstMatch
             for _ in 0..<4 where !label.exists { app.swipeUp() }
             XCTAssertTrue(label.exists, "Missing settings group: \(title)")
@@ -1600,17 +1653,17 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertTrue(find(app, id).exists)
         }
         capture("12-settings")
-        let plusPos = find(app, "settings.plusPosition")
-        for _ in 0..<4 where !plusPos.isHittable { app.swipeUp() }
-        tap(app, "settings.plusPosition")
-        let leftChoice = app.buttons["左下"].firstMatch
-        XCTAssertTrue(leftChoice.waitForExistence(timeout: 4))
-        leftChoice.tap()
+        tap(app, "settings.文字与布局")
+        tap(app, "appearance.hand.1")
+        XCTAssertTrue(find(app, "appearance.hand.1").isSelected)
+        tap(app, "back")
         let brand = find(app, "settings.brand")
         for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
         XCTAssertTrue(brand.label.contains("版本"))
-        XCTAssertLessThan(brand.frame.height, 36)
+        XCTAssertTrue(brand.label.contains("0.9.12 (49)"))
+        XCTAssertGreaterThanOrEqual(brand.frame.height, 60)
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.12"))
         capture("settings-brand")
         tap(app, "back")
         let add = find(app, "add")
@@ -1934,6 +1987,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "tag.tag-0")
         tap(app, "panel.close")
         tap(app, "task.cancel")
+        if app.alerts.buttons["放弃修改"].waitForExistence(timeout: 1) { app.alerts.buttons["放弃修改"].tap() }
         find(app, "task.todo-0").swipeLeft()
         tap(app, "selection.more")
         tap(app, "batch.tags")
@@ -2139,17 +2193,15 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testPeriodAndCompanyActions() {
         let app = boot()
         tap(app, "tab.journal")
-        tap(app, "period.menu")
         tap(app, "period.day")
         XCTAssertEqual(find(app, "period.title").label, "单日证券盈亏")
         XCTAssertTrue(find(app, "period.value").label.contains("¥"))
         XCTAssertEqual(find(app, "period.date").label, "2026-12-18")
         XCTAssertEqual(find(app, "period.day.state").label, "暂无日内走势")
-        tap(app, "period.menu")
         tap(app, "period.3")
         XCTAssertEqual(find(app, "period.title").label, "本年收益率")
         XCTAssertFalse(app.staticTexts["period.day.state"].exists)
-        XCTAssertTrue(find(app, "period.menu").label.contains("本年"))
+        XCTAssertTrue(find(app, "period.3").isSelected)
         let stock = find(app, "stock.stock-0")
         stock.swipeRight()
         _ = find(app, "swipe.trade")

@@ -225,12 +225,21 @@ extension HomeSyncStatus {
 
 struct HomeSyncButton: View {
     @Environment(AppStore.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let status: HomeSyncStatus
     var body: some View {
         let text = status.title(on: app.day)
         Button { app.go(.transfer) } label: {
             HStack(spacing: 4) {
-                Circle().fill(status.tone.foreground).frame(width: 6, height: 6)
+                if status == .syncing {
+                    if #available(iOS 18.0, *) {
+                        Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(status.tone.foreground).symbolEffect(.rotate, isActive: !reduced)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(status.tone.foreground)
+                    }
+                } else { Circle().fill(status.tone.foreground).frame(width: 6, height: 6) }
                 Text(text).cx(11, .medium, capped: true).monospacedDigit()
                     .foregroundStyle(status.tone.foreground).lineLimit(1)
             }

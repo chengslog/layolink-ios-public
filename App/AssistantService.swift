@@ -104,6 +104,8 @@ extension AppStore {
         }
         let options = studioOptions, settings = prefs, before = studio
         let scope = assistantContext, profile = workspace.local.pairedID
+        let origin = taskDraft?.item
+        let filter = activeScope == nil ? nil : taskFilter
         let material = StudioDraft.clippedMaterial([before.consumed == true ? "" : before.reviewedMaterial, include ? (scope.selection ?? "") : ""].joined(separator:"\n").trimmed)
         let previous = revisionCards
         let generation = studioGeneration
@@ -307,6 +309,13 @@ extension AppStore {
                 if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
                 self.studio.audience = remote ? options.audience : nil
                 self.explicitRevision = false
+                if !revision && !repeated {
+                    let instruction = next.count == 1 ? input : ""
+                    for index in next.indices where next[index].kind == .task {
+                        next[index].inheritTaskContext(scope.scope, filter: filter, current: origin,
+                                                       input: instruction, in: self.workspace, day: self.day)
+                    }
+                }
                 AssistantCard.clearDestructiveSelections(&next)
                 self.studio.cards = next
                 self.remoteCardIDs = (remote || route == "本机日程") ? Set(next.map(\.id)) : []

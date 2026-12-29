@@ -50,6 +50,7 @@ struct FundsView: View {
     @ViewBuilder func report(_ state: PortfolioSummary) -> some View {
         let rows = state.details.filter { history == 0 ? $0.1.quantity > 0 : $0.1.quantity <= 0 }
         let flows = app.workspace.local.fundsLog ?? []
+        let operations = LedgerOperation.grouped(flows)
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("总资产 · CNY").cx(12, .medium).foregroundStyle(Color.muted).padding(.top, 2)
@@ -79,7 +80,7 @@ struct FundsView: View {
                         Text("持仓占投资资金").cx(13).foregroundStyle(Color.muted)
                         Spacer()
                         Text(Figures.digits(percent, 1) + "%").cx(13, .semibold).monospacedDigit()
-                            .foregroundStyle(Color.action)
+                            .foregroundStyle(Color.ink)
                     }.padding(.top, 10)
                 }
                 if state.equity == nil || state.pending > 0 {
@@ -155,31 +156,18 @@ struct FundsView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Mark("rows22", 16, .action)
-                            Text("资金流水").cx(14, .medium).foregroundStyle(Color.ink)
-                            StatusTag(text: "\(flows.count)", tint: .action, background: .surfaceTint).monospacedDigit()
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("资金流水").cx(14, .medium).foregroundStyle(Color.ink)
+                                Text("\(operations.count) 次操作 · \(flows.count) 条分录").cx(12)
+                                    .foregroundStyle(Color.muted).monospacedDigit()
+                            }.padding(.vertical, 6)
                             Spacer()
                             Mark(expanded ? "ChevronDown" : "ChevronRight", CXIcon.chevron, .fog)
                         }.frame(minHeight: 46).contentShape(Rectangle())
                     }.thinLine(true).cxID("funds.history")
                     if expanded {
-                        ForEach(flows) { flow in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(flow.kind + " · " + flow.date).cx(13).monospacedDigit().foregroundStyle(Color.muted)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text(Figures.cash(flow.amount, flow.currency, signed: true))
-                                        .cx(14, .semibold).monospacedDigit().foregroundStyle(Color.market(flow.amount))
-                                        .lineLimit(1).minimumScaleFactor(0.58)
-                                }.frame(minHeight: 38)
-                                if let name = flow.account {
-                                    Text(name + (flow.linkedStock.flatMap { app.workspace.company($0)?.name }.map { " · " + $0 } ?? ""))
-                                        .cx(12).foregroundStyle(Color.muted)
-                                }
-                                if !flow.memo.isEmpty {
-                                    Text(flow.memo).cx(12).foregroundStyle(Color.muted).padding(.bottom, 6)
-                                }
-                            }.thinLine(true)
+                        ForEach(operations) { operation in
+                            LedgerOperationRow(operation: operation).thinLine(true)
                         }
                     }
                 }
@@ -198,6 +186,47 @@ struct FundsView: View {
             Spacer(minLength: 1)
             Text(number).cx(15).monospacedDigit().lineLimit(1).minimumScaleFactor(0.56).layoutPriority(1)
         }.frame(minHeight: 41)
+    }
+}
+
+private struct LedgerOperationRow: View {
+    @Environment(AppStore.self) private var app
+    let operation: LedgerOperation
+
+    private func account(_ flow: CashFlow) -> String {
+        (flow.account?.nonempty ?? LedgerAccount.legacy) + " " + Figures.cash(flow.amount, flow.currency, signed: true)
+    }
+
+    private func leg(_ flow: CashFlow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text((flow.amount < 0 ? (operation.credit == nil ? "支出 · " : "转出 · ") : "到账 · ") + account(flow))
+                .cx(14, .medium).monospacedDigit().foregroundStyle(Color.ink)
+            if let name = flow.linkedStock.flatMap({ app.workspace.company($0)?.visibleName }) {
+                Text(name).cx(12).foregroundStyle(Color.muted)
+            }
+            if let memo = flow.memo.nonempty { Text(memo).cx(12).foregroundStyle(Color.muted) }
+        }.flexStart().padding(.vertical, 7)
+    }
+
+    var body: some View {
+        let flow = operation.debitOrSingle
+        VStack(alignment: .leading, spacing: 2) {
+            Text(operation.kind + " · " + flow.date).cx(13).monospacedDigit().foregroundStyle(Color.muted)
+            if let credit = operation.credit {
+                DisclosureGroup {
+                    leg(flow)
+                    leg(credit)
+                } label: {
+                    Text(account(flow) + " → " + account(credit)).cx(14, .medium).monospacedDigit()
+                        .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .accessibilityLabel("转出 " + account(flow) + "，到账 " + account(credit))
+                        .accessibilityHint("展开查看两条原始分录")
+                }.tint(Color.action).cxID("funds.pair." + operation.id)
+            } else {
+                leg(flow)
+            }
+        }.padding(.vertical, 9)
     }
 }
 
@@ -238,6 +267,7 @@ struct CashEditor: View {
 struct FlowEditor: View {
     @Environment(AppStore.self) var app
     let kinds = ["转入", "转出", "利息", "支出"]
+    // Keep the manual ledger storage value stable for existing readers and backups.
     var body: some View {
         EditDraft(
             "资金流水", icon: "cash", hint: "仅调整本机投资现金，不发起任何转账。", key: "funds-movement",
@@ -257,7 +287,7 @@ struct FlowEditor: View {
             },
             fields: { draft in
                 let outflow = [1, 3].contains(draft.wrappedValue.movement)
-                SwitchBar(titles: kinds, index: draft.movement, key: "movement")
+                SwitchBar(titles: ["转入", "转出", "利息", "费用"], index: draft.movement, key: "movement")
                 DatePicker("发生日期", selection: draft.date, in: ...app.now, displayedComponents: .date).cx(14)
                 EntryText(outflow ? "支出金额（−）· CNY" : "入账金额（+）· CNY", draft.cash, "0.00", key: "flow.cash")
                     .keyboardType(.decimalPad).monospacedDigit()
@@ -299,9 +329,9 @@ private struct AccountReconciliation: View {
                 Text("净变动不含期初余额，未分配的现金与持仓不会自动归入其他账户。").cx(12)
                 DisclosureGroup("登记账户实有余额") {
                     Text("只建立本机分账起点，后续按该账户成交与流水调整。不会重复增加总现金，总览仍按原资金对账口径计算。").cx(12)
-                    TextField("账户别名",text:$cashAccount)
-                    TextField("三位币种",text:$currency).textInputAutocapitalization(.characters)
-                    TextField("当前余额",text:$amount)
+                    EntryText("账户别名", $cashAccount, "例如主账户")
+                    EntryText("币种", $currency, "三位币种").textInputAutocapitalization(.characters)
+                    EntryText("当前余额", $amount, "0.00").keyboardType(.decimalPad)
                     Button("核对并登记") { confirmBalance = true }
                         .disabled(cashAccount.nonempty == nil || amount.nonempty == nil)
                         .confirmationDialog("将「\(cashAccount)」当前余额设为 \(amount) \(currency)？",isPresented:$confirmBalance,titleVisibility:.visible) {
@@ -322,7 +352,7 @@ private struct AccountReconciliation: View {
                         }) { stock in Text(stock.name + " · " + stock.code).tag(stock.id) }
                     }
                     if !rows.isEmpty {
-                        TextField("核对后输入账户别名",text:$name)
+                        EntryText("归入账户", $name, "核对后输入账户别名")
                         ForEach(rows) { row in
                             Text(row.displayDate + " · " + row.headline + (row.suggestedAccount.map { " · 原备注 " + $0 } ?? ""))
                                 .cx(12)

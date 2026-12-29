@@ -108,7 +108,7 @@ struct QuoteCard: View {
         let position = try? app.workspace.position(company.id)
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                StatusTag(text: company.market + " · " + company.code, tint: .action, background: .surfaceTint)
+                StatusTag(text: company.market + " · " + company.code)
                     .monospacedDigit()
                 StatusTag(text: Figures.currency(company.currency), tint: .muted, background: .surfaceControl)
                 Spacer(minLength: 3)
@@ -132,7 +132,7 @@ struct QuoteCard: View {
             }.frame(minHeight: 43).padding(.top, 5)
             if let quote, quote.curve.count > 1 {
                 TrendPlot(
-                    values: quote.curve, tint: Color.market(quote.change), ticks: Figures.ticks(ending: quote.asOf)
+                    values: quote.curve, tint: Color.chartTrend(quote.change), ticks: Figures.ticks(ending: quote.asOf)
                 )
                 .frame(height: 160).padding(.top, 10).cxID("company.trend")
             } else {
@@ -225,7 +225,7 @@ struct IndexCard: View {
                 }.frame(minHeight: 43).padding(.top, 5)
                 if points.count > 1 {
                     TrendPlot(
-                        values: points, tint: .market(index.change),
+                        values: points, tint: .chartTrend(index.change),
                         ticks: Figures.ticks(ending: demo ? app.day.iso : quote.asOf), demo: demo
                     )
                     .frame(height: 165).padding(.top, 10).cxID("index.trend")
@@ -304,7 +304,7 @@ struct IndexCard: View {
     private func indexPlot(_ study: Study) -> some View {
         let report = study.report()
         return VStack(spacing: 8) {
-            TrendPlot(values: report.points.map(\.value), tint: .sky, dashed: false, bands: report.bands).frame(
+            TrendPlot(values: report.points.map(\.value), tint: .chartFlat, dashed: false, bands: report.bands).frame(
                 height: 154)
             HStack {
                 StatNumber("最新", Figures.digits(report.current))

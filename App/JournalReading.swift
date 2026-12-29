@@ -6,7 +6,14 @@ import UIKit
 struct JournalReading: View {
     let block: JournalBlock
     var articleID: String?
-    var size: CGFloat = 15
+    var size: CGFloat = 15.5
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @Environment(\.cxLargerText) private var large
+    @Environment(\.cxSmallerText) private var small
+    private var paragraphSpacing: CGFloat {
+        let points = size * scale * (large ? 1.10 : small ? 0.93 : 1)
+        return max(0, points * 1.65 - UIFont.systemFont(ofSize: points).lineHeight)
+    }
 
     private func rich(_ source: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -36,7 +43,7 @@ struct JournalReading: View {
             Text(verbatim: text).font(.system(.body, design: .monospaced)).textSelection(.enabled).flexStart()
         case .paragraph(let text):
             rich(text).cx(size).foregroundStyle(Color.bodyText).tint(Color.action)
-                .lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).flexStart()
+                .lineSpacing(paragraphSpacing).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).flexStart()
         case .heading(let text):
             rich(text).cx(size + 2, .bold).foregroundStyle(Color.deep).textSelection(.enabled).flexStart()
         case .picture(let alt, let path):
@@ -47,7 +54,10 @@ struct JournalReading: View {
                     ForEach(rows.indices, id: \.self) { row in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             ForEach(rows[row].indices, id: \.self) { column in
-                                tableCell(rows[row][column], numeric: right[column], header: row == 0)
+                                let title = rows[0].indices.contains(column) ? rows[0][column] : ""
+                                tableCell(rows[row][column], numeric: right.indices.contains(column) && right[column], header: row == 0)
+                                    .accessibilityLabel(row == 0 || title.isEmpty ? rows[row][column] : title + "，" + rows[row][column])
+                                    .accessibilityAddTraits(row == 0 ? .isHeader : [])
                             }
                         }.background(row == 0 ? Color.surfaceTint : Color.clear)
                     }
@@ -158,6 +168,40 @@ private struct FullscreenPictureSheet: View {
     }
 }
 
+// Give each image a local transition source and restore VoiceOver to the same paragraph.
+private struct PicturePreview: View {
+    let image: CGImage
+    let caption: String
+    var maxHeight: CGFloat? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Namespace private var transition
+    @State private var expanded = false
+    @AccessibilityFocusState private var focused: Bool
+
+    private var preview: some View {
+        Button { expanded = true } label: {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
+        }
+        .accessibilityLabel(caption).accessibilityHint("轻点查看大图")
+        .accessibilityFocused($focused)
+    }
+    var body: some View {
+        Group {
+            if #available(iOS 18, *), !reduced {
+                preview.matchedTransitionSource(id: "picture", in: transition)
+            } else { preview }
+        }
+        .fullScreenCover(isPresented: $expanded, onDismiss: { focused = true }) {
+            let picture = FullscreenPictureSheet(image: image, caption: caption)
+            if #available(iOS 18, *), !reduced {
+                picture.navigationTransition(.zoom(sourceID: "picture", in: transition))
+            } else { picture }
+        }
+    }
+}
+
 private struct JournalPicture: View {
     @Environment(AppStore.self) private var app
     let articleID: String?
@@ -168,22 +212,13 @@ private struct JournalPicture: View {
     @State private var loading = true
     @State private var statusCode: Int?
     @State private var retry = 0
-    @State private var expanded = false
     var body: some View {
         let link = app.authorizationStopped ? nil : app.workspace.local.link
         let asset = ArticleAsset(link: link, articleId: articleID, path: path)
         let caption = alt.nonempty ?? "文章配图"
         Group {
             if let rendered, displayed == asset, asset != nil {
-                Button { expanded = true } label: {
-                    Image(decorative: rendered, scale: 1).resizable().scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                }
-                .accessibilityLabel(caption)
-                .accessibilityHint("轻点查看大图")
-                .sheet(isPresented: $expanded) {
-                    FullscreenPictureSheet(image: rendered, caption: caption)
-                }
+                PicturePreview(image: rendered, caption: caption)
             } else {
                 VStack(spacing: 8) {
                     if loading { ProgressView() }
@@ -192,7 +227,7 @@ private struct JournalPicture: View {
                         Text(placeholderMessage(asset: asset, link: link)).cx(13)
                             .multilineTextAlignment(.center).padding(.horizontal, 12)
                         if asset != nil && link?.enabled == true {
-                            Button("重试") { retry += 1 }.cx(13, .medium).foregroundStyle(Color.action).hitArea(44, 34)
+                            Button("重试") { retry += 1 }.cx(13, .medium).foregroundStyle(Color.action).hitArea(44, 44)
                         }
                     }
                 }.frame(maxWidth: .infinity, minHeight: 94).foregroundStyle(Color.muted)
@@ -236,7 +271,6 @@ struct TaskNotePicture: View {
     @State private var loading = true
     @State private var statusCode: Int?
     @State private var retry = 0
-    @State private var expanded = false
 
     var body: some View {
         let link = app.authorizationStopped ? nil : app.workspace.local.link
@@ -244,16 +278,7 @@ struct TaskNotePicture: View {
         let caption = image.alt.nonempty ?? "待办图片"
         Group {
             if let rendered, displayed == asset, asset != nil {
-                Button { expanded = true } label: {
-                    Image(decorative: rendered, scale: 1).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 220, alignment: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
-                }
-                .accessibilityLabel(caption)
-                .accessibilityHint("轻点查看大图")
-                .sheet(isPresented: $expanded) {
-                    FullscreenPictureSheet(image: rendered, caption: caption)
-                }
+                PicturePreview(image: rendered, caption: caption, maxHeight: 220)
             } else {
                 HStack(spacing: 10) {
                     if loading {
@@ -272,7 +297,7 @@ struct TaskNotePicture: View {
                     }.flexStart()
                     if !loading && asset != nil && link?.enabled == true {
                         Button("重试") { retry += 1 }
-                            .cx(12, .semibold).foregroundStyle(Color.action).hitArea(44, 34)
+                            .cx(12, .semibold).foregroundStyle(Color.action).hitArea(44, 44)
                     }
                 }
                 .padding(.horizontal, 11).padding(.vertical, 9)

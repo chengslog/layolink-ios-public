@@ -125,8 +125,7 @@ struct InvestmentOverview: View {
         let amount = window == .day ? day?.amount : series?.amount
         let text = amount == nil && window != .day ? (series?.rateText ?? "—") : Figures.cash(amount, signed: true)
         let rate = window == .day ? day?.referenceRate : series?.rate
-        let heading = Text(app.figure(text)).cx(32, .light).tracking(-0.6).monospacedDigit()
-            .contentTransition(.numericText()).foregroundStyle(ink.primary)
+        let heading = Text(app.figure(text)).cx(32, .light).tracking(-0.6).financialDigits().foregroundStyle(ink.primary)
             .fixedSize(horizontal: false, vertical: true).cxID(home ? "today.value" : "period.value")
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .lastTextBaseline, spacing: 9) {
@@ -144,7 +143,7 @@ struct InvestmentOverview: View {
     private func tag(_ rate: Double) -> some View {
         StatusTag(text: Figures.percent(rate), tint: ink.tint(rate), background: ink.tag(rate),
                   icon: rate > 0 ? "arrow.up.right" : rate < 0 ? "arrow.down.right" : "minus")
-            .monospacedDigit().contentTransition(.numericText())
+            .financialDigits()
     }
 
     @ViewBuilder private func plot(_ series: PeriodSeries?, day: DailyProfit?) -> some View {
@@ -186,7 +185,7 @@ struct InvestmentOverview: View {
     private func metric(_ title: String, amount: Double?, tinted: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).cx(11).foregroundStyle(ink.secondary)
-            Text(Figures.cash(amount, signed: true)).cx(15, .medium).monospacedDigit().contentTransition(.numericText())
+            Text(Figures.cash(amount, signed: true)).cx(15, .medium).financialDigits()
                 .foregroundStyle(tinted ? ink.line(amount) : ink.primary).multilineTextAlignment(.leading)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -202,7 +201,7 @@ struct InvestmentOverview: View {
             Button { app.editor = .quoteSource } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("累计已落袋 " + app.figure(Figures.cash(gain, signed: true))).cx(13, .medium)
-                        .monospacedDigit().contentTransition(.numericText()).foregroundStyle(ink.primary)
+                        .financialDigits().foregroundStyle(ink.primary)
                     Text(label).cx(11).foregroundStyle(ink.secondary)
                 }.multilineTextAlignment(.leading).frame(minHeight: 44)
             }.cxID("portfolio.prices")

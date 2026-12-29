@@ -46,7 +46,7 @@ extension TaskPage {
             let origin = slot?.row ?? row
             let radius = layout.scrollTools ? CGFloat(12) : CXRadius.card
             ZStack(alignment: .top) {
-                Color.clear.contentShape(Rectangle()).onTapGesture { closeTaskCard() }
+                Color.clear.contentShape(Rectangle()).onTapGesture { closeTaskCard(tapOutside: true) }
                     .accessibilityHidden(true)
                 VStack(spacing: 0) {
                     if !draft.existing && !layout.scrollTools { editHeader() }
@@ -67,9 +67,15 @@ extension TaskPage {
                     operations(bulk: false).frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
+            .alert("放弃本次修改？", isPresented: $confirmTaskDiscard) {
+                Button("继续编辑", role: .cancel) {}
+                Button("放弃修改", role: .destructive) { closeTaskCard(cancel: true) }
+            } message: {
+                Text("已填写的内容和安排将一并丢弃。")
+            }
             .onChange(of: pending, initial: true) { _, next in
                 guard let next, !closingCard, app.taskDraft?.id == next.id else { return }
-                withAnimation(reduceCardMotion ? nil : .easeInOut(duration: 0.26)) {
+                withAnimation(reduceCardMotion ? nil : LayoMotion.containerLayout) {
                     expansion = next
                 }
             }
@@ -127,8 +133,12 @@ extension TaskPage {
             Text("新建待办")
                 .cx(14, .semibold).foregroundStyle(Color.muted).accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity)
-            Button("取消") { closeTaskCard(cancel: true) }.cx(14).foregroundStyle(Color.action)
+            Button("取消") {
+                if app.taskDraftChanged { confirmTaskDiscard = true } else { closeTaskCard(cancel: true) }
+            }.cx(14).foregroundStyle(Color.action)
                 .hitArea().cxID("task.cancel")
+            Button("完成") { closeTaskCard() }.cx(14, .semibold).foregroundStyle(Color.action)
+                .hitArea().frame(maxWidth: .infinity, alignment: .trailing).cxID("task.submit")
         }.padding(.horizontal, 10).frame(height: TaskCardLayout.toolbar)
     }
 
@@ -139,7 +149,7 @@ extension TaskPage {
         }
     }
 
-    private func closeTaskCard(cancel: Bool = false) {
+    private func closeTaskCard(cancel: Bool = false, tapOutside: Bool = false) {
         guard let draft = app.taskDraft, !closingCard, panel == nil else { return }
         let tonight = !cancel && !draft.item.done && draft.item.isEvening(app.day)
             && book.task(draft.id)?.isEvening(app.day) != true && draft.item.title.nonempty != nil
@@ -147,7 +157,7 @@ extension TaskPage {
         // the original section positions until the return animation finishes.
         let before: [TaskBucket]? = draft.existing && !cancel && !reduceCardMotion
             ? (embeddedHome ? book.todayPreview(on: app.day) : buckets) : nil
-        guard cancel || app.commitTaskCard(in: scope) else { return }
+        guard cancel || app.commitTaskCard(in: scope, tapOutside: tapOutside) else { return }
         closingGroups = before
         // Keep a folded destination visible for this visit without changing the stored preference.
         if !cancel, !draft.existing, folder != nil, book.task(draft.id) != nil { revealedTask = draft.id }
@@ -161,7 +171,7 @@ extension TaskPage {
         if reduceCardMotion {
             finish()
         } else {
-            withAnimation(.easeInOut(duration: 0.26), completionCriteria: .removed) {
+            withAnimation(LayoMotion.containerLayout, completionCriteria: .removed) {
                 closingCard = true
             } completion: {
                 finish()

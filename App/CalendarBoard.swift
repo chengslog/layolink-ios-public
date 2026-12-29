@@ -8,6 +8,15 @@ struct DateGrid: View {
     var choose: (Int64) -> Void
     @State private var more = false
     @State private var firstMonth = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var availableWidth: CGFloat = 320
+    @State private var wheel = false
+    @State private var wheelDate = Date()
+    private var needsWheel: Bool { availableWidth < 7 * 44 || typeSize.isAccessibilitySize }
+    private var wheelStart: Date {
+        if allowPast { return .distantPast }
+        return min(start, selected.map { DayBoundary.date($0) } ?? start)
+    }
     private var full: Bool { expanded || more }
     private var cal: Calendar { DayBoundary.calendar }
     private var weekday: Int { app.prefs.calendarFirstWeekday == 1 ? 1 : 2 }
@@ -31,6 +40,31 @@ struct DateGrid: View {
     }
     var body: some View {
         VStack(spacing: 0) {
+            if needsWheel || wheel {
+                Button {
+                    wheelDate = selected.map { DayBoundary.date($0) } ?? start
+                    wheel.toggle()
+                } label: {
+                    Label(wheel ? "返回日历" : "用滚轮选择日期", systemImage: wheel ? "calendar" : "calendar.badge.clock")
+                        .cx(14, .medium).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }.foregroundStyle(Color.action).cxID("date.wheel")
+            }
+            if wheel {
+                DatePicker("选择日期", selection: $wheelDate, in: wheelStart..., displayedComponents: [.date])
+                    .datePickerStyle(.wheel).labelsHidden().frame(maxWidth: .infinity)
+                Button("使用这个日期") { choose(DayBoundary(wheelDate).start) }
+                    .cx(15, .semibold).frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Color.action).cxID("date.wheel.apply")
+            } else {
+                monthContent
+            }
+        }.background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.size.width, initial: true) { _, value in availableWidth = value }
+            }
+        }.padding(.bottom, 6)
+    }
+    @ViewBuilder private var monthContent: some View {
             if !full {
                 HStack(spacing: 7) {
                     Text(caption).cx(13, .semibold).foregroundStyle(Color.deep).lineLimit(1).minimumScaleFactor(
@@ -43,13 +77,12 @@ struct DateGrid: View {
                 ForEach(days, id: \.self) { name in
                     Text(name).cx(12).foregroundStyle(Color.fog).frame(maxWidth: .infinity)
                 }
-            }.frame(height: 26)
+            }.frame(minHeight: 26)
             if full {
                 calendar
             } else {
                 datedRows(weekStart(start), count: 3, from: nil, until: nil)
             }
-        }.padding(.bottom, 6)
     }
     private var calendar: some View {
         let anchor = cal.dateInterval(of: .month, for: start)?.start ?? start
@@ -95,7 +128,7 @@ struct DateGrid: View {
                 ForEach(0..<7, id: \.self) { column in
                     let stamp = base + Int64(week * 7 + column) * DayBoundary.dayLength
                     if stamp < (from ?? Int64.min) || stamp >= (until ?? Int64.max) {
-                        Color.clear.frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+                        Color.clear.frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
                     } else {
                         cell(stamp)
                     }
@@ -110,7 +143,7 @@ struct DateGrid: View {
         let disabled = !allowPast && stamp < app.day.start && !on
         let weekend = c.weekday == 1 || c.weekday == 7
         let tint: Color =
-            on ? .white : disabled ? Color.faint.opacity(0.5) : app.day.contains(stamp) ? Color.sky
+            on ? .btnStrongFg : disabled ? Color.muted : app.day.contains(stamp) ? Color.action
             : weekend ? Color.ink.opacity(0.76) : Color.ink
         return Button {
             choose(stamp)
@@ -118,14 +151,14 @@ struct DateGrid: View {
             VStack(spacing: 0) {
                 if c.day == 1 && !full { Text("\(c.month!)月").cx(9, .medium).foregroundStyle(tint) }
                 Text("\(c.day!)").cx(16, on ? .semibold : .regular).foregroundStyle(tint).monospacedDigit()
-            }.frame(width: 36, height: 36)
+            }.frame(minWidth: 36, minHeight: 36)
                 .background {
-                    if on { Circle().fill(Color.sky).shadow(color: Color.sky.opacity(0.18), radius: 4, y: 2) }
+                    if on { Circle().fill(Color.btnStrongBg) }
                 }
                 .overlay {
                     if !on && app.day.contains(stamp) { Circle().stroke(Color.sky.opacity(0.32), lineWidth: 1) }
                 }
-                .frame(maxWidth: .infinity, minHeight: 42).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.disabled(disabled).accessibilityLabel(DayBoundary.display(stamp, full: true)).accessibilityAddTraits(
             on ? .isSelected : []
         )
@@ -160,7 +193,7 @@ struct ScheduleBoard: View {
                     quick(.evening, "moon19", Color.auxiliary)
                 }.padding(.top, 8)
                 DateGrid(selected: time.start, expanded: false) { pick($0) }.thinLine()
-                Choice("某天", icon: "someday19", color: Color.auxiliary, checked: time.someday) {
+                Choice("某天", icon: "someday19", color: Color.auxiliary, hint: "移除排期与提醒", checked: time.someday) {
                     pick(nil, someday: true)
                 }.cxID("schedule.someday")
                 Choice(

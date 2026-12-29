@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct StudiesView: View {
+    @Environment(\.accessibilityReduceMotion) private var motionReduced
     @Environment(AppStore.self) var app
     @State private var choice: String?
     @State private var showList = false
@@ -62,7 +63,7 @@ struct StudiesView: View {
                     }
                     SettingsDivider()
                     Button {
-                        withAnimation(.snappy(duration: 0.18)) { showList.toggle() }
+                        withAnimation(motionReduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { showList.toggle() }
                     } label: {
                         SettingRow("rows22", .muted, "观测明细", showList ? "点击收起" : "查看原始值，按日期排除与恢复") {
                             HStack(spacing: 5) {
@@ -269,35 +270,35 @@ struct StudyPlot: View {
                         .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
                 }
 
+                SettingsSegment(
+                    options: [(0, "全部"), (1, "一年"), (2, "三年"), (3, "五年")],
+                    selection: $years,
+                    key: "years"
+                )
+
                 if points.count >= 2 {
                     if brushing {
                         HStack(spacing: 6) {
-                            Mark("info18", 13, .action)
-                            Text("在走势图上左右拖动以框选对比区间").cx(12, .medium).foregroundStyle(Color.action)
+                            Mark("info18", 13, .muted)
+                            Text("在走势图上左右拖动以框选对比区间").cx(12, .medium).foregroundStyle(Color.muted)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Color.surfaceTint, in: Capsule())
                     }
                     TrendPlot(
-                        values: points.map(\.value), tint: .action, ticks: ticks(points), dashed: false,
-                        bands: showBands ? report.bands : [], highlight: end
+                        values: points.map(\.value), tint: .chartFlat, ticks: ticks(points), dashed: false,
+                        bands: showBands ? report.bands : [], range: selectedRange, highlight: end,
+                        selection: brushing ? select : nil
                     )
                     .frame(height: 172)
                     .padding(8)
                     .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
-                    .overlay { if brushing { selection(points) } }
                     .cxID("tools.plot")
-
-                    SettingsSegment(
-                        options: [(0, "全部"), (1, "一年"), (2, "三年"), (3, "五年")],
-                        selection: $years,
-                        key: "years"
-                    )
 
                     if let start, let end, points.indices.contains(start), points.indices.contains(end) {
                         let a = points[min(start, end)]
                         let b = points[max(start, end)]
-                        Text(a.date + " — " + b.date).cx(12.5, .semibold).foregroundStyle(Color.action)
+                        Text(a.date + " — " + b.date).cx(12.5, .semibold).foregroundStyle(Color.ink)
                         HStack {
                             StatNumber("区间起点", Figures.digits(a.value))
                             StatNumber("区间终点", Figures.digits(b.value))
@@ -334,9 +335,9 @@ struct StudyPlot: View {
                                 let mid = label == 50
                                 VStack(spacing: 3) {
                                     Text("\(label)%").cx(11.5, mid ? .semibold : .regular).monospacedDigit()
-                                        .foregroundStyle(mid ? Color.action : Color.muted)
+                                        .foregroundStyle(Color.chartPercentileLabel)
                                     Text(Figures.digits(number, 2)).cx(13, .semibold).monospacedDigit()
-                                        .foregroundStyle(mid ? Color.action : Color.ink)
+                                        .foregroundStyle(mid ? Color.ink : Color.chartPercentileLabel)
                                         .lineLimit(1).minimumScaleFactor(0.65)
                                 }
                                 .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 4)
@@ -415,24 +416,16 @@ struct StudyPlot: View {
         }
     }
 
-    @ViewBuilder func selection(_ rows: [MeasurementPoint]) -> some View {
-        GeometryReader { g in
-            let factor = g.size.width / CGFloat(max(1, rows.count - 1))
-            ZStack(alignment: .leading) {
-                Color.clear
-                if let start, let end {
-                    Rectangle().fill(Color.action.opacity(0.16))
-                        .frame(width: max(2, factor * CGFloat(abs(start - end))))
-                        .offset(x: factor * CGFloat(min(start, end)))
-                }
-            }.contentShape(Rectangle()).gesture(
-                DragGesture(minimumDistance: 0).onChanged { event in
-                    guard factor > 0 else { return }
-                    start = min(rows.count - 1, max(0, Int((event.startLocation.x / factor).rounded())))
-                    end = min(rows.count - 1, max(0, Int((event.location.x / factor).rounded())))
-                })
-        }
+    private var selectedRange: ClosedRange<Double>? {
+        guard let start, let end else { return nil }
+        return Double(min(start, end))...Double(max(start, end))
     }
+
+    private func select(_ a: Int, _ b: Int) {
+        start = a
+        end = b
+    }
+
 }
 
 extension Workspace {

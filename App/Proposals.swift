@@ -1,5 +1,25 @@
 import SwiftUI
 
+struct ShortcutReviewLink: View {
+    @Environment(AppStore.self) private var app
+
+    var body: some View {
+        let count = app.workspace.pending.filter { $0.source == "快捷指令" }.count
+        if count > 0 {
+            Button { app.go(.proposals) } label: {
+                HStack(spacing: 10) {
+                    Mark("layers13", 18, .action)
+                    Text("快捷指令待确认").cx(15, .medium).foregroundStyle(Color.ink)
+                    Spacer(minLength: 6)
+                    Text("\(count) 项").cx(14).monospacedDigit().foregroundStyle(Color.muted)
+                    Mark("ChevronRight", CXIcon.chevron, .muted)
+                }.padding(.horizontal, 16).frame(minHeight: 50).contentShape(Rectangle())
+            }.plate().accessibilityLabel("快捷指令待确认").accessibilityValue("\(count) 项")
+                .cxID("shortcut.pending")
+        }
+    }
+}
+
 struct ProposalList: View {
     @Environment(AppStore.self) var app
     var body: some View {

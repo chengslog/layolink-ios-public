@@ -151,6 +151,8 @@ struct GroupEditor: View {
     var original: GroupItem?
     var dismiss: () -> Void
     @State private var item: GroupItem
+    @State private var initial: GroupItem?
+    @State private var discarding = false
     @State private var deleting = false
     @State private var choosingDeadline = false
     init(
@@ -178,6 +180,10 @@ struct GroupEditor: View {
                         EntryText(kind.rawValue + "名称", $item.name, key: "group.name")
                         EntryText("备注", $item.notes.plain, "填写备注", lines: true)
                         if kind == .projects { projectFields }
+                        if kind == .areas {
+                            FieldCaption("颜色")
+                            DirectoryColorGrid(current: item.color) { item.color = $0.lightHex }
+                        }
                         if varGoal != nil {
                             TextField(
                                 "项目目标",
@@ -193,10 +199,9 @@ struct GroupEditor: View {
                 PanelButton("取消", primary: false) {
                     if deleting {
                         deleting = false
-                    } else {
-                        app.discard(key)
-                        dismiss()
-                    }
+                    } else if initial != nil && item != initial {
+                        discarding = true
+                    } else { dismiss() }
                 }.cxID("group.cancel")
                 PanelButton(deleting ? "删除" : "保存", danger: deleting) {
                     if deleting {
@@ -237,7 +242,13 @@ struct GroupEditor: View {
             }
         }
         .onAppear {
+            guard initial == nil else { return }
+            initial = item
             if let saved = app.unpack(GroupItem.self, key: key) { item = saved }
+        }
+        .discardDraftAlert($discarding) {
+            app.discard(key)
+            dismiss()
         }
         .onChange(of: phase) { _, p in if p == .background { keep() } }
         .onChange(of: app.closeRequest) { _, _ in if app.editor != nil { outside() } }

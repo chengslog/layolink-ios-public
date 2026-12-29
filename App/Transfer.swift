@@ -12,6 +12,7 @@ extension AppStore {
 }
 
 struct TransferView: View {
+    @Environment(\.accessibilityReduceMotion) private var motionReduced
     @Environment(AppStore.self) var app
     @State private var fileKey = ""
     @State private var showFiles = false
@@ -138,7 +139,7 @@ struct TransferView: View {
                     Text("上次导入 · " + last).cx(12.5).foregroundStyle(Color.muted)
                 }
                 if book.local.link == nil && paired && !waiting && book.hasUnsyncedChanges {
-                    Text("有本机修改待回传").cx(12.5, .medium).foregroundStyle(Color.action)
+                    Text("有本机修改待回传").cx(12.5, .medium).foregroundStyle(Color.muted)
                 }
             }
             .padding(.vertical, 12)
@@ -148,7 +149,7 @@ struct TransferView: View {
     private var localFiles: some View {
         OptionGroup("离线文件交换", badge: linkLocked ? "NAS 同步中已暂停" : nil) {
             Button {
-                withAnimation(.snappy(duration: 0.18)) { showFiles.toggle() }
+                withAnimation(motionReduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { showFiles.toggle() }
             } label: {
                 SettingRow("keys13", .muted, "加密文件交换（.cx）", waiting ? "有旧版待确认批次" : "可选，用于手工导入和导出") {
                     HStack(spacing: 5) {

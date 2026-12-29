@@ -120,6 +120,63 @@ struct Pairing {
     #endif
 }
 
+struct MarketChanges: Equatable {
+    struct Row: Equatable, Identifiable {
+        let id: String
+        let label: String
+        let before: String?
+        let after: String?
+        var action: String { after == nil ? "移除" : before == nil ? "新增" : "替换" }
+    }
+    private(set) var rows: [Row] = []
+    var removals: [Row] { rows.filter { $0.after == nil } }
+
+    init(previous: [String: Double], proposed: [String: Double]?) {
+        // A missing table preserves all current rates. An explicit table replaces them.
+        guard let proposed else { return }
+        for code in Set(previous.keys).union(proposed.keys).subtracting(["CNY"]).sorted() {
+            guard previous[code] != proposed[code] else { continue }
+            rows.append(Row(id: "fx/" + code, label: code + " 兑人民币",
+                            before: previous[code].map { TransactionForm.text($0) },
+                            after: proposed[code].map { TransactionForm.text($0) }))
+        }
+    }
+
+    init(_ feed: PriceFeed, in book: Workspace) {
+        let old = book.sample.feeds
+        self.init(previous: old.rates ?? [:], proposed: feed.rates)
+        for id in feed.market.keys.sorted() {
+            guard let q = feed.market[id], q != old.market[id] else { continue }
+            let name = book.company(id)?.visibleName ?? "已隐藏标的"
+            let before = old.market[id].map { TransactionForm.text($0.last) + " · " + $0.asOf }
+            rows.append(Row(id: "market/" + id, label: name + " · " + (q.currency ?? "币种待核对"), before: before,
+                            after: TransactionForm.text(q.last) + " · " + q.asOf))
+        }
+        // Quotes and valuation series merge by identifier and date, missing quotes are preserved.
+        for key in (feed.valuations ?? [:]).keys.sorted() {
+            guard let items = feed.valuations?[key] else { continue }
+            let series = old.valuations?[key] ?? []
+            let previous = Dictionary(series.map { ($0.date, $0.value) }, uniquingKeysWith: { _, last in last })
+            let added = items.filter { previous[$0.date] == nil }.count
+            let replaced = items.filter { previous[$0.date] != nil && previous[$0.date] != $0.value }.count
+            let dropped = max(0, previous.count + added - 12_000)
+            let parts = key.split(separator: "|", maxSplits: 1)
+            let label = (parts.first.flatMap { book.company(String($0))?.visibleName } ?? "标的")
+                + " · " + (parts.last.map(String.init) ?? "估值")
+            if added > 0 { rows.append(Row(id: "series/add/" + key, label: label, before: nil, after: "\(added) 个日期")) }
+            if replaced > 0 { rows.append(Row(id: "series/edit/" + key, label: label, before: "\(replaced) 个日期", after: "对应新数值")) }
+            if dropped > 0 { rows.append(Row(id: "series/remove/" + key, label: label, before: "最早 \(dropped) 个日期", after: nil)) }
+        }
+        if let periods = feed.periods, periods != old.periods {
+            rows.append(Row(id: "periods", label: "周期收益率", before: old.periods?.joined(separator: " · "),
+                            after: periods.joined(separator: " · ")))
+        }
+        if feed.periods != nil && feed.curves == nil && old.curves != nil {
+            rows.append(Row(id: "curves", label: "旧周期曲线", before: "原有曲线", after: nil))
+        }
+    }
+}
+
 struct PriceFeed: Codable {
     var asOf: String
     var market: [String: Quote]

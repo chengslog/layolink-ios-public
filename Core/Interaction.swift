@@ -601,20 +601,20 @@ extension AppStore {
     func discard(_ key: String) {
         if workspace.local.workInProgress?[key] != nil { update { $0.local.workInProgress?[key] = nil } }
     }
-    func notice(_ text: String, duration: Int = 3) {
+    func notice(_ text: String, duration: Int = LayoUndoDuration.plainNoticeMs / 1000) {
         notice(text, durationMs: duration * 1000, clearUndoAction: true)
     }
     func notice(_ text: String, durationMs: Int, clearUndoAction: Bool = true) {
-        bannerTimer?.cancel()
+        let event = beginNotice(duration: durationMs)
         if clearUndoAction {
             undoLocal = nil
             undoBoundary = nil
             undoTitle = nil
-            clearUndo()
         }
         toast = text
         bannerTimer = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(durationMs)) } catch { return }
+            guard self?.noticeID == event else { return }
             self?.toast = nil
             self?.undoLocal = nil
             self?.undoBoundary = nil
@@ -637,7 +637,8 @@ extension AppStore {
         }
         return true
     }
-    func restoreLast() {
+    func restoreLast(event: UUID? = nil) {
+        guard event == nil || event == noticeID else { return }
         guard let state = undoLocal, undoBoundary == workspace.local else {
             notice("内容已更改，无法撤销")
             return
@@ -682,6 +683,8 @@ extension AppStore {
             activeRecord = nil
             readerKeys = []
             serviceIssue = nil
+            priceDraft = nil
+            priceReview = nil
             lockFunds()
             restoreAssistantDraft()
         }
@@ -840,6 +843,7 @@ extension AppStore {
             row.headingId = p.headings?.first { $0.id == heading }?.id
             row.goalStageId = p.goal?.stages.first { $0.id == heading || $0.headingId == heading }?.id
         }
+        initialTaskItem = row
         var result = TaskDraft(item: row, checks: [], existing: false, beforeID: before)
         if heading == nil && before == nil, let saved = unpack(TaskDraft.self, key: "new:" + scope.key) {
             result = saved
@@ -874,7 +878,14 @@ extension AppStore {
             // A newly inserted item inherits the day, never another task's clock or reminder.
             taskDraft?.item.startDate = original.startDate.map { DayBoundary(DayBoundary.date($0)).start }
             taskDraft?.item.deadline = original.startDate == nil ? original.deadline : nil
+            initialTaskItem = taskDraft?.item
         }
+    }
+
+    var taskDraftChanged: Bool {
+        guard let draft = taskDraft else { return false }
+        if draft.existing { return draft.cardAction(comparedTo: workspace.draft(for: draft.id)) != .dismiss }
+        return draft.hasChanges || draft.changedDetails(from: initialTaskItem)
     }
 
     // Only a deliberate close of the task card commits. Navigation and interruptions
@@ -882,7 +893,9 @@ extension AppStore {
     func commitTaskCard(in scope: TaskScope, tapOutside: Bool = false) -> Bool {
         guard let draft = taskDraft else { return false }
         let original = draft.existing ? workspace.draft(for: draft.id) : nil
-        switch draft.cardAction(comparedTo: original) {
+        let action = !draft.existing && draft.item.title.nonempty == nil && draft.changedDetails(from: initialTaskItem)
+            ? TaskDraft.CardAction.needsTitle : draft.cardAction(comparedTo: original)
+        switch action {
         case .dismiss: return true
         case .needsTitle:
             message = draft.existing ? "请填写待办标题后再保存。" : "请填写待办标题，或点「取消」放弃本次修改。"
@@ -909,7 +922,7 @@ extension AppStore {
         if let draft = taskDraft {
             let scope = activeScope ?? .list(.today)
             let key = draft.existing ? "edit:" + draft.id : "new:" + scope.key
-            if preserve && prefs.keepInput && (draft.existing ? workspace.draft(for: draft.id) != draft : draft.hasChanges) {
+            if preserve && prefs.keepInput && taskDraftChanged {
                 stash(draft, key: key)
                 notice("已保留草稿")
             } else if unpack(TaskDraft.self, key: key)?.id == draft.id {
@@ -917,6 +930,7 @@ extension AppStore {
             }
         }
         taskDraft = nil
+        initialTaskItem = nil
         composing = false
         activePanel = false
     }

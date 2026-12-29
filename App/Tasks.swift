@@ -21,10 +21,15 @@ extension GroupItem {
             if name.contains("成长") || name.contains("学习") { return "sprout" }
             if name.contains("阅读") || name.contains("读书") { return "book" }
             return "project13"
-        case .areas: return name == "生活" || name == "家庭" ? "house" : "folder"
+        case .areas:
+            if let glyph = assistantGlyph, let icon = ["房子":"house", "公文包":"bag", "书本":"book", "星星":"star13"][glyph] {
+                return icon
+            }
+            return name == "生活" || name == "家庭" ? "house" : "folder"
         case .tags: return "tag"
         }
     }
+    var directoryTint: Color { color == nil ? .muted : Color(tag: color) }
     var statusName: String { Self.statusText(status ?? "active") }
     static let statuses = ["active", "onhold", "completed", "canceled"]
     static func statusText(_ status: String) -> String {
@@ -153,6 +158,7 @@ struct TodayView: View {
     var body: some View {
         HomeFeed(title: "今天", trackHeaderAnchor: true) { _ in
             InvestmentOverview(home: true)
+            ShortcutReviewLink()
             HomeGroup(topInset: 6, bottomInset: 9) { todayBlock }
             if !app.isLocked || !app.prefs.useBiometrics {
                 investmentBlock
@@ -223,7 +229,7 @@ struct TodayView: View {
         HStack(spacing: 6) {
             Text("今日待办").cx(15, .semibold).cxID("today.section.title")
             if !app.prefs.hideProgress {
-                StatusTag(text: "\(done) / \(total)").monospacedDigit().contentTransition(.numericText())
+                StatusTag(text: "\(done) / \(total)").financialDigits()
             }
         }.accessibilityElement(children: .contain)
     }
@@ -322,6 +328,7 @@ struct TaskDirectoryView: View {
             if !app.prefs.hideProgress {
                 progressHero(totals)
             }
+            ShortcutReviewLink()
             HomeGroup(topInset: 5, bottomInset: 5) {
                 ForEach(TaskList.allCases) { list in
                     Button { app.openList(.list(list)) } label: {
@@ -333,7 +340,7 @@ struct TaskDirectoryView: View {
                                 let result = app.taskProgress(.list(list))
                                 let count = result.total - result.done
                                 if count > 0 {
-                                    Text("\(count)").cx(13).monospacedDigit().contentTransition(.numericText())
+                                    Text("\(count)").cx(13).financialDigits()
                                         .foregroundStyle(Color.muted)
                                 }
                             }
@@ -360,9 +367,9 @@ struct TaskDirectoryView: View {
                 Text("今日进度").cx(13).foregroundStyle(ink.secondary).cxID("tasks.progress.title")
                 Spacer()
                 StatusTag(text: "\(totals.done) / \(totals.total) 已完成", tint: ink.secondary, background: ink.control)
-                    .monospacedDigit().contentTransition(.numericText())
+                    .financialDigits()
             }
-            Text("\(percent)%").cx(32, .light).monospacedDigit().contentTransition(.numericText())
+            Text("\(percent)%").cx(32, .light).financialDigits()
                 .foregroundStyle(ink.primary).padding(.vertical, 4)
             ProgressLine(completed: totals.done, total: totals.total, track: ink.separator,
                          fill: !opaque && Appearance.shared.theme == .softMonolith ? ink.primary : .action)
@@ -371,7 +378,7 @@ struct TaskDirectoryView: View {
                 if overdue > 0 {
                     StatusTag(text: "逾期 \(overdue) 项", tint: .danger, background: .surfaceDanger)
                 }
-            }.cx(12).monospacedDigit().contentTransition(.numericText()).padding(.top, 9)
+            }.cx(12).financialDigits().padding(.top, 9)
         }.cxID("tasks.hero")
     }
 
@@ -443,7 +450,7 @@ struct FolderIcon: View {
                 .overlay { Circle().stroke(tint.opacity(0.28), lineWidth: 1) }
                 .frame(width: 20, height: 20)
         } else {
-            Mark(item.icon(kind), 20, kind == .projects ? .sky : .auxiliary)
+            Mark(item.icon(kind), 20, kind == .projects ? .sky : item.directoryTint)
         }
     }
 }
@@ -458,6 +465,7 @@ extension Record {
 }
 
 struct TaskLine: View {
+    @Environment(\.accessibilityReduceMotion) private var motionReduced
     @Environment(AppStore.self) var app
     let row: TodoItem
     let scope: TaskScope
@@ -466,20 +474,20 @@ struct TaskLine: View {
     var showStar: Bool
     var context: String
     var onEdit: () -> Void
-    var onSchedule: () -> Void
-    var onSelect: () -> Void
+    var onSchedule: (() -> Void)?
+    var onSelect: (() -> Void)?
     var planLabel: String? = nil
     var onComplete: ((TodoItem) -> Void)? = nil
     @State private var offset: CGFloat = 0
     private var selected: Bool { app.selection.contains(row.id) }
     private var canSwipe: Bool {
         let inFront = simple ? (app.isRoot && app.tab == .today) : app.activeScope == scope
-        return inFront && !selecting && !app.activePanel && app.taskDraft == nil && app.editor == nil
+        return inFront && onSchedule != nil && onSelect != nil && !selecting && !app.activePanel && app.taskDraft == nil && app.editor == nil
             && app.drag == nil && !app.assistantOpen && !app.showMenu
     }
     private func toggle() {
         if selecting {
-            onSelect()
+            onSelect?()
             return
         }
         if let onComplete { onComplete(row); return }
@@ -489,7 +497,7 @@ struct TaskLine: View {
         let due = scope == .list(.logbook) || row.done ? nil : TaskDeadline(row.deadline, day: app.day, now: app.now)
         let overdue = due?.overdue == true
         let hasSubtitle = context.nonempty != nil || due != nil || (simple && row.startDate == app.day.eveningStart)
-        let completed = onComplete == nil ? row.done : (app.workspace.task(row.id)?.done ?? row.done)
+        let completed = onComplete == nil ? row.done : app.isCompleted(row)
         HStack(spacing: 0) {
             Button(action: toggle) { TaskTick(done: selecting ? selected : completed, muted: !selecting && completed, overdue: overdue).hitArea() }
                 .padding(.leading, -12)
@@ -497,7 +505,7 @@ struct TaskLine: View {
                 .accessibilityValue(selecting ? (selected ? "已选中" : "未选中") : (completed ? "已完成" : "未完成"))
                 .accessibilityAddTraits(selecting && selected ? .isSelected : [])
                 .cxID((simple ? "home." : "") + "check." + row.id)
-            Button(action: selecting ? onSelect : onEdit) {
+            Button(action: selecting ? (onSelect ?? onEdit) : onEdit) {
                 HStack(spacing: 4) {
                     if let planLabel {
                         Text(planLabel).cx(12, .medium).monospacedDigit()
@@ -578,12 +586,14 @@ struct TaskLine: View {
                 TouchReader(
                     active: canSwipe, onSlide: { dx in offset = max(-84, min(84, dx * 0.72)) },
                     onRelease: { dx in
-                        withAnimation(.snappy(duration: 0.19)) { offset = 0 }
-                        if dx > 52 { onSchedule() } else if dx < -52 { onSelect() }
+                        withAnimation(motionReduced ? nil : LayoMotion.gestureSettle) { offset = 0 }
+                        if dx > 52 { onSchedule?() } else if dx < -52 { onSelect?() }
                     })
             }
             .onChange(of: canSwipe) { _, value in if !value { offset = 0 } }
-            .accessibilityAction(named: "选择时间") { onSchedule() }
-            .accessibilityAction(named: "多选") { onSelect() }
+            .accessibilityActions {
+                if let onSchedule { Button("选择时间", action: onSchedule) }
+                if let onSelect { Button("多选", action: onSelect) }
+            }
     }
 }

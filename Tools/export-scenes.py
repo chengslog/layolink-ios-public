@@ -17,7 +17,7 @@ def visit(item):
     elif isinstance(item,dict):
         if "exportedFileName" in item:
             name = item.get("suggestedHumanReadableName", item.get("name",""))
-            match = re.search(r"Layout49-([\w-]+)\.png", name)
+            match = re.fullmatch(r"Layout49-([a-z0-9-]+)(?:_[0-9]+_[0-9A-Fa-f-]{36})?\.png", name)
             if not match or match[1] not in expected: return
             page = match[1]
             f = (src / item["exportedFileName"]).resolve()

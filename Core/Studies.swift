@@ -1,5 +1,22 @@
 import Foundation
 
+/// One affine scale for plot strokes, highlights, range overlays and drag hit-testing.
+struct TrendAxis {
+    let width: CGFloat
+    let count: Int
+    var mini = false
+    var inset: CGFloat { mini ? 0 : width * 4 / 340 }
+    var usable: CGFloat { max(0, width - inset * 2) }
+    func x(_ index: Int) -> CGFloat {
+        inset + usable * CGFloat(index) / CGFloat(max(1, count - 1))
+    }
+    func index(at x: CGFloat) -> Int {
+        guard count > 1, usable > 0, x.isFinite else { return 0 }
+        let fraction = min(1, max(0, (x - inset) / usable))
+        return Int((fraction * CGFloat(count - 1)).rounded())
+    }
+}
+
 struct StudyReport {
     let points: [MeasurementPoint]
     let current: Double?
