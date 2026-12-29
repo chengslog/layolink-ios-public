@@ -180,7 +180,7 @@ struct PlanCard: View {
                 Text("投资计划").cx(17, .bold)
                 Spacer()
                 Button(plan == nil ? "添加" : "编辑") { app.editor = .plan(company.id) }.cx(14, .medium)
-                    .foregroundStyle(Color.sky).hitArea(39).cxID("plan.edit")
+                    .foregroundStyle(Color.sky).hitArea().cxID("plan.edit")
             }.frame(minHeight: 48)
             if let plan {
                 planValue("买入逻辑", plan.buyReason)

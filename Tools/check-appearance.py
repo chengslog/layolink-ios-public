@@ -144,6 +144,17 @@ assert sum(map(len, results.values())) == 183
 for gate,pairs in sorted(results.items()):
     minimum, role = min(pairs)
     print(f"PASS   {len(pairs):3d} pairs >= {gate}:1, lowest {role} {minimum:.3f}:1")
+# Check how the shared palettes are actually layered, in addition to the 183
+# reference pairs. Foreground labels have a higher minimum than symbolic icons.
+def composite(fg, bg, alpha):
+    return sum(int(((fg >> k) & 255) * alpha + ((bg >> k) & 255) * (1 - alpha) + 0.5) << k
+               for k in (16, 8, 0))
+
+assert "selected || smoked ? activeFg : idleFg" in files["Dock.swift"]
+assert "smoked ? .clear : .dockActiveHalo" in files["Dock.swift"]
+assert "strokeBorder(Color.dockActiveHalo" in files["Dock.swift"]
+assert "Color.white" not in files["TaskPage.swift"] and 'Mark("check", 15, .white)' not in files["TaskActions.swift"]
+baseline = {gate: len(pairs) for gate, pairs in results.items()}
 for name,p in colors.items():
     for prefix in ("heroMarketUp", "heroMarketDown"):
         require(name+"."+prefix,p[prefix+"Fg"],p[prefix+"Bg"])
@@ -151,7 +162,25 @@ for name,p in colors.items():
         require(name+"."+role,p[role],p["bgHeroEffective"],3)
     for role in ("inkPrimary","inkSecondary","inkMuted","inkPlaceholder","accentSignal"):
         require(name+".opaque."+role,p[role],p["reduceTransparencyCardBg"])
-print("PASS   Additional hero directions and opaque fallback text")
+    smoked = name == "softLight"
+    base = p["dockBgEffective"]
+    lens = base if smoked else composite(p["dockActiveHalo"], base, p["dockActiveHaloAlpha"])
+    require(name+".dockLabel",p["dockIconActive"] if smoked else p["dockIcon"],base)
+    require(name+".dockActiveLabel",p["dockIconActive"],lens)
+    require(name+".opaqueLens",p["accentSignal"],p["accentSoftBg"])
+    require(name+".opaqueInput",p["borderInput"],p["reduceTransparencyCardBg"],3)
+    subtle = composite(p["bgSubtle"],p["bgCanvas"],p["bgSubtleAlpha"])
+    for surface, bg in [("canvas",p["bgCanvas"]), ("glow",p["bgCanvasGlow"]), ("subtle",subtle)]:
+        for role in ("inkSecondary","inkMuted","inkPlaceholder","accentSignal"):
+            require(name+"."+surface+"."+role,p[role],bg)
+        if surface != "canvas":
+            require(name+"."+surface+".borderInput",p["borderInput"],bg,3)
+for gate, pairs in sorted(results.items()):
+    extra = pairs[baseline[gate]:]
+    if extra:
+        minimum, role = min(extra)
+        print(f"PASS   {len(extra):3d} additional pairs >= {gate}:1, lowest {role} {minimum:.3f}:1")
+print("PASS   Additional hero directions, glass labels, backgrounds and opaque controls")
 brand = assets/"LayoLinkMark.imageset"
 entry, = json.loads((brand/"Contents.json").read_text("utf8"))["images"]
 drawing = brand / entry["filename"]

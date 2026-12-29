@@ -488,10 +488,10 @@ struct TaskPage: View {
     private func scopeChip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).cx(13, on ? .semibold : .regular).lineLimit(1).foregroundStyle(
-                on ? Color.white : Color.deep
+                on ? Color.btnStrongFg : Color.deep
             )
             .padding(.horizontal, 14).frame(height: 36)
-            .background(on ? Color.sky : Color.surfaceCardTop.opacity(0.78), in: Capsule())
+            .background(on ? Color.btnStrongBg : Color.surfaceCardTop, in: Capsule())
             .overlay { Capsule().stroke(on ? Color.clear : Color.hair, lineWidth: 0.7) }
             .shadow(color: on ? Color.sky.opacity(0.18) : Color.clear, radius: 5, y: 2)
             .hitArea()
@@ -653,9 +653,9 @@ struct TaskPage: View {
                                 .background(Color.surfaceTint, in: Circle())
                         } else {
                             Text("\(index+1)").cx(13, .bold).monospacedDigit()
-                                .foregroundStyle(isCurrent ? Color.white : Color.action)
+                                .foregroundStyle(isCurrent ? Color.btnStrongFg : Color.action)
                                 .frame(width: 25, height: 25)
-                                .background(isCurrent ? Color.sky : Color.surfaceTint, in: Circle())
+                                .background(isCurrent ? Color.btnStrongBg : Color.surfaceTint, in: Circle())
                         }
                     }
                     Text(group.title).cx(15, .semibold).lineLimit(1).minimumScaleFactor(0.68)
@@ -674,7 +674,7 @@ struct TaskPage: View {
                     Image(systemName: showingDone ? "eye.slash" : "eye")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(showingDone ? Color.action : Color.fog)
-                        .frame(width: 38, height: 48)
+                        .frame(width: 44, height: 48)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(showingDone ? "隐藏已完成" : "显示已完成")
@@ -685,7 +685,7 @@ struct TaskPage: View {
                 Button {
                     panel = .stage(group.id)
                 } label: {
-                    Mark("more", 18, .fog).frame(width: 38, height: 48).contentShape(Rectangle())
+                    Mark("more", 18, .fog).frame(width: 44, height: 48).contentShape(Rectangle())
                 }
                 .accessibilityLabel(group.title + "分组操作")
                 .cxID("stage.menu." + group.id)

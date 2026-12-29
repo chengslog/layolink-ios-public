@@ -238,7 +238,10 @@ struct ActionDock: View {
     private var threeTabGlassCapsule: some View {
         let activeFg: Color = reduceTransparency ? .action : .dockIconActive
         let idleFg: Color = reduceTransparency ? .inkSecondary : .dockIcon
-        let lensFill: Color = reduceTransparency ? .surfaceTint : .dockActiveHalo
+        let smoked = !reduceTransparency && colorScheme == .light && Appearance.shared.theme == .softMonolith
+        // On smoked glass the halo belongs around the lens. A white wash under
+        // 11 pt labels would turn the effective glass gray and lose text contrast.
+        let lensFill: Color = reduceTransparency ? .surfaceTint : smoked ? .clear : .dockActiveHalo
         return HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
                 let selected = app.tab == tab
@@ -252,7 +255,7 @@ struct ActionDock: View {
                             .foregroundStyle(selected ? activeFg : idleFg)
                         Text(tab.rawValue)
                             .cx(11, selected ? .semibold : .medium, capped: true)
-                            .foregroundStyle(selected ? activeFg : idleFg)
+                            .foregroundStyle(selected || smoked ? activeFg : idleFg)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -264,6 +267,7 @@ struct ActionDock: View {
                                     if reduceTransparency {
                                         Capsule().stroke(Color.action, lineWidth: 1)
                                     } else {
+                                        if smoked { Capsule().strokeBorder(Color.dockActiveHalo, lineWidth: 2.5) }
                                         Capsule().stroke(Color.white.opacity(colorScheme == .dark ? 0.34 : 0.92), lineWidth: 0.7)
                                     }
                                 }
@@ -769,7 +773,7 @@ struct ActionDock: View {
                         }
                         .padding(.horizontal, 9).frame(minHeight: 26)
                         .background(include ? Color.surfaceTint : Color.surfaceControl, in: Capsule())
-                        .hitArea(48, 38)
+                        .hitArea(48)
                     }.disabled(app.assistantBusy || recording)
                 }
             }

@@ -611,6 +611,9 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(title.minY - card.minY, 15.5, accuracy: 0.5)
         XCTAssertEqual(title.minX - card.minX, 44, accuracy: 1)
         XCTAssertEqual(check.minY, title.minY, accuracy: 4)
+        XCTAssertGreaterThanOrEqual(check.width, 43.9)
+        XCTAssertGreaterThanOrEqual(check.height, 43.9)
+        XCTAssertLessThanOrEqual(check.maxX, title.minX + 0.5)
         XCTAssertEqual(card.maxX - title.maxX, 16, accuracy: 1)
         XCTAssertGreaterThanOrEqual(find(app, "task.notes").frame.minY, title.maxY - 1)
     }

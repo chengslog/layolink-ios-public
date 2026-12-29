@@ -459,10 +459,10 @@ struct TagBoard: View {
                                     .frame(width: 28, height: 28)
                                     .background(Color.surfaceSoft, in: Circle())
                             } else if on {
-                                Mark("check", 15, .white).frame(width: 19, height: 19).background(
-                                    Color.sky, in: Circle())
+                                Mark("check", 15, .btnStrongFg).frame(width: 19, height: 19).background(
+                                    Color.btnStrongBg, in: Circle())
                             } else {
-                                Circle().strokeBorder(Color.faint.opacity(0.55), lineWidth: 1.1).frame(
+                                Circle().strokeBorder(Color.borderInput, lineWidth: 1.1).frame(
                                     width: 19, height: 19)
                             }
                         }.padding(.horizontal, 12)

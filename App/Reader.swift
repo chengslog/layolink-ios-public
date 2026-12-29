@@ -130,16 +130,16 @@ private struct ArticleBody: View {
                             HStack(spacing: 5) {
                                 Mark("pencil22", 14, .action)
                                 Text(row.journalEditTitle).cx(13, .medium).foregroundStyle(Color.action)
-                            }.hitArea(44, 38)
+                            }.hitArea()
                         }.disabled(masked && row.isReportReview).cxID("reader.edit")
                         Spacer(minLength: 0)
                         Button(action: showDelete) {
                             HStack(spacing: 5) {
                                 Mark("trash13", 14, .danger)
                                 Text("删除").cx(13, .medium).foregroundStyle(Color.danger)
-                            }.hitArea(44, 38)
+                            }.hitArea()
                         }.cxID("reader.delete")
-                    }.frame(height: 38).thinLine()
+                    }.frame(minHeight: 44).thinLine()
                     if row.section == .articles { articleMeta }
                     if masked {
                         HStack(spacing: 10) {

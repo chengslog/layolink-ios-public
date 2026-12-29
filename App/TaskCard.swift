@@ -314,20 +314,20 @@ struct TaskCard: View {
             }
         )
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 2) {
+            HStack(alignment: .top, spacing: 0) {
                 Button {
                     draft.item.status = row.done ? "todo" : "done"
                     if draft.existing && draft.item.title.nonempty != nil { save() }
                 } label: {
                     TaskTick(done: row.done).padding(.top, 2)
-                        .frame(width: 35, height: 34, alignment: .top)
+                        .frame(width: TaskCardLayout.titleInset, height: TaskCardLayout.checkTarget, alignment: .top)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(row.done ? "恢复待办" : "标记完成").cxID("task.check")
                 TextField(inputHint: "新建待办事项", text: $draft.item.title, axis: .vertical)
                     .cx(17, .semibold).lineSpacing(3).lineLimit(assistantActions == nil ? 5 : nil)
                     .fixedSize(horizontal:false,vertical:assistantActions != nil).padding(.top, 1)
-                    .frame(minHeight: 28, alignment: .top).focused(focus, equals: .title)
+                    .frame(minHeight: 44, alignment: .top).focused(focus, equals: .title)
                     .submitLabel(.done).onSubmit { if row.title.nonempty != nil { save() } }
                     .onChange(of: draft.item.title) { _, t in
                         if t.hasSuffix("\n") {
@@ -336,12 +336,12 @@ struct TaskCard: View {
                         }
                     }.cxID("task.title").id(TaskField.title)
                 if let assistantActions { assistantActions }
-            }.padding(.leading, 7).padding(.trailing, 16)
+            }.padding(.trailing, 16)
             TextField(inputHint: "备注", text: noteTextBinding, axis: .vertical)
                 .cx(14).foregroundStyle(Color.muted).lineSpacing(4).focused(focus, equals: .notes)
-                .frame(minHeight: 28, alignment: .top)
+                .frame(minHeight: 44, alignment: .top)
                 .padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16)
-                .padding(.top, 12).padding(.bottom, noteContent.images.isEmpty ? 10 : 8)
+                .padding(.top, 2)
                 .cxID("task.notes").id(TaskField.notes)
             if !noteContent.images.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -385,10 +385,11 @@ struct TaskCard: View {
                     if let owner {
                         factChip(icon: "move18", text: owner, tint: .action, background: .surfaceTint) { show(.owner) }
                     }
-                    if let deadline = row.deadline {
+                    if let deadline = TaskDeadline(row.deadline, day: app.day, now: app.now) {
+                        let warn = !row.done && deadline.overdue
                         factChip(
-                            icon: "flag13", text: DayBoundary.display(deadline, clock: true),
-                            tint: .danger, background: .surfaceDanger
+                            icon: "flag13", text: row.done ? DayBoundary.display(row.deadline, clock: true) : deadline.label,
+                            tint: warn ? .danger : .inkSecondary, background: warn ? .surfaceDanger : .surfaceControl
                         ) { show(.deadline) }
                     }
                     if let alarm = row.reminder {
@@ -413,7 +414,7 @@ struct TaskCard: View {
                                 }
                                 .padding(.horizontal, 9).frame(minHeight: 26)
                                 .background(tagColor.opacity(0.11), in: Capsule())
-                                .frame(minHeight: 35).contentShape(Rectangle())
+                                .hitArea()
                             }
                         }
                     }
@@ -425,10 +426,10 @@ struct TaskCard: View {
                             }
                             .padding(.horizontal, 9).frame(minHeight: 26)
                             .background(Color.surfaceTint, in: Capsule())
-                            .frame(minHeight: 35)
+                            .hitArea()
                         }
                     }
-                }.padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16).frame(minHeight: 35)
+                }.padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16).frame(minHeight: 44)
             }
         }
     }
@@ -440,7 +441,7 @@ struct TaskCard: View {
             }
             .padding(.horizontal, 9).frame(minHeight: 26)
             .background(background, in: Capsule())
-            .frame(minHeight: 35).contentShape(Rectangle())
+            .hitArea()
         }
     }
     var details: some View {
@@ -482,6 +483,7 @@ struct TaskCard: View {
                     }.accessibilityLabel((item.done ? "取消完成" : "完成") + item.title)
                         .cxID("check.toggle." + id)
                     TextField(inputHint: "检查列表", text: $item.title).cx(15).strikethrough(item.done)
+                        .frame(minHeight: 44)
                         .foregroundStyle(item.done ? Color.fog : Color.ink)
                         .focused(focus, equals: .check(id)).submitLabel(.next)
                         .onSubmit {
@@ -491,7 +493,7 @@ struct TaskCard: View {
                     Button {
                         if lift == nil && Date().timeIntervalSince(lastDrop) > 0.22 { show(.check(id)) }
                     } label: {
-                        Mark("drag22", 15, picked ? .sky : .fog).hitArea(43)
+                        Mark("drag22", 15, picked ? .sky : .fog).hitArea()
                     }.accessibilityActions {
                         if let i = draft.checks.firstIndex(where: { $0.id == id }) {
                             if i > 0 { Button("上移") { moveCheck(id, by: -1) } }

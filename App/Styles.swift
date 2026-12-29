@@ -569,7 +569,7 @@ extension View {
         toolbarGlass(in: Capsule())
     }
     func hitArea(_ width: CGFloat = 44, _ height: CGFloat = 44) -> some View {
-        frame(minWidth: width, minHeight: height).contentShape(Rectangle())
+        frame(minWidth: max(44, width), minHeight: max(44, height)).contentShape(Rectangle())
     }
     func flexStart() -> some View { frame(maxWidth: .infinity, alignment: .leading) }
     func thinLine(_ top: Bool = false) -> some View {
