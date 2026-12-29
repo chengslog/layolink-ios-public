@@ -993,15 +993,23 @@ final class ChaoXiUITests: XCTestCase {
         if settledFrame(toggle).maxY > app.frame.maxY - 120 { app.swipeUp() }
         XCTAssertLessThan(settledFrame(toggle).maxY, app.frame.maxY - 100)
         tap(app, "switch.隐藏金额")
-        // UISwitch publishes its new accessibility value at the end of the
-        // thumb animation. Wait first, and retry directly on the switch only if
-        // the initial ScrollView tap did not register.
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
-        if XCTWaiter.wait(for: [enabled], timeout: 3) != .completed {
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
-            let retry = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
-            XCTAssertEqual(XCTWaiter.wait(for: [retry], timeout: 5), .completed)
+        // iOS 26 Liquid Glass UISwitch inside a ScrollView occasionally drops a
+        // single synthetic tap. Wait for the thumb animation and retry via a
+        // left-to-right thumb drag or tap until the switch publishes "1".
+        for attempt in 0..<4 {
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+            if XCTWaiter.wait(for: [enabled], timeout: 3) == .completed { break }
+            guard (toggle.value as? String) != "1" else { break }
+            if attempt.isMultiple(of: 2) {
+                let start = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5))
+                let end = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: end)
+            } else {
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
         }
+        let finalState = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [finalState], timeout: 4), .completed)
         XCTAssertEqual(toggle.value as? String, "1")
     }
 
