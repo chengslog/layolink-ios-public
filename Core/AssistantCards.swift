@@ -78,9 +78,13 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     var flowSummary: String? {
         guard kind == .flow else { return nil }
         let source = self["账户"].nonempty ?? "未选账户"
-        let from = (flowIsDebit ? "− " : "+ ") + self["币种"] + " " + (self["金额"].nonempty ?? "—")
+        func amount(_ currency: String, _ value: String) -> String {
+            guard let amount = value.nonempty else { return "待补金额" }
+            return (currency.nonempty ?? "待选币种") + " " + amount
+        }
+        let from = (flowIsDebit ? "− " : "+ ") + amount(self["币种"], self["金额"])
         if ["转账","兑换"].contains(self["类别"]) {
-            let to = "+ " + self["转入币种"] + " " + (self["转入金额"].nonempty ?? "—")
+            let to = "+ " + amount(self["转入币种"], self["转入金额"])
             return source + " " + from + " → " + (destinationAccount.nonempty ?? "未选账户") + " " + to
         }
         return flowDirection + " · " + source + " " + from

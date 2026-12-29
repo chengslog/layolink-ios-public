@@ -1901,6 +1901,12 @@ extension Checker {
             "币种":"CNY","转入币种":"USD","转入金额":"10"], selected:true, reviewed:true)
         try check(fx.destinationAccount == "甲" && fx.flowSummary?.contains("− CNY 72 → 甲 + USD 10") == true,
                   "default conversion account and signed summary")
+        var partialFX = fx
+        partialFX.updateField("转入金额", value:"")
+        try check(partialFX.flowSummary?.contains("甲 + 待补金额") == true, "identify missing FX credit amount")
+        partialFX.updateField("转入金额", value:"10")
+        partialFX.updateField("转入币种", value:"")
+        try check(partialFX.flowSummary?.contains("甲 + 待选币种 10") == true, "identify missing FX credit currency")
         fx.updateField("对方账户", value:"乙")
         fx.updateField("备注", value:"更正说明")
         fx.updateField("账户", value:"丙")

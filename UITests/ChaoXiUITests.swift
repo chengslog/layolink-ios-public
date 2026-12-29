@@ -212,16 +212,46 @@ final class ChaoXiUITests: XCTestCase {
             if discard.waitForExistence(timeout: 1) { discard.tap() }
         }
     }
+    // AX can publish an element as soon as its insertion transition begins.
+    // Geometry must come from one settled layout, including a full spring cycle
+    // and successive stable snapshots. Keep every layout assertion independent.
+    @MainActor private func settledFrame(
+        _ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    ) -> CGRect {
+        let deadline = Date().addingTimeInterval(5)
+        var previous = CGRect.null
+        var stable = 0
+        repeat {
+            Thread.sleep(forTimeInterval: 0.17)
+            let frame = control.frame
+            if !previous.isNull && !frame.isEmpty &&
+                abs(frame.minX - previous.minX) < 0.15 && abs(frame.minY - previous.minY) < 0.15 &&
+                abs(frame.maxX - previous.maxX) < 0.15 && abs(frame.maxY - previous.maxY) < 0.15 {
+                stable += 1
+                if stable == 2 { return frame }
+            } else {
+                stable = 0
+            }
+            previous = frame
+        } while Date() < deadline
+        XCTFail("Geometry did not settle for \(control.identifier) at \(previous)", file: file, line: line)
+        return previous
+    }
     @MainActor private func outside(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.19)).tap()
     }
     @MainActor private func dismissCard(_ app: XCUIApplication) {
         let card = find(app, "task.card")
-        // The area above the card stays available even while the keyboard covers the bottom.
+        // task.card is the body. A new task has a separate pinned header
+        // above it. Tap the page gutter so we never hit that header or the keyboard.
+        let frame = settledFrame(card)
+        let bounds = app.frame
         let point = app.coordinate(withNormalizedOffset: .zero)
-        let y = card.frame.minY - app.frame.minY - 18
+        let x = (frame.minX - bounds.minX) / 2
+        let y = frame.minY - bounds.minY - 18
+        XCTAssertGreaterThan(x, 2)
         XCTAssertGreaterThan(y, 48)
-        point.withOffset(CGVector(dx: app.frame.width * 0.42, dy: y)).tap()
+        point.withOffset(CGVector(dx: x, dy: y)).tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 4), .completed)
     }
@@ -295,7 +325,7 @@ final class ChaoXiUITests: XCTestCase {
             tap(app, "settings.外观与主题")
             for id in ["soft_monolith", "air_glass", "soft_monolith"] {
                 let option = find(app, "theme." + id)
-                let before = option.frame
+                let before = settledFrame(option)
                 XCTAssertGreaterThanOrEqual(before.height, 44)
                 XCTAssertLessThanOrEqual(before.maxX, app.frame.maxX)
                 tap(app, "theme." + id)
@@ -504,7 +534,7 @@ final class ChaoXiUITests: XCTestCase {
             let tab = find(app, id)
             let rect = tab.frame
             XCTAssertTrue(tab.isHittable)
-            XCTAssertEqual(tab.isSelected, id == selected)
+            XCTAssertEqual(tab.isSelected, id == selected, "Tab \(id), expected selection \(selected)")
             XCTAssertGreaterThanOrEqual(rect.width, 44)
             XCTAssertGreaterThanOrEqual(rect.height, 44)
             XCTAssertEqual(rect.midY, plus.midY, accuracy: 5)
@@ -602,7 +632,7 @@ final class ChaoXiUITests: XCTestCase {
     }
 
     @MainActor private func verifyInlineTitle(_ app: XCUIApplication) {
-        let card = find(app, "task.card").frame
+        let card = settledFrame(find(app, "task.card"))
         let title = find(app, "task.title").frame
         let check = find(app, "task.check").frame
         XCTAssertFalse(app.descendants(matching: .any)["task.cancel"].exists)
@@ -898,6 +928,10 @@ final class ChaoXiUITests: XCTestCase {
         if toggle.frame.maxY > app.frame.maxY - 120 { app.swipeUp() }
         XCTAssertLessThan(toggle.frame.maxY, app.frame.maxY - 100)
         tap(app, "switch.隐藏金额")
+        // UISwitch publishes its new accessibility value at the end of the
+        // thumb animation. Do not repeat the tap if the value is still pending.
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
         XCTAssertEqual(toggle.value as? String, "1")
     }
 
@@ -956,6 +990,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app, "settings")
         enableFigurePrivacy(app)
+        layoutEvidence("settings-amounts")
         tap(app, "back")
         tap(app, "tab.journal")
         XCTAssertEqual(find(app, "period.value").label, "¥ ••••••")
@@ -1106,6 +1141,8 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(lhs.0,rhs.0,accuracy:4)
         XCTAssertTrue((44...52).contains(lhs.0) && (44...52).contains(rhs.0))
         tap(app,"add")
+        _ = find(app, "task.cancel")
+        layoutEvidence("add-task")
         dismissCard(app)
         tap(app,"assistant.open")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
@@ -1981,9 +2018,12 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(tail.isHittable)
         let tailY = tail.frame.midY
         tail.tap()
-        let tailCard = find(app, "task.card")
-        XCTAssertGreaterThanOrEqual(tailCard.frame.minY, titleRect.maxY)
-        XCTAssertLessThan(tailCard.frame.maxY, find(app, "selection.move").frame.minY)
+        let tailCard = settledFrame(find(app, "task.card"))
+        let move = find(app, "selection.move").frame
+        layoutEvidence("project-edit")
+        print("D49 TAIL \(tailCard) MOVE \(move)")
+        XCTAssertGreaterThanOrEqual(tailCard.minY, titleRect.maxY)
+        XCTAssertLessThan(tailCard.maxY, move.minY)
         dismissCard(app)
         XCTAssertEqual(find(app, "task.todo-15").frame.midY, tailY, accuracy: 2)
     }

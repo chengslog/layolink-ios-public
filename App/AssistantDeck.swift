@@ -1102,7 +1102,7 @@ private struct StudioRow: View {
             }
         }
         if key == "标题" && card.kind == .article { return "可以留空" }
-        if key == "对方账户" && card["类别"] == "兑换" { return card["账户"].nonempty.map { "同户 · " + $0 } ?? "默认同户" }
+        if key == "对方账户" && card["类别"] == "兑换" { return "默认同户" }
         if key == "提醒" { return "yyyy-MM-dd HH:mm" }
         return choicesPrompt(key)
     }

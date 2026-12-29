@@ -902,8 +902,14 @@ struct HomeFeed<Content: View>: View {
             let layout = PageSpacing.HomeHeading(viewport: size, largeText: typeSize.isAccessibilitySize)
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
+                // A narrow embedded column can already be beyond the window's
+                // layout margins. In that case UIKit gives its large title no
+                // leading inset. Keep the feed on its own page margins.
+                let inset = size.width <= 360 && proxy.frame(in: .global).minX >= 12
+                    ? PageSpacing.sideMargin(width: size.width) : 0
                 NavigationStack {
                     feed(size, layout: layout, customHeader: false)
+                        .ignoresSafeArea(.container, edges: inset > 0 ? .horizontal : [])
                         .onScrollGeometryChange(for: CGFloat.self) { position in
                             min(56, max(0, position.contentOffset.y + position.contentInsets.top))
                         } action: { _, value in
@@ -919,6 +925,7 @@ struct HomeFeed<Content: View>: View {
                         // Leave title placement and its collapse entirely to UINavigationBar.
                         .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
                 }
+                .safeAreaPadding(.horizontal, inset)
                 .overlay(alignment: .top) {
                     HomeChrome(travel: $titleTravel, compact: compact, layout: layout)
                 }

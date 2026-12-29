@@ -251,6 +251,7 @@ struct ActionDock: View {
                 } label: {
                     VStack(spacing: 2) {
                         Image(systemName: tab.symbol)
+                            .accessibilityHidden(true)
                             .font(.system(size: 16, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? activeFg : idleFg)
                         Text(tab.rawValue)
@@ -279,7 +280,11 @@ struct ActionDock: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityShowsLargeContentViewer { Label(tab.rawValue, systemImage: tab.symbol) }
+                // The decorative checkmark.circle in the Tasks tab must not
+                // announce a selection when a different tab is active.
+                .accessibilityLabel(tab.rawValue)
                 .cxID("tab." + tab.testID)
+                .accessibilityRemoveTraits(selected ? [] : .isSelected)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

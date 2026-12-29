@@ -219,7 +219,7 @@ if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testStableNavigation49 testPrivateFigures49 testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testArchiveNavigation49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testStableNavigation49 testPrivateFigures49 testHomeShortcutsClearFixedDock testFloatingNavigationAndDetailAdd testAppearanceSelectionAndRelaunch testSPrivateTradeAndFundsAreSeparate testDProjectCardPreservesHeaderAndNote testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testArchiveNavigation49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

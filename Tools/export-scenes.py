@@ -45,7 +45,7 @@ def export(directory):
     out = base / "cards"
     expected = {"settings","settings-brand","appearance","journal-locked","ledger","ledger-320","ledger-reviewed","ledger-320-reviewed"}
     expected.update(f"{page}-{kind}" for page in ("today","tasks","journal") for kind in ("rest","scroll"))
-    expected.add("mixed-review")
+    expected.update({"mixed-review", "settings-amounts", "project-edit", "add-task"})
     expected.update({"route-logbook", "route-today", "route-project", "route-archive"})
     expected.update(f"sync-{page}-{kind}" for page in ("today","tasks","journal") for kind in ("normal","large"))
     found = set()

@@ -61,38 +61,59 @@ struct InvestmentOverview: View {
         }.accessibilityElement(children: .contain).cxID(home ? "today.investment" : "market.chart")
     }
 
-    private func title(_ series: PeriodSeries?) -> String {
-        let prefix = home ? "投资手记 · " : ""
+    private func periodTitle(_ series: PeriodSeries?) -> String {
         if window == .day { return app.isPreview ? window.title : "单日参考盈亏" }
-        if series?.amount != nil { return prefix + window.rawValue + "收益（人民币）" }
-        if app.isLocked { return prefix + window.rawValue + "收益" }
-        return prefix + (app.isPreview ? window.title : (series?.title(window) ?? window.title))
+        if series?.amount != nil { return window.rawValue + "收益（人民币）" }
+        if app.isLocked { return window.rawValue + "收益" }
+        return app.isPreview ? window.title : (series?.title(window) ?? window.title)
     }
 
     private func heading(_ series: PeriodSeries?) -> some View {
-        HStack(spacing: 6) {
-            Text(title(series)).cx(12).foregroundStyle(ink.secondary)
-                .fixedSize(horizontal: false, vertical: true).cxID(home ? "today.period" : "period.title")
-            Spacer(minLength: 2)
-            let action = app.isLocked ? (privatePage ? "验证身份" : "显示金额") : "隐藏金额"
-            Button {
-                app.toggleAmountVisibility()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: app.isLocked ? "eye.slash" : "eye")
-                        .font(.system(size: 12, weight: .regular))
-                        .symbolEffect(.bounce, options: .nonRepeating, value: reduced ? false : app.isLocked)
-                    Text(action).cx(11, .medium)
-                }.foregroundStyle(ink.secondary)
-                    .padding(.horizontal, 9).frame(minHeight: 26)
-                    .background(ink.control, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+        let period = periodTitle(series)
+        let name = (home ? "投资手记 · " : "") + period
+        let label = Text(name).cx(12).foregroundStyle(ink.secondary)
+            .cxID(home ? "today.period" : "period.title")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                label.fixedSize()
+                Spacer(minLength: 2)
+                amountVisibility
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel(action)
-            .accessibilityValue(app.isLocked ? "已隐藏" : "可见")
-            .accessibilityHint(app.isLocked ? "临时显示，离开应用后重新隐藏" : "隐藏收益、曲线与报告转存的复盘")
-            .cxID(home ? "today.privacy" : "portfolio.privacy")
+            VStack(alignment: .leading, spacing: 2) {
+                if home {
+                    HStack(spacing: 6) {
+                        Text("投资手记").cx(12).foregroundStyle(ink.secondary).cxID("today.period")
+                        Spacer(minLength: 2)
+                        amountVisibility
+                    }
+                    Text(period).cx(12).foregroundStyle(ink.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    label.fixedSize(horizontal: false, vertical: true)
+                    amountVisibility
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.top, -6)
+    }
+
+    private var amountVisibility: some View {
+        let action = app.isLocked ? (privatePage ? "验证身份" : "显示金额") : "隐藏金额"
+        return Button {
+            app.toggleAmountVisibility()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: app.isLocked ? "eye.slash" : "eye")
+                    .font(.system(size: 12, weight: .regular))
+                    .symbolEffect(.bounce, options: .nonRepeating, value: reduced ? false : app.isLocked)
+                Text(action).cx(11, .medium)
+            }.foregroundStyle(ink.secondary)
+                .padding(.horizontal, 9).frame(minHeight: 26)
+                .background(ink.control, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(action)
+        .accessibilityValue(app.isLocked ? "已隐藏" : "可见")
+        .accessibilityHint(app.isLocked ? "临时显示，离开应用后重新隐藏" : "隐藏收益、曲线与报告转存的复盘")
+        .cxID(home ? "today.privacy" : "portfolio.privacy")
     }
 
     private var windows: some View {

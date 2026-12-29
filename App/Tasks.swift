@@ -379,7 +379,7 @@ struct TaskDirectoryView: View {
                     StatusTag(text: "逾期 \(overdue) 项", tint: .danger, background: .surfaceDanger)
                 }
             }.cx(12).financialDigits().padding(.top, 9)
-        }.cxID("tasks.hero")
+        }.accessibilityElement(children: .contain).cxID("tasks.hero")
     }
 
     private func directory(_ kind: Directory) -> some View {
