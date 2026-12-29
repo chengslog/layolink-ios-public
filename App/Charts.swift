@@ -215,7 +215,72 @@ struct TrendPlot: View {
         }
     }
 }
+// All primary amounts and prices share the same scale and currency treatment.
+struct HeroNumber: View {
+    @Environment(\.cxLargerText) private var large
+    @Environment(\.cxSmallerText) private var small
+    @ScaledMetric(relativeTo: .body) private var heroPoints: CGFloat = 30
+    let label: String
+
+    init(_ label: String) { self.label = label }
+
+    var body: some View {
+        let size = heroPoints * (large ? 1.10 : small ? 0.93 : 1)
+        Text(formattedAmount(label, size: size))
+            .font(.system(size: size, weight: .light)).tracking(-size * 0.03)
+            .financialDigits().fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(label)
+    }
+
+    private func formattedAmount(_ label: String, size: CGFloat) -> AttributedString {
+        var text = AttributedString(label)
+        if let currency = text.range(of: "¥") {
+            text[currency].font = Font.system(size: max(11, size * 0.62), weight: .light)
+        }
+        return text
+    }
+}
+
+// Keep the value together when the amount and its label no longer fit side by side.
+struct FinancialRow<Leading: View, Value: View>: View {
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var value: () -> Value
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                leading().fixedSize()
+                Spacer(minLength: 0)
+                value().fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                leading().fixedSize(horizontal: false, vertical: true)
+                value().fixedSize(horizontal: false, vertical: true)
+            }.flexStart().padding(.vertical, 5)
+        }
+    }
+}
+
+private enum StackedStatsKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var stackedStats: Bool {
+        get { self[StackedStatsKey.self] }
+        set { self[StackedStatsKey.self] = newValue }
+    }
+}
+
+struct StatGrid<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 8) { content() }
+            VStack(alignment: .leading, spacing: 8) { content() }
+                .environment(\.stackedStats, true)
+        }
+    }
+}
+
 struct StatNumber: View {
+    @Environment(\.stackedStats) private var stacked
     let title: String
     let text: String
     var tint: Color
@@ -227,11 +292,16 @@ struct StatNumber: View {
         self.align = align
     }
     var body: some View {
-        VStack(alignment: align, spacing: 5) {
-            Text(title).cx(12).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.7)
-            Text(text).cx(15, .semibold).monospacedDigit().foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.58)
-        }.frame(
-            maxWidth: .infinity,
-            alignment: align == .trailing ? .trailing : align == .center ? .center : .leading)
+        let caption = Text(title).cx(12).foregroundStyle(Color.muted)
+        let value = Text(text).cx(15, .semibold).financialDigits().foregroundStyle(tint)
+        if stacked {
+            FinancialRow { caption } value: { value }
+        } else {
+            VStack(alignment: align, spacing: 5) {
+                caption.fixedSize()
+                value.fixedSize()
+            }.frame(maxWidth: .infinity,
+                    alignment: align == .trailing ? .trailing : align == .center ? .center : .leading)
+        }
     }
 }

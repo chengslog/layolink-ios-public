@@ -459,14 +459,34 @@ private struct ChromeGlass<S: Shape>: ViewModifier {
     }
 }
 
+private enum ChromeNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var cxChromeNamespace: Namespace.ID? {
+        get { self[ChromeNamespaceKey.self] }
+        set { self[ChromeNamespaceKey.self] = newValue }
+    }
+}
+
+// The root owns the transition group, including controls that outlive ActionDock.
+// Text and cards are not glass surfaces. Only controls opt in to the material.
+struct FloatingChrome: ViewModifier {
+    @Namespace private var namespace
+    func body(content: Content) -> some View {
+        DockGlassGroup { content.environment(\.cxChromeNamespace, namespace) }
+    }
+}
+
 private struct ChromeIdentity: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.cxReduceTransparency) private var opaque
+    @Environment(\.cxChromeNamespace) private var namespace
     let id: String
-    let namespace: Namespace.ID
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *), !opaque, !still {
+        if #available(iOS 26.0, *), !opaque, !still, let namespace {
             content.glassEffectID(id, in: namespace)
         } else { content }
         #else
@@ -476,8 +496,8 @@ private struct ChromeIdentity: ViewModifier {
 }
 
 extension View {
-    func chromeIdentity(_ id: String, in namespace: Namespace.ID) -> some View {
-        modifier(ChromeIdentity(id: id, namespace: namespace))
+    func chromeIdentity(_ id: String) -> some View {
+        modifier(ChromeIdentity(id: id))
     }
     func toolbarGlass<S: Shape>(in shape: S, clear: Bool = false) -> some View {
         modifier(ChromeGlass(shape: shape, clear: clear))

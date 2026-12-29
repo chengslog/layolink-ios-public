@@ -258,6 +258,7 @@ struct RootView: View {
                     .ignoresSafeArea().zIndex(50)
                 }
             }
+            .modifier(FloatingChrome())
             .frame(width: g.size.width, height: height, alignment: .bottom)
             .environment(\.cxBottom, dock.editorBottom)
             .environment(\.cxPageMargin, PageSpacing.sideMargin(width: g.size.width))
@@ -275,6 +276,8 @@ struct RootView: View {
             }
             .sensoryFeedback(.error, trigger: app.message) { _, next in next != nil }
             .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: app.showMenu)
+            .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: app.isSelecting)
+            .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: app.assistantOpen)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: app.editor != nil)
             .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.microTap, value: app.toast != nil)
             .tint(Color.sky).foregroundStyle(Color.ink)

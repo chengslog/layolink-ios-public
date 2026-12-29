@@ -258,7 +258,7 @@ struct StudyPlot: View {
         let points = report.points
         OptionGroup {
             VStack(alignment: .leading, spacing: 11) {
-                HStack(alignment: .top, spacing: 8) {
+                StatGrid {
                     StatNumber("最新值", Figures.digits(report.current) + study.unit)
                         .padding(.horizontal, 9).padding(.vertical, 8)
                         .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
@@ -299,7 +299,7 @@ struct StudyPlot: View {
                         let a = points[min(start, end)]
                         let b = points[max(start, end)]
                         Text(a.date + " — " + b.date).cx(12.5, .semibold).foregroundStyle(Color.ink)
-                        HStack {
+                        StatGrid {
                             StatNumber("区间起点", Figures.digits(a.value))
                             StatNumber("区间终点", Figures.digits(b.value))
                             StatNumber(
@@ -355,7 +355,7 @@ struct StudyPlot: View {
 
                 SettingsDivider(inset: false)
 
-                HStack {
+                StatGrid {
                     StatNumber("最低", Figures.digits(report.min))
                     StatNumber("均值", Figures.digits(report.average), align: .center)
                     StatNumber("最高", Figures.digits(report.max), align: .trailing)

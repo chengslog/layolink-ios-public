@@ -44,6 +44,9 @@ final class Checker {
         try check(Figures.unitPrice(1234.0123456, "HKD") == "HKD 1,234.012346", "price rounds only past sixth decimal")
         try check(Figures.unitPrice(0.000001, "USD") == "USD 0.000001", "small price is not rounded to zero")
         try check(Figures.price(3.12, minimum: 3) == "3.120" && Figures.price(28.40) == "28.40", "display precision floor")
+        try check(Figures.price(0.003, minimum: 3, signed: true) == "+0.003"
+                  && Figures.price(-0.000005, signed: true) == "−0.000005", "small market changes retain sign and precision")
+        try check(Figures.price(-0.0000001, minimum: 3, signed: true) == "0.000", "no sign on a rounded zero tick")
         try check(Figures.unitPrice(nil) == "—" && Figures.percent(nil) == "—" && Figures.cash(.nan) == "—", "missing figures")
         try check(Figures.percent(-1.2) == "−1.20%" && Figures.percent(1.2) == "+1.20%", "market changes have explicit signs")
         try check(Figures.cash(-12, signed: true) == "−¥ 12.00" && Figures.cash(12, signed: true) == "+¥ 12.00", "cash sign precedes currency")

@@ -1787,11 +1787,12 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testTaskPageRoundTrips() {
         let app = boot()
         tap(app,"tab.tasks")
-        for id in ["list.logbook","list.today","folder.project.project-0"] {
-            for _ in 0..<2 {
+        for (id, page) in [("list.logbook", "logbook"), ("list.today", "today"), ("folder.project.project-0", "project")] {
+            for repetition in 0..<2 {
                 let before = find(app,id).frame
                 tap(app,id)
                 _ = find(app,"back")
+                if repetition == 0 { layoutEvidence("route-" + page) }
                 let start = app.coordinate(withNormalizedOffset:CGVector(dx:0.04,dy:0.46))
                 start.press(forDuration:0.04,thenDragTo:start.withOffset(CGVector(dx:26,dy:1)),withVelocity:.slow,thenHoldForDuration:0.3)
                 XCTAssertTrue(find(app,"back").isHittable)

@@ -505,7 +505,7 @@ struct QuoteEditor: View {
                         VStack(alignment: .leading, spacing: 14) {
                             if let pending {
                                 OptionGroup("核对本次导入", badge: pending.asOf, footer: "核对标的、币种与日期后才会更新本机。") {
-                                    HStack(spacing: 8) {
+                                    StatGrid {
                                         StatNumber("行情", "\(pending.market.count) 项", align: .center)
                                             .padding(.vertical, 10)
                                             .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))

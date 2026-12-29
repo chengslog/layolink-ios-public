@@ -54,8 +54,7 @@ struct FundsView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("总资产 · CNY").cx(12, .medium).foregroundStyle(Color.muted).padding(.top, 2)
-                Text(Figures.cash(state.equity)).cx(31, .bold).tracking(-0.7).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.49)
+                HeroNumber(Figures.cash(state.equity))
                     .padding(.top, 2).padding(.bottom, 14).cxID("funds.total")
                 ledger("专款预留", Figures.cash(state.reserve)).thinLine()
                 ledger("投资现金", Figures.cash(state.cash)).thinLine()
@@ -107,18 +106,18 @@ struct FundsView: View {
                     let position = row.1
                     let detail = history == 1 ? "已实现盈亏" : Figures.units(position.quantity) + (stock.isETF ? " 份" : " 股")
                     let gain = history == 1 ? position.realizedCNY : position.floatingCNY
-                    HStack(spacing: 10) {
+                    FinancialRow {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(stock.visibleName ?? "已隐藏标的").cx(14, .semibold).foregroundStyle(Color.deep).lineLimit(1)
-                            Text(detail).cx(12).monospacedDigit().foregroundStyle(Color.muted).lineLimit(1)
-                        }.flexStart()
+                            Text(stock.visibleName ?? "已隐藏标的").cx(14, .semibold).foregroundStyle(Color.deep)
+                            Text(detail).cx(12).financialDigits().foregroundStyle(Color.muted)
+                        }
+                    } value: {
                         if position.pending > 0 {
                             StatusTag(text: "待结算", tint: .warn, background: .surfaceWarn)
                         } else {
                             Text(Figures.cash(gain, signed: true))
-                                .cx(15, .semibold).monospacedDigit()
+                                .cx(15, .semibold).financialDigits()
                                 .foregroundStyle(Color.market(gain))
-                                .lineLimit(1).minimumScaleFactor(0.58)
                         }
                     }.padding(.vertical, 10).frame(minHeight: 54).overlay(alignment: .top) {
                         if n > 0 { Rectangle().fill(Color.hair).frame(height: 0.5) }
@@ -181,10 +180,10 @@ struct FundsView: View {
         }
     }
     func ledger(_ label: String, _ number: String) -> some View {
-        HStack(spacing: 6) {
-            Text(label).cx(13).foregroundStyle(Color.muted).lineLimit(2)
-            Spacer(minLength: 1)
-            Text(number).cx(15).monospacedDigit().lineLimit(1).minimumScaleFactor(0.56).layoutPriority(1)
+        FinancialRow {
+            Text(label).cx(13).foregroundStyle(Color.muted)
+        } value: {
+            Text(number).cx(15).financialDigits()
         }.frame(minHeight: 41)
     }
 }

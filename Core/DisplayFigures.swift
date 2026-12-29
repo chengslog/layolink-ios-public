@@ -11,9 +11,9 @@ enum Figures {
         guard amount.contains(where: { $0 >= "1" && $0 <= "9" }) else { return amount }
         return (value < 0 ? "−" : signed ? "+" : "") + amount
     }
-    static func price(_ value: Double?, minimum: Int = 2) -> String {
+    static func price(_ value: Double?, minimum: Int = 2, signed: Bool = false) -> String {
         guard let value, value.isFinite else { return "—" }
-        var text = digits(value, 6)
+        var text = digits(value, 6, signed: signed)
         while text.last == "0", (text.split(separator: ".").last?.count ?? 0) > minimum {
             text.removeLast()
         }

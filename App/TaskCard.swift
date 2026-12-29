@@ -137,8 +137,11 @@ extension TaskPage {
                 if app.taskDraftChanged { confirmTaskDiscard = true } else { closeTaskCard(cancel: true) }
             }.cx(14).foregroundStyle(Color.action)
                 .hitArea().cxID("task.cancel")
-            Button("完成") { closeTaskCard() }.cx(14, .semibold).foregroundStyle(Color.action)
-                .hitArea().frame(maxWidth: .infinity, alignment: .trailing).cxID("task.submit")
+            Button { closeTaskCard() } label: {
+                Text("完成").cx(14, .semibold, capped: true).foregroundStyle(Color.action)
+                    .frame(minWidth: 56, minHeight: 34)
+                    .toolbarGlass(in: Capsule()).chromeIdentity("fabOrb").hitArea(56)
+            }.frame(maxWidth: .infinity, alignment: .trailing).cxID("task.submit")
         }.padding(.horizontal, 10).frame(height: TaskCardLayout.toolbar)
     }
 
@@ -218,7 +221,9 @@ extension TaskPage {
             IconTap("more", "更多操作", size: 19, color: .action) { panel = bulk ? .bulkMore : .more }.cxID(
                 "selection.more")
         }.disabled(!allowed).opacity(allowed ? 1 : 0.42)
-            .padding(.horizontal, 9).padding(.vertical, 2).glassBar().padding(.bottom, inline ? 4 : bottom + 4)
+            .padding(.horizontal, 9).padding(.vertical, 2).glassBar()
+            .chromeIdentity(bulk ? "bottomChrome" : "editControls")
+            .padding(.bottom, inline ? 4 : bottom + 4)
             .opacity(panel != nil && panel != .more && panel != .bulkMore ? 0 : 1)
             .frame(maxWidth: .infinity)
     }

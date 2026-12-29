@@ -100,6 +100,23 @@ struct CompanyView: View {
         }.accessibilityElement(children: .contain).cxID("company.list." + section.key)
     }
 }
+private struct QuoteChange: View {
+    let change: Double
+    let rate: Double?
+    var precision = 2
+
+    var body: some View {
+        let amount = Text(Figures.price(change, minimum: precision, signed: true))
+            .cx(13).financialDigits().foregroundStyle(Color.market(change))
+        let percent = Text(Figures.percent(rate)).cx(16, .semibold)
+            .financialDigits().foregroundStyle(Color.market(rate))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) { amount.fixedSize(); percent.fixedSize() }
+            VStack(alignment: .leading, spacing: 4) { amount; percent }
+        }
+    }
+}
+
 struct QuoteCard: View {
     @Environment(AppStore.self) var app
     let company: Company
@@ -119,17 +136,16 @@ struct QuoteCard: View {
                     Text("暂无行情").cx(12).foregroundStyle(Color.fog)
                 }
             }.frame(minHeight: 24)
-            HStack(alignment: .lastTextBaseline, spacing: 7) {
-                Text(Figures.digits(quote?.last)).cx(35, .bold).tracking(-0.8).monospacedDigit().lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                Spacer(minLength: 3)
-                if !app.prefs.hideChanges, let quote {
-                    Text(Figures.digits(quote.change, signed: true)).cx(13).monospacedDigit().foregroundStyle(
-                        Color.market(quote.change))
-                    Text(Figures.percent(quote.percent)).cx(16, .semibold).monospacedDigit().foregroundStyle(
-                        Color.market(quote.percent))
-                }
-            }.frame(minHeight: 43).padding(.top, 5)
+            if let quote, !app.prefs.hideChanges {
+                FinancialRow {
+                    HeroNumber(Figures.price(quote.last, minimum: company.isETF ? 3 : 2))
+                } value: {
+                    QuoteChange(change: quote.change, rate: quote.percent, precision: company.isETF ? 3 : 2)
+                }.frame(minHeight: 43).padding(.top, 5)
+            } else {
+                HeroNumber(Figures.price(quote?.last, minimum: company.isETF ? 3 : 2))
+                    .flexStart().frame(minHeight: 43).padding(.top, 5)
+            }
             if let quote, quote.curve.count > 1 {
                 TrendPlot(
                     values: quote.curve, tint: Color.chartTrend(quote.change), ticks: Figures.ticks(ending: quote.asOf)
@@ -138,7 +154,7 @@ struct QuoteCard: View {
             } else {
                 NoRows(title: "暂无价格走势").frame(height: 104)
             }
-            HStack(spacing: 6) {
+            StatGrid {
                 let unit = company.isETF ? " 份" : " 股"
                 StatNumber("持有数量", app.figure(Figures.units(position?.quantity) + unit))
                 StatNumber("持仓市值", app.figure(Figures.cash(position?.marketValue, company.currency)))
@@ -212,15 +228,11 @@ struct IndexCard: View {
                     Spacer(minLength: 2)
                     Text(demo ? "近一月 · 示例" : Figures.date(quote.asOf)).cx(12).foregroundStyle(Color.muted)
                 }.frame(minHeight: 20)
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(Figures.digits(index.value)).cx(36, .bold).tracking(-0.8).monospacedDigit().lineLimit(1)
-                        .minimumScaleFactor(0.64)
-                    Spacer(minLength: 2)
+                FinancialRow {
+                    HeroNumber(Figures.digits(index.value))
+                } value: {
                     if !app.prefs.hideChanges {
-                        Text(Figures.digits(index.change, signed: true)).cx(13).monospacedDigit().foregroundStyle(
-                            Color.market(index.change))
-                        Text(Figures.percent(base > 0 ? index.change / base * 100 : nil)).cx(16, .semibold)
-                            .monospacedDigit().foregroundStyle(Color.market(index.change))
+                        QuoteChange(change: index.change, rate: base > 0 ? index.change / base * 100 : nil)
                     }
                 }.frame(minHeight: 43).padding(.top, 5)
                 if points.count > 1 {
@@ -306,7 +318,7 @@ struct IndexCard: View {
         return VStack(spacing: 8) {
             TrendPlot(values: report.points.map(\.value), tint: .chartFlat, dashed: false, bands: report.bands).frame(
                 height: 154)
-            HStack {
+            StatGrid {
                 StatNumber("最新", Figures.digits(report.current))
                 StatNumber("均值", Figures.digits(report.average))
                 StatNumber("历史分位", report.percentile.map { Figures.digits($0, 1) + "%" } ?? "—", align: .trailing)
@@ -397,16 +409,13 @@ struct RecordCard: View {
                 Text(row.displayDate).cx(12).monospacedDigit().foregroundStyle(Color.muted)
                 Mark("ChevronRight", CXIcon.chevron, .faint)
             }.frame(minHeight: 24)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(app.figure(Figures.cash(value?.gross, currency))).cx(23, .bold).tracking(-0.4).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.56)
-                Spacer(minLength: 0)
-                Text(
-                    app.figure(
-                        Figures.units(row.quantity) + unit + " × "
-                            + (row.price.map { Figures.price($0) } ?? "—"))
-                ).cx(14).monospacedDigit()
-                    .foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.66)
+            FinancialRow {
+                Text(app.figure(Figures.cash(value?.gross, currency)))
+                    .cx(22).tracking(-0.44).financialDigits()
+            } value: {
+                Text(app.figure(Figures.units(row.quantity) + unit + " × "
+                                + Figures.price(row.price, minimum: stock?.isETF == true ? 3 : 2)))
+                    .cx(14).financialDigits().foregroundStyle(Color.muted)
             }.frame(minHeight: 34)
             if !app.isLocked, let text = row.body?.nonempty ?? row.note?.nonempty {
                 Text(text).cx(14).lineSpacing(4).foregroundStyle(Color.muted).lineLimit(2).flexStart()

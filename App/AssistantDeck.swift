@@ -458,7 +458,7 @@ struct AssistantDeck: View {
                     } message: { Text(draft.confirmationText) }
             } else {
                 HStack {
-                    Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.green)
+                    Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.success)
                     if current, let entry, saved?.entries.count == 1, cards.isEmpty, !entry.kind.taskAction, entry.kind != .removeTrade {
                         Button { reediting = entry } label: {
                             VStack(alignment:.leading,spacing:4) {
@@ -726,6 +726,7 @@ struct AssistantDeck: View {
             }
         }.buttonStyle(.plain).padding(.horizontal, 12)
             .toolbarGlass(in: RoundedRectangle(cornerRadius: CXRadius.card, style: .continuous))
+            .chromeIdentity("bottomChrome")
     }
     @ViewBuilder private var deck: some View {
         if !app.priorCards.isEmpty {
@@ -852,9 +853,9 @@ private struct StudioRow: View {
     private var tone: Color {
         switch card.kind {
         case .area: return Color(tag: LayoTagSwatch.named(card["颜色"])?.lightHex)
-        case .review: return Color(red:0.55,green:0.42,blue:0.78)
-        case .idea: return .orange
-        default: return card.kind.financial || card.securityCard ? .auxiliary : .action
+        case .review: return .inkSecondary
+        case .idea: return .warn
+        default: return .auxiliary
         }
     }
     private var symbol: String {

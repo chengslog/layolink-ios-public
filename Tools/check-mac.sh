@@ -197,9 +197,12 @@ screens=("today","tasks","journal","settings","appearance","assistant","assistan
 cases=[(page,preset,style,[]) for preset in ("air_glass","soft_monolith") for style in ("light","dark") for page in screens]
 cases.extend((page,"air_glass","light",["-CompactFixture"]) for page in screens)
 cases.extend((page,"soft_monolith","light",["-OpaqueFixture","-LeftFixture"]) for page in ("today","journal","tasks"))
+cases.extend((page,"air_glass","light",[]) for page in ("funds","company","trade-detail","new-entry","selection"))
+large=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
+cases.extend((page,"air_glass","light",large) for page in ("today","tasks","journal","settings","appearance","funds","company","trade-detail"))
 for page,preset,style,options in cases:
     store=str(uuid.uuid4()).upper()
-    label="-".join([page,preset,style])+("-320" if "-CompactFixture" in options else "-opaque-left" if options else "")
+    label="-".join([page,preset,style])+("-320-large" if options==large else "-320" if "-CompactFixture" in options else "-opaque-left" if options else "")
     args=["-ChaoXiScreens","-TestStorage",store,"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN",
           "-test.assistant."+store,"浅色" if style=="light" else "深色","-test.theme."+store,preset,"-Scene49",page]+options
     sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
@@ -216,7 +219,7 @@ if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testStableNavigation49 testPrivateFigures49 testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testStableNavigation49 testPrivateFigures49 testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

@@ -22,6 +22,7 @@ struct DockGlassGroup<Content: View>: View {
 
 private struct ComposerGlass: ViewModifier {
     @Environment(\.cxReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -31,7 +32,7 @@ private struct ComposerGlass: ViewModifier {
             } else {
                 #if compiler(>=6.2)
                 if #available(iOS 26.0, *) {
-                    content.glassEffect(.regular.interactive(), in: shape)
+                    content.glassEffect(.regular.interactive(!still), in: shape)
                 } else {
                     content.background(.ultraThinMaterial, in: shape)
                 }
@@ -66,6 +67,7 @@ struct ActionDock: View {
     @State private var tracking = false
     @State private var ignoreUntilLift = false
     @State private var moved = false
+    @State private var cancelledShift: CGSize = .zero
     @Environment(\.scenePhase) private var scene
     @State private var recording = false
     @State private var continuous = false
@@ -122,37 +124,35 @@ struct ActionDock: View {
                     .padding(.horizontal, -sideInset)
             } else {
                 // Zero-shrink stable floating Liquid Glass 3-Tab capsule + solid sparkles AI orb + prominent + orb.
-                DockGlassGroup {
-                    HStack(spacing: DockLayout.orbSpacing) {
-                        if left {
-                            orbPair
-                        }
-                        if app.drag?.source == .insert {
-                            HStack(spacing: 5) {
-                                Mark("bag", 17)
-                                Text("收件箱").cx(13.5, .semibold, capped: true).foregroundStyle(Color.action)
-                            }
-                            .padding(.horizontal, 15)
-                            .frame(height: orbDiameter)
-                            .glassBar()
-                            .targetFrame("inboxDrop")
-                            .frame(maxWidth: .infinity, alignment: left ? .trailing : .leading)
-                        } else if !app.assistantReservesSpace && app.isRoot {
-                            threeTabGlassCapsule
-                                .opacity(app.showMenu ? 0.55 : 1)
-                                .allowsHitTesting(!app.showMenu)
-                                .accessibilityHidden(app.showMenu)
-                                .transition(.opacity)
-                        } else {
-                            Spacer(minLength: 0)
-                        }
-                        if !left {
-                            orbPair
-                        }
+                HStack(spacing: DockLayout.orbSpacing) {
+                    if left {
+                        orbPair
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: app.isRoot ? dock.homeHeight : orbDiameter, alignment: .center)
+                    if app.drag?.source == .insert {
+                        HStack(spacing: 5) {
+                            Mark("bag", 17)
+                            Text("收件箱").cx(13.5, .semibold, capped: true).foregroundStyle(Color.action)
+                        }
+                        .padding(.horizontal, 15)
+                        .frame(height: orbDiameter)
+                        .glassBar()
+                        .targetFrame("inboxDrop")
+                        .frame(maxWidth: .infinity, alignment: left ? .trailing : .leading)
+                    } else if !app.assistantReservesSpace && app.isRoot {
+                        threeTabGlassCapsule
+                            .opacity(app.showMenu ? 0.55 : 1)
+                            .allowsHitTesting(!app.showMenu)
+                            .accessibilityHidden(app.showMenu)
+                            .transition(.opacity)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if !left {
+                        orbPair
+                    }
                 }
+                .frame(maxWidth: .infinity)
+                .frame(height: app.isRoot ? dock.homeHeight : orbDiameter, alignment: .center)
             }
         }
         .overlay(alignment: .bottom) {
@@ -162,10 +162,13 @@ struct ActionDock: View {
                       systemImage: cancelled ? "xmark.circle" : "mic.fill")
                     .cx(14, .medium).foregroundStyle(cancelled ? Color.danger : Color.ink)
                     .padding(.horizontal, 16).frame(minHeight: 44)
-                    .toolbarGlass(in: Capsule()).padding(.bottom, dock.homeHeight + 13)
+                    .symbolEffect(.pulse, isActive: recording && !cancelled && !reduceMotion)
+                    .toolbarGlass(in: Capsule()).chromeIdentity("fabOrb")
+                    .padding(.bottom, dock.homeHeight + 13)
                     .allowsHitTesting(false).cxID("speech.hold")
             }
         }
+        .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: holdingVoice)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.65), trigger: recording && !continuous) { _, active in active }
         .sensoryFeedback(.warning, trigger: confirmClearHistory) { _, opening in opening }
         .onDisappear {
@@ -255,7 +258,7 @@ struct ActionDock: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background {
                         if selected {
-                            Capsule()
+                            let lens = Capsule()
                                 .fill(lensFill)
                                 .overlay {
                                     if reduceTransparency {
@@ -264,7 +267,8 @@ struct ActionDock: View {
                                         Capsule().stroke(Color.white.opacity(colorScheme == .dark ? 0.34 : 0.92), lineWidth: 0.7)
                                     }
                                 }
-                                .matchedGeometryEffect(id: "selection", in: selectionMotion)
+                            if reduceMotion { lens.transition(.opacity) }
+                            else { lens.matchedGeometryEffect(id: "selection", in: selectionMotion) }
                         }
                     }
                     .contentShape(Capsule())
@@ -278,7 +282,7 @@ struct ActionDock: View {
         .padding(3)
         .frame(maxWidth: .infinity).frame(height: dock.homeHeight)
         .dockGlass(in: Capsule())
-        .chromeIdentity("bottomChrome", in: selectionMotion)
+        .chromeIdentity("bottomChrome")
         .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.tabLens, value: app.tab)
         .sensoryFeedback(.selection, trigger: app.tab)
     }
@@ -290,7 +294,7 @@ struct ActionDock: View {
             .foregroundStyle(Color.starlightAiOrbFg(reduceTransparency: reduceTransparency))
             .frame(width: orbDiameter, height: orbDiameter)
             .dockGlass(in: Circle())
-            .chromeIdentity("aiOrb", in: selectionMotion)
+            .chromeIdentity("aiOrb")
             .contentShape(Circle())
     }
 
@@ -298,9 +302,10 @@ struct ActionDock: View {
         Image(systemName: "plus")
             .font(.system(size: 20, weight: .semibold))
             .foregroundStyle(Color.btnStrongFg)
+            .offset(reduceMotion ? .zero : cancelledShift)
             .frame(width: orbDiameter, height: orbDiameter)
             .dockGlass(in: Circle(), prominent: true)
-            .chromeIdentity("fabOrb", in: selectionMotion)
+            .chromeIdentity(holdingVoice ? "voiceTrigger" : "fabOrb")
             .contentShape(Circle())
     }
 
@@ -329,7 +334,7 @@ struct ActionDock: View {
     }
     private func addItem() {
         guard !app.assistantBusy else { return }
-        app.newItem()
+        withAnimation(reduceMotion ? nil : LayoMotion.glassMorph) { app.newItem() }
     }
     private func abandonResult() {
         take.cancel(mute:continuous && muted)
@@ -339,6 +344,7 @@ struct ActionDock: View {
         voice.cancel()
     }
     private func abortTouch() {
+        cancelledShift = .zero
         if tracking && touching { ignoreUntilLift = true }
         waiting?.cancel()
         tracking = false
@@ -397,9 +403,18 @@ struct ActionDock: View {
                 app.lift(.insert, label: "新建待办事项", at: data.startLocation)
             }
         }
-        if moved && app.drag?.source == .insert { app.shiftLift(data.location) }
+        if moved && app.drag?.source == .insert {
+            app.shiftLift(data.location)
+        } else if moved && !canInsert && !reduceMotion {
+            // Only the glyph follows a cancelled pull. The circle and its hit rectangle stay fixed.
+            let amount = min(1, 5 / max(1, hypot(data.translation.width, data.translation.height)))
+            cancelledShift = CGSize(width: data.translation.width * amount, height: data.translation.height * amount)
+        }
     }
     private func released(_ data: DragGesture.Value) {
+        if cancelledShift != .zero {
+            withAnimation(reduceMotion ? nil : LayoMotion.gestureSettle) { cancelledShift = .zero }
+        }
         ignoreUntilLift = false
         guard tracking else { return }
         tracking = false
@@ -580,7 +595,7 @@ struct ActionDock: View {
                 }
             }
         }.padding(.horizontal,6).padding(.vertical,4)
-            .modifier(ComposerGlass())
+            .modifier(ComposerGlass()).chromeIdentity("aiOrb")
             .padding(.horizontal,entryMargin)
             .layoutPriority(1)
     }

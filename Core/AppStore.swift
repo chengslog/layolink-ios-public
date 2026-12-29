@@ -423,6 +423,21 @@ final class AppStore {
                     switch args[n+1] {
                     case "tasks": tab = .tasks
                     case "journal": tab = .journal
+                    case "funds":
+                        tab = .journal
+                        path = [.funds]
+                        openPreviewFunds()
+                    case "company": openCompany("stock-2")
+                    case "trade-detail":
+                        tab = .journal
+                        if let trade = workspace.record(key: "entry:record-16") {
+                            presentRecord(trade, among: [trade])
+                        }
+                    case "new-entry": openList(.list(.today), adding: true)
+                    case "selection":
+                        openList(.list(.today))
+                        isSelecting = true
+                        selection = ["todo-0", "todo-1"]
                     case "settings": path = [.settings]
                     case "appearance": path = [.settings, .appearance]
                     case "assistant", "assistant-mixed":
