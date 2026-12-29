@@ -670,7 +670,7 @@ struct RecordEditor: View {
         if draft.needsDirection == true {
             HStack(spacing: 8) {
                 Mark("info18", 16, .action)
-                Text("交易方向待核对，请选择买入或卖出。").cx(13, .semibold).foregroundStyle(Color.action).flexStart()
+                Text("交易方向待核对，请选择买入或卖出。").cx(13, .semibold).foregroundStyle(Color.warn).flexStart()
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Color.surfaceTint, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
@@ -842,18 +842,22 @@ struct RecordEditor: View {
                 Spacer(minLength: 4)
                 StatusTag(
                     text: record.isPending ? "待补交割" : "已确认",
-                    tint: record.isPending ? .warn : .action,
-                    background: record.isPending ? .surfaceWarn : .surfaceTint)
+                    tint: record.isPending ? .warn : .success,
+                    background: record.isPending ? .surfaceWarn : .surfaceSuccess).fixedSize()
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text("成交金额").cx(12).foregroundStyle(Color.muted)
-                Text(Figures.cash(numbers?.gross, currency)).cx(28, .bold).tracking(-0.6).monospacedDigit()
-                    .foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.56)
+                Text(Figures.cash(numbers?.gross, currency)).cx(28, .light).tracking(-0.6).financialDigits()
+                    .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
+                receiptRow("市场与代码", stock.map { $0.market + " " + $0.code } ?? "未指定")
+                receiptRow("账户", record.tradingAccount)
+                receiptRow("成交编号", record.layoFillID?.nonempty ?? "未填写")
                 receiptRow("成交日期", record.displayDate)
                 receiptRow("交易渠道", record.channelName)
-                receiptRow("成交单价", Figures.cash(record.price, currency))
+                receiptRow("币种", Figures.currency(currency) + " · " + currency)
+                receiptRow("成交单价", Figures.unitPrice(record.price, currency, etf: stock?.isETF == true))
                 receiptRow("成交数量", Figures.units(record.quantity) + unit)
                 receiptRow(
                     "费用",
@@ -871,12 +875,7 @@ struct RecordEditor: View {
                     }.padding(.vertical, 10)
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 4)
-            .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-                    .stroke(Color.hair, lineWidth: 0.7)
-            }
+            .padding(.vertical, 4)
             if let body = record.body?.nonempty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("交易理由").cx(12, .medium).foregroundStyle(Color.muted)
@@ -890,12 +889,22 @@ struct RecordEditor: View {
             .accessibilityElement(children: .contain).cxID("trade.confirmation")
     }
     private func receiptRow(_ label: String, _ value: String, emphasis: Bool = false, warn: Bool = false, last: Bool = false) -> some View {
-        HStack(spacing: 8) {
-            Text(label).cx(13, emphasis ? .semibold : .regular).foregroundStyle(emphasis ? Color.deep : Color.muted)
-            Spacer(minLength: 4)
-            Text(value).cx(emphasis ? 15 : 14, emphasis ? .semibold : .medium).monospacedDigit()
-                .foregroundStyle(warn ? Color.warn : Color.ink).lineLimit(1).minimumScaleFactor(0.66)
+        let caption = Text(label).cx(13, emphasis ? .semibold : .regular)
+            .foregroundStyle(emphasis ? Color.deep : Color.muted)
+        let figure = Text(value).cx(emphasis ? 15 : 14, emphasis ? .semibold : .medium)
+            .financialDigits().foregroundStyle(warn ? Color.warn : Color.ink)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                caption.fixedSize()
+                Spacer(minLength: 4)
+                figure.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                caption
+                figure.fixedSize(horizontal: false, vertical: true)
+            }.padding(.vertical, 8).flexStart()
         }
+        .accessibilityElement(children: .combine)
         .frame(minHeight: 38)
         .overlay(alignment: .bottom) {
             if !last { Rectangle().fill(Color.hair).frame(height: 0.5) }

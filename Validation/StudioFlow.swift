@@ -333,18 +333,21 @@ extension AppStore {
         app.clearStudio()
         try await send("添加 A B",[a,b])
         let prior = app.studio.cards
+        precondition(prior.count == 2 && prior.allSatisfy { $0["计划"] == app.day.iso },
+                     "New drafts inherit Today before any revision")
         try await send("改为下午",[a,b,["类型":"待办","标题":"未授权新增"]])
         precondition(app.studio.cards.map(\.id) == prior.map(\.id))
         try await send("全部改为下午",[a,b,["类型":"待办","标题":"未授权新增"]])
         precondition(app.studio.cards.map(\.id) == prior.map(\.id))
         let nextDay = DayBoundary.iso(DayBoundary.date(app.day.next))
+        let untouched = app.studio.cards[0]
         try await send("把第二项改到明天",[
             ["类型":"待办","标题":"A","卡号":prior[0].id.uuidString,"计划":nextDay],
             ["类型":"待办","标题":"B","卡号":prior[1].id.uuidString,"计划":nextDay,"项目":"越界","备注":"越界"],
             ["类型":"待办","标题":"C"]])
         precondition(!model.prompts.last!.contains(prior[0].id.uuidString) && model.prompts.last!.contains(prior[1].id.uuidString))
-        precondition(app.studio.cards.count == 2 && app.studio.cards[0]["计划"].isEmpty &&
-            app.studio.cards[1]["计划"] == nextDay && app.studio.cards[1]["项目"].isEmpty && app.studio.cards[1]["备注"].isEmpty)
+        precondition(app.studio.cards.count == 2 && app.studio.cards[0] == untouched &&
+            app.studio.cards[0]["计划"] == app.day.iso && app.studio.cards[1]["计划"] == nextDay && app.studio.cards[1]["项目"].isEmpty && app.studio.cards[1]["备注"].isEmpty)
         let resumed = try AppStore(sample:sample,archive:archive,now:now)
         resumed.assistantInput = "给第一条加备注"
         precondition(resumed.revisionCards.isEmpty && resumed.mayReauthorize)

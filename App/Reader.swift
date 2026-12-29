@@ -240,8 +240,9 @@ private struct ArticleBody: View {
         let isBuy = row.type == "buy"
         return VStack(spacing: 0) {
             if !masked {
-                item("账户",row.tradingAccount)
-                if let fill = row.layoFillID { item("成交编号",fill) }
+                if let stock { item("市场与代码", stock.market + " " + stock.code) }
+                item("账户", row.tradingAccount)
+                item("成交编号", row.layoFillID?.nonempty ?? "未填写")
                 if let data = app.workspace.local.receipts?[app.workspace.local.receiptKeys?[row.id] ?? row.id], let image = UIImage(data:data) {
                     Image(uiImage:image).resizable().scaledToFit().accessibilityLabel("本机成交凭证")
                 }
@@ -256,13 +257,13 @@ private struct ArticleBody: View {
                         Spacer(minLength: 4)
                         StatusTag(
                             text: row.isPending ? "待补交割" : "已确认",
-                            tint: row.isPending ? .warn : .action,
-                            background: row.isPending ? .surfaceWarn : .surfaceTint)
+                            tint: row.isPending ? .warn : .success,
+                            background: row.isPending ? .surfaceWarn : .surfaceSuccess).fixedSize()
                     }
-                    Text(Figures.cash(amounts?.gross, currency)).cx(26, .bold).tracking(-0.5).monospacedDigit()
-                        .foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.58)
-                    Text(Figures.units(row.quantity) + unit + " × " + Figures.cash(row.price, currency))
-                        .cx(13).monospacedDigit().foregroundStyle(Color.muted).lineLimit(1)
+                    Text(Figures.cash(amounts?.gross, currency)).cx(26, .light).tracking(-0.5).financialDigits()
+                        .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+                    Text(Figures.units(row.quantity) + unit + " × " + Figures.unitPrice(row.price, currency, etf: stock?.isETF == true))
+                        .cx(13).monospacedDigit().foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(14).flexStart()
                 .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
@@ -274,7 +275,7 @@ private struct ArticleBody: View {
             }
             item("方向", row.direction + " · " + row.channelName)
             item("数量", app.figure(Figures.units(row.quantity) + unit))
-            item("单价", app.figure(Figures.cash(row.price, currency)))
+            item("单价", app.figure(Figures.unitPrice(row.price, currency, etf: stock?.isETF == true)))
             item("成交金额", app.figure(Figures.cash(amounts?.gross, currency)))
             item("费用", row.pendingFees ? "待补" : app.figure(Figures.cash(row.fees, row.feesCurrency ?? currency)))
             if currency != "CNY" {

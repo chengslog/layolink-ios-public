@@ -787,12 +787,14 @@ private struct StudioRow: View {
                 Button("重新选择证券") { edit = card.id }.font(.footnote)
             }
             if !card.validSelection || edit == card.id {
-                TextField("证券名称",text:Binding(get:{ card.securityName ?? card["标的"] },set:{
+                FieldCaption("证券名称")
+                TextField("输入名称",text:Binding(get:{ card.securityName ?? card["标的"] },set:{
                     card.prepareSecurity(name:$0,code:card.securityCode ?? "")
-                })).cxID("studio.security.name")
-                TextField("准确代码（可选）",text:Binding(get:{ card.securityCode ?? "" },set:{
+                })).compactFieldStyle().accessibilityLabel("证券名称").cxID("studio.security.name")
+                FieldCaption("证券代码（可选）")
+                TextField("输入准确代码",text:Binding(get:{ card.securityCode ?? "" },set:{
                     card.prepareSecurity(name:card.securityName ?? card["标的"],code:$0)
-                })).autocorrectionDisabled().cxID("studio.security.code")
+                })).autocorrectionDisabled().compactFieldStyle().accessibilityLabel("证券代码").cxID("studio.security.code")
                 Button(searching ? "检索中…" : "查询本机及东方财富") {
                     let snapshot = card
                     searching = true
@@ -803,7 +805,7 @@ private struct StudioRow: View {
                             return try await SecurityMatch.lookup(query)
                         }
                     }
-                }.disabled(searching || app.isLocked || card.searchTerm.isEmpty).cxID("studio.security.lookup")
+                }.hitArea().disabled(searching || app.isLocked || card.searchTerm.isEmpty).cxID("studio.security.lookup")
             }
             if !card.validSelection || edit == card.id {
                 ForEach((card.candidates ?? []).filter { card.kind != .holding || $0.localID != nil }) { item in
@@ -1115,7 +1117,7 @@ private struct StudioRow: View {
                         Text(card[key] == app.day.iso ? "今天 · " + card[key] : (card[key].nonempty ?? "未设置"))
                             .foregroundStyle(card[key].isEmpty ? Color.muted : Color.ink)
                         Image(systemName:"chevron.right").font(.caption).foregroundStyle(Color.muted)
-                    }.frame(minHeight:36)
+                    }.frame(minHeight:44).contentShape(Rectangle())
                 }.cxID("studio.field." + key)
             } else if key == "颜色" {
                 DirectoryColorGrid(current: LayoTagSwatch.named(card[key])?.lightHex) { card[key] = $0.zhName }

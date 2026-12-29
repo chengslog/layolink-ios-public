@@ -245,6 +245,7 @@ struct CapsuleActionStyle: ButtonStyle {
     let primary: Bool
     let danger: Bool
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     init(primary: Bool = true, danger: Bool = false) {
         self.primary = primary
@@ -261,8 +262,12 @@ struct CapsuleActionStyle: ButtonStyle {
         return configuration.label
             .foregroundStyle(foreground)
             .background(fill, in: Capsule())
-            .opacity(configuration.isPressed && (danger || !primary) ? 0.76 : 1)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .overlay {
+                if configuration.isPressed && (danger || !primary) {
+                    Capsule().stroke(foreground, lineWidth: 1).allowsHitTesting(false)
+                }
+            }
+            .scaleEffect(configuration.isPressed && !reduced ? 0.985 : 1)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
     }
@@ -279,6 +284,7 @@ private struct FieldOutline: View {
 }
 
 enum CXRadius {
+    static func inner(_ outer: CGFloat, padding: CGFloat) -> CGFloat { max(0, outer - padding) }
     static let badge: CGFloat = 10
     static let button: CGFloat = 12
     static let field: CGFloat = 14

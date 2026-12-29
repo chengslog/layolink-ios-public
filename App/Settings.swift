@@ -572,7 +572,9 @@ private struct AppearancePicker: View {
             ForEach(AppTheme.allCases) { option in
                 let selected = Appearance.shared.theme == option
                 let swatch = scheme == .dark ? option.darkPalette : option.palette
-                let frame = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                let previewInset: CGFloat = 8
+                let previewRadius = CXRadius.inner(CXRadius.field, padding: previewInset)
+                let frame = RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
                 Button { Appearance.shared.select(option) } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         VStack(spacing: 5) {
@@ -587,7 +589,7 @@ private struct AppearancePicker: View {
                             }
                         }
                         .padding(7)
-                        .background(Color(cx: swatch.bgCanvas), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background(Color(cx: swatch.bgCanvas), in: RoundedRectangle(cornerRadius: previewRadius, style: .continuous))
                         HStack(spacing: 3) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(option.displayName).cx(13, .semibold).foregroundStyle(Color.ink)
@@ -600,7 +602,7 @@ private struct AppearancePicker: View {
                                 .foregroundStyle(selected ? Color.action : Color.muted)
                         }
                     }
-                    .padding(10).frame(maxWidth: .infinity)
+                    .padding(previewInset).frame(maxWidth: .infinity)
                     .background(selected ? Color.surfaceTint : Color.selectedSurface, in: frame)
                     .overlay { frame.stroke(selected ? Color.action : opaque ? Color.borderInput : Color.hair,
                                              lineWidth: selected ? 1.5 : 0.85) }
