@@ -364,11 +364,11 @@ struct RecordCard: View {
     private var note: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Text(row.headline).cx(16, .bold).lineLimit(1)
+                Text(app.visibleHeadline(row)).cx(16, .bold).lineLimit(1)
                 Spacer(minLength: 0)
                 Text(date).cx(12).monospacedDigit().foregroundStyle(Color.muted)
             }.frame(minHeight: 24)
-            if let text = row.body?.nonempty {
+            if !(app.isLocked && row.isReportReview), let text = row.body?.nonempty {
                 Text(JournalBlock.excerpt(text))
                     .cx(14).lineSpacing(4.8).foregroundStyle(Color.muted)
                     .lineLimit(2).flexStart().frame(minHeight: 44, alignment: .topLeading)
@@ -404,7 +404,7 @@ struct RecordCard: View {
                 Text(
                     app.figure(
                         Figures.units(row.quantity) + unit + " × "
-                            + (row.price.map { String(format: "%.8g", $0) } ?? "—"))
+                            + (row.price.map { Figures.price($0) } ?? "—"))
                 ).cx(14).monospacedDigit()
                     .foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.66)
             }.frame(minHeight: 34)
@@ -417,11 +417,11 @@ struct RecordCard: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 6) {
                 Mark("bookmark", 16)
-                Text(row.source?.nonempty ?? "收藏文章").cx(12).foregroundStyle(Color.action)
+                Text(row.source?.nonempty ?? "收藏文章").cx(12).foregroundStyle(Color.muted)
                 Spacer()
                 Mark("ChevronRight", CXIcon.chevron, .faint)
             }
-            Text(row.headline).cx(16, .bold).lineLimit(2)
+            Text(app.visibleHeadline(row)).cx(16, .bold).lineLimit(2)
             if let note = row.note?.nonempty ?? row.body?.nonempty {
                 Text(JournalBlock.excerpt(note)).cx(14).lineSpacing(4).foregroundStyle(Color.muted).lineLimit(2).flexStart()
             }

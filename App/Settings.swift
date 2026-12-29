@@ -564,7 +564,7 @@ private struct ThemeBadge: View {
 private struct AppearancePicker: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicSize
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.cxReduceTransparency) private var opaque
 
     var body: some View {
         let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
@@ -833,7 +833,7 @@ struct PreferenceView: View {
         let studies = studyCount
         let tracking = trackingCount
         return OptionGroup("投资手记") {
-            SettingRow("eyeOff22", .action, "隐藏金额", "遮住收益、曲线与报告转存的复盘") {
+            SettingRow("eyeOff22", .action, "隐藏金额", "遮住收益、曲线与报告转存的复盘。旧稿和手写内容不变") {
                 Toggle("隐藏金额", isOn: Binding(
                     get: { app.prefs.privateFigures },
                     set: { on in

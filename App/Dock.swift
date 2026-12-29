@@ -21,7 +21,7 @@ struct DockGlassGroup<Content: View>: View {
 }
 
 private struct ComposerGlass: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.cxReduceTransparency) private var opaque
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -98,7 +98,7 @@ struct ActionDock: View {
     @State private var unlockAttempt: UUID?
     @State private var voiceReport = ""
     @FocusState private var typing: Bool
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.cxReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     private var orbDiameter: CGFloat { DockLayout.orbDiameter(for: viewportWidth) }
     private var sideInset: CGFloat { DockLayout.horizontalInset(for: viewportWidth) }

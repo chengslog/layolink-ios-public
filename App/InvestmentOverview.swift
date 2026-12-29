@@ -19,7 +19,7 @@ struct HeroInk {
 
 struct InvestmentOverview: View {
     @Environment(AppStore.self) private var app
-    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.cxReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var type
     let home: Bool

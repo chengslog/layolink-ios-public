@@ -183,6 +183,21 @@ for i,state in enumerate(["-SignedOutPlan","-ExpiredPlan","-ConsentPlan","-Autho
     time.sleep(2.4)
     sim("io",sys.argv[1],"screenshot",str(folder/("service%d.png"%i)))
     sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
+# Only simulator-only fixture routes, each with an isolated UUID archive.
+screens=("today","tasks","journal","settings","appearance","assistant")
+cases=[(page,preset,style,[]) for preset in ("air_glass","soft_monolith") for style in ("light","dark") for page in screens]
+cases.extend((page,"air_glass","light",["-CompactFixture"]) for page in screens)
+cases.extend((page,"soft_monolith","light",["-OpaqueFixture","-LeftFixture"]) for page in ("today","journal","tasks"))
+for page,preset,style,options in cases:
+    store=str(uuid.uuid4()).upper()
+    label="-".join([page,preset,style])+("-320" if "-CompactFixture" in options else "-opaque-left" if options else "")
+    args=["-ChaoXiScreens","-TestStorage",store,"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN",
+          "-test.assistant."+store,"浅色" if style=="light" else "深色","-test.theme."+store,preset,"-Scene49",page]+options
+    sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
+    time.sleep(2.5)
+    sim("io",sys.argv[1],"screenshot",str(folder/(label+".png")))
+    sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
+print("PASS   Captured",len(cases),"synthetic landing page layouts")
 PY
 fi
 selection=(-parallel-testing-enabled NO)
@@ -193,7 +208,7 @@ if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testStableNavigation49 testPrivateFigures49 testLedgerTail49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi
@@ -209,6 +224,9 @@ if [[ -d "$out/result.xcresult" ]]; then
       > "$out/evidence/tests.json" || echo "Read the test summary in result.xcresult." >&2
   xcrun xcresulttool export attachments --path "$out/result.xcresult" \
       --output-path "$out/evidence/screens" || echo "Open the result bundle in Xcode for attachments." >&2
+fi
+if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true && "${CHAOXI_RECEIPT:-false}" != true && "${CHAOXI_ENTRY_CONTROLS:-false}" != true ]]; then
+  python3 -B Tools/export-scenes.py "$out/evidence" || status=1
 fi
 if [[ $status -ne 0 ]]; then exit "$status"; fi
 if [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then

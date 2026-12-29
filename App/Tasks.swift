@@ -282,12 +282,12 @@ struct TodayView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 8) {
-                            Text(entry.headline).cx(14, .bold).lineLimit(1)
+                            Text(app.visibleHeadline(entry)).cx(14, .bold).lineLimit(1)
                             Spacer(minLength: 1)
                             Text(entry.shortDate).cx(12).monospacedDigit().foregroundStyle(Color.muted).lineLimit(1)
                         }
                         let name = entry.stockId.flatMap { book.company($0)?.visibleName }
-                        let line = entry.body?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                        let line = (app.isLocked && entry.isReportReview ? nil : entry.body)?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if let name {
                                 Text(name).cx(11, .semibold).foregroundStyle(Color.inkSecondary)
@@ -312,7 +312,7 @@ struct TaskDirectoryView: View {
     @Environment(AppStore.self) var app
     @State private var folded = Set<Directory>()
     private var book: Workspace { app.workspace }
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.cxReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {

@@ -100,7 +100,7 @@ private struct ArticleBody: View {
     @State private var parsedBlocks = [JournalBlock]()
     var stock: Company? { row.stockId.flatMap { app.workspace.company($0) } }
     var body: some View {
-        let masked = row.isTrade && app.isLocked
+        let masked = row.hasPrivateFigures && app.isLocked
         let source = masked ? nil : row.body
         let chunks = parsedSource == source ? parsedBlocks : []
         ScrollView {
@@ -131,7 +131,7 @@ private struct ArticleBody: View {
                                 Mark("pencil22", 14, .action)
                                 Text(row.journalEditTitle).cx(13, .medium).foregroundStyle(Color.action)
                             }.hitArea(44, 38)
-                        }.cxID("reader.edit")
+                        }.disabled(masked && row.isReportReview).cxID("reader.edit")
                         Spacer(minLength: 0)
                         Button(action: showDelete) {
                             HStack(spacing: 5) {
@@ -144,12 +144,12 @@ private struct ArticleBody: View {
                     if masked {
                         HStack(spacing: 10) {
                             Mark("lock", 16, .muted)
-                            Text("交易金额已隐藏").cx(13, .medium).foregroundStyle(Color.muted)
+                            Text(row.isReportReview ? "报告内容已隐藏" : "交易金额已隐藏").cx(13, .medium).foregroundStyle(Color.muted)
                             Spacer(minLength: 4)
                             Button {
                                 app.revealFigures()
                             } label: {
-                                Text("显示交易金额").cx(13, .semibold).foregroundStyle(Color.action)
+                                Text(row.isReportReview ? "临时显示" : "显示交易金额").cx(13, .semibold).foregroundStyle(Color.action)
                                     .padding(.horizontal, 12).frame(minHeight: 34)
                                     .background(Color.surfaceTint, in: Capsule())
                             }.cxID("reader.reveal")

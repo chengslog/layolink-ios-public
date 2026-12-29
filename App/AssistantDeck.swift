@@ -47,6 +47,7 @@ struct AssistantDeck: View {
     @State private var lastSave: SavedEntries?
     @State private var reediting: AssistantCard?
     @State private var updating = false
+    @State private var reportWithFigures = false
     @State private var articleTarget: UUID?
     @State private var file = false
     @State private var photo: PhotosPickerItem?
@@ -74,6 +75,15 @@ struct AssistantDeck: View {
     @Environment(\.scenePhase) private var phase
     private var cards: [AssistantCard] { app.studio.cards }
     private var selected: [AssistantCard] { cards.filter(\.selected) }
+    private var needsReview: AssistantCard? {
+        selected.first { $0.question != nil || ($0.needsCheck && !$0.reviewed) }
+    }
+    private var selectedCount: String {
+        let dangerous = selected.filter { $0.kind.destructive }.count
+        let count = "已选 \(selected.count) / \(cards.count) 项"
+        return dangerous == 0 ? count : count + "（含 \(dangerous) 项删除）"
+    }
+    @Environment(\.accessibilityReduceMotion) private var reduced
     private var stages: [String] {
         cards.reduce(into:[String]()) { list, card in
             if let name = card["分组"].nonempty, !list.contains(name) { list.append(name) }
@@ -122,6 +132,8 @@ struct AssistantDeck: View {
             }
             GeometryReader { viewport in
             ScrollViewReader { proxy in
+            VStack(spacing: 6) {
+            if cards.count > 1 { batchControls(proxy) }
             ScrollView {
                 VStack(alignment:.leading,spacing:10) {
                     if thread.isEmpty && cards.isEmpty && app.assistantReply == nil && app.studio.material.isEmpty && !app.assistantBusy {
@@ -216,6 +228,7 @@ struct AssistantDeck: View {
             }
             }
             }
+            }
             // Keep the completion action reachable when the keyboard scrolls the card header away.
             if let id = edit, let editing = cards.first(where: { $0.id == id }) {
                 Button("完成编辑") {
@@ -230,6 +243,7 @@ struct AssistantDeck: View {
                 Button("返回汇总并核对") { page = 0 }.buttonStyle(CapsuleActionStyle())
             }
         }.cx(14).foregroundStyle(Color.ink)
+        .onChange(of:app.report.text) { _, _ in reportWithFigures = false }
         .overlay(alignment:.bottomLeading) {
             if attachments {
                 ZStack(alignment:.bottomLeading) {
@@ -262,7 +276,7 @@ struct AssistantDeck: View {
                                 link = false
                                 load(source:url) {
                                     let article = try await ClippedArticle.read(url)
-                                    return (String(article.content.prefix(12000)),nil)
+                                    return (StudioDraft.clippedMaterial(article.content),nil)
                                 }
                             }.disabled(address.trimmed.isEmpty).cxID("link.read")
                         }
@@ -476,7 +490,7 @@ struct AssistantDeck: View {
                 guard app.studioGeneration == generation, app.studio == before, app.assistantOpen, account == app.workspace.local.pairedID, !app.assistantBusy,
                       app.studio.material.isEmpty, app.assistantInput.isEmpty, cards.isEmpty else { return }
                 if link { app.assistantInput = text }
-                else { app.studio.consumed = nil; app.studio.material = text; app.studio.image = image }
+                else { app.studio.consumed = nil; app.studio.material = StudioDraft.clippedMaterial(text); app.studio.image = image }
                 if app.prefs.keepChat {
                     let saved: Bool
                     if link {
@@ -542,7 +556,7 @@ struct AssistantDeck: View {
                 app.report = LocalReport()
                 app.assistantReply = nil
                 app.studio.image = image
-                app.studio.material = text
+                app.studio.material = StudioDraft.clippedMaterial(text)
                 app.studio.source = source
                 if !source.isEmpty && (app.assistantInput.trimmed == source || app.assistantInput.trimmed.isEmpty) {
                     app.assistantInput = "总结文章，提取关键数据和风险"
@@ -579,18 +593,17 @@ struct AssistantDeck: View {
             }.cxID("assistant.attach.done")
         }.buttonStyle(.plain).foregroundStyle(Color.primary)
             .frame(width:152).fixedSize(horizontal:false,vertical:true)
-            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:19,style:.continuous))
-            .overlay { RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(Color.primary.opacity(0.09)).allowsHitTesting(false) }
-            .shadow(color:.black.opacity(0.08),radius:7,y:2)
+            .toolbarGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
             .disabled(working || app.assistantBusy)
     }
     private var material: some View {
-        @Bindable var app = app
-        return DisclosureGroup("引用 \(app.studio.material.count) 字 · 发送前可删改") {
+        let text = Binding(get: { app.studio.reviewedMaterial }, set: { app.studio.material = StudioDraft.clippedMaterial($0) })
+        return DisclosureGroup("引用材料 · \(text.wrappedValue.count) / 12000 字") {
+            Text("仅发送此处保留的内容，材料不计入保存项。").cx(12).foregroundStyle(Color.muted)
             if let bytes = app.studio.image, let image = UIImage(data:bytes) {
                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:220).accessibilityLabel("附件预览")
             }
-            TextEditor(text:$app.studio.material).frame(height:110)
+            TextEditor(text: text).scrollContentBackground(.hidden).frame(height:110).compactFieldStyle().accessibilityLabel("引用材料")
             if app.studio.consumed == true {
                 Button("材料已停用 · 再次附带") { app.studio.consumed = nil }
             }
@@ -632,35 +645,62 @@ struct AssistantDeck: View {
                         app.editTask(id)
                     }
                 }
-                Button("查看 · " + row.headline) {
+                Button("查看 · " + app.visibleHeadline(row)) {
                     let records = app.report.links
                     app.hideAssistant()
                     app.presentRecord(row,among:records)
                 }
             }
+            Toggle("保留报告原数", isOn: $reportWithFigures).tint(.action).disabled(app.isLocked)
+            Text("默认只保存脱敏摘要。隐藏金额会遮住由报告转存的复盘，历史旧稿与手写内容不变。")
+                .cx(12).foregroundStyle(Color.muted)
             Button("存为复盘草稿") {
                 app.priorCards = cards
-                app.studio.cards = [AssistantCard(kind:.review,values:["标题":String(app.report.text.prefix(24)),"正文":app.report.text])]
+                app.studio.cards = [AssistantCard.reportDraft(app.report.text, includeFigures:reportWithFigures && !app.isLocked)]
+                reportWithFigures = false
                 app.report = LocalReport()
             }
         }
     }
-    @ViewBuilder private var deck: some View {
-        HStack {
-            if cards.count > 1 {
-                Text("已选 \(selected.count) / \(cards.count)").cx(14,.semibold)
-            }
-            Spacer(minLength:0)
-            if cards.count > 1 {
-                Button("取消") { clear = true }.foregroundStyle(Color.muted).frame(minHeight:44).cxID("studio.cancel")
-                Button("添加") {
-                    confirmationCards = selected; confirm = true
-                }.foregroundStyle(Color.action).frame(minHeight:44)
-                    .accessibilityLabel(submitTitle)
-                    .disabled(page > 0 || selected.isEmpty || working || app.assistantBusy || app.savingCards || selected.contains { $0.question != nil || ($0.needsCheck && !$0.reviewed) })
+    private func batchControls(_ proxy: ScrollViewProxy) -> some View {
+        let problem = needsReview
+        let danger = selected.contains { $0.kind.destructive }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(selectedCount).cx(13,.semibold).monospacedDigit().contentTransition(.numericText())
+                    .foregroundStyle(danger ? Color.danger : Color.ink)
+                    .fixedSize(horizontal: false, vertical: true).cxID("studio.summary")
+                Spacer(minLength: 0)
+                Button("取消") { clear = true }.foregroundStyle(Color.muted).hitArea().cxID("studio.cancel")
+                Button("保存") {
+                    confirmationCards = selected
+                    confirm = true
+                }.foregroundStyle(danger ? Color.danger : Color.action).hitArea().accessibilityLabel(submitTitle)
+                    .disabled(page > 0 || selected.isEmpty || working || app.assistantBusy || app.savingCards || problem != nil)
                     .cxID("studio.accept")
             }
-        }.buttonStyle(.plain)
+            if let problem {
+                Button {
+                    page = 0
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(reduced ? nil : LayoMotion.containerLayout) {
+                            if problem.needsCheck && problem.question == nil {
+                                proxy.scrollTo("review." + problem.id.uuidString, anchor: .center)
+                            } else {
+                                proxy.scrollTo(problem.id, anchor: .top)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(problem.question == nil ? "前往首个未核对项" : "前往首个待补充项", systemImage: "arrow.down.to.line")
+                        .cx(12, .medium).foregroundStyle(Color.action).frame(minHeight: 44)
+                }.cxID("studio.jump")
+            }
+        }.buttonStyle(.plain).padding(.horizontal, 12)
+            .toolbarGlass(in: RoundedRectangle(cornerRadius: CXRadius.card, style: .continuous))
+    }
+    @ViewBuilder private var deck: some View {
         if !app.priorCards.isEmpty {
                 Button("撤销修改") {
                     edit = nil
@@ -704,6 +744,7 @@ struct AssistantDeck: View {
                 StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit,
                           disabled:working || app.savingCards || page > 0,
                           cancel:{ clear = true },accept:submitCard,attach:{ articleTarget = card.id; file = true })
+                    .id(card.id)
             }
         }
     }
@@ -768,7 +809,10 @@ private struct StudioRow: View {
     @State private var chosenDate = Date()
     @Environment(\.dynamicTypeSize) private var size
     private var large: Bool { size.isAccessibilitySize }
+    @State private var compactWidth = false
+    private var stackActions: Bool { compactWidth || size >= .xxxLarge }
     private var single: Bool { app.studio.cards.count <= 1 }
+    private var singleLedger: Bool { single && card.kind.financial && !isUpdate }
     private var heading: String {
         if card.kind == .flow {
             return ["兑换":"换汇","转入":"出入金","转出":"出入金","利息":"利息费用","费用":"利息费用","转账":"资金转账"][card["类别"]] ?? card["类别"].nonempty ?? "资金"
@@ -811,7 +855,9 @@ private struct StudioRow: View {
         }
     }
     @ViewBuilder private var actions: some View {
-        if single {
+        if singleLedger {
+            Text("仅本机记账，不触发下单").cx(11).foregroundStyle(Color.muted).multilineTextAlignment(.trailing)
+        } else if single {
             HStack(spacing:6) {
                 Button(action:cancel) {
                     Text("取消").foregroundStyle(Color.muted).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
@@ -825,6 +871,51 @@ private struct StudioRow: View {
         } else if edit != card.id {
             Button { app.priorCards = app.studio.cards; edit = card.id } label: { Image(systemName:"pencil") }
                 .accessibilityLabel("编辑").cxID("studio.edit." + card.title).disabled(card.kind == .removeTrade)
+        }
+    }
+    @ViewBuilder private var reviewFooter: some View {
+        if card.needsCheck {
+            Divider()
+            let label = card.kind == .flow ? "已核对方向、金额与账户" : "已核对这项" + card.kind.rawValue
+            Toggle(label,isOn:Binding(get:{ card.reviewed },set:{ checked in
+                card.reviewed = checked
+                if single { card.selected = checked }
+            })).tint(.action).frame(minHeight:44).cxID("studio.review." + card.kind.rawValue)
+                .id("review." + card.id.uuidString)
+            if singleLedger {
+                let layout = stackActions ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Button(action:accept) {
+                        Text(card.kind == .removeTrade ? "确认删除" : card.kind == .account ? "确认添加" : "确认记账")
+                            .cx(14,.semibold).frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(CapsuleActionStyle(danger:card.kind.destructive))
+                        .disabled(disabled || !card.selected || card.question != nil || !card.reviewed)
+                        .cxID("studio.accept")
+                    Button(action:cancel) {
+                        Text("取消").cx(14,.medium).frame(maxWidth:.infinity,minHeight:44)
+                    }.buttonStyle(CapsuleActionStyle(primary:false)).cxID("studio.cancel")
+                }
+                .onGeometryChange(for: Bool.self) { $0.size.width < 286 } action: { compactWidth = $0 }
+                .accessibilityElement(children:.contain).cxID("studio.footer")
+            }
+        }
+    }
+    @ViewBuilder private var flowDirection: some View {
+        if card.kind == .flow, !card["类别"].isEmpty {
+            let amount = Double(card["金额"])
+            let sign = card.flowIsDebit ? -1.0 : 1.0
+            let value = amount.map { abs($0) * sign }
+            VStack(alignment:.leading,spacing:6) {
+                StatusTag(text:card.flowDirection, tint:card.flowIsDebit ? .danger : .success,
+                          background:card.flowIsDebit ? .surfaceDanger : .surfaceSuccess)
+                    .cxID("studio.direction")
+                Text(Figures.cash(value,card["币种"].nonempty ?? "",signed:true)).cx(20,.medium).monospacedDigit()
+                    .contentTransition(.numericText()).foregroundStyle(Color.ink).cxID("studio.signed.amount")
+                if ["转账","兑换"].contains(card["类别"]), let summary = card.flowSummary {
+                    Text(summary).cx(13,.medium).monospacedDigit().foregroundStyle(Color.inkSecondary)
+                        .fixedSize(horizontal:false,vertical:true).cxID("studio.pair")
+                }
+            }
         }
     }
     private var taskBinding: Binding<TaskDraft> {
@@ -862,7 +953,7 @@ private struct StudioRow: View {
             switch card["类别"] {
             case "分红": return ["标的","金额","账户","币种","日期","备注"]
             case "转账": return ["账户","对方账户","金额","币种","日期","备注"]
-            case "兑换": return ["币种","金额","转入币种","转入金额","账户","日期","备注"]
+            case "兑换": return ["账户","对方账户","币种","金额","转入币种","转入金额","日期","备注"]
             default: return ["类别","金额","账户","币种","日期","备注"]
             }
         }
@@ -891,25 +982,20 @@ private struct StudioRow: View {
     }
     private func value(_ key:String) -> Binding<String> {
         Binding(get:{ card[key] },set:{
-            card[key] = $0
-            if card.kind == .flow {
-                if card["类别"] == "转账" {
-                    card["转入金额"] = card["金额"]
-                    card["转入币种"] = card["币种"]
-                } else if card["类别"] == "兑换" { card["对方账户"] = card["账户"] }
-            }
+            card.updateField(key, value: $0)
             if key == "原题" { card.resolve(in:app.workspace) }
         })
     }
     private func label(_ key:String) -> String {
-        if key == "数量" { return "股数" }
-        if key == "价格" { return card.kind == .holding ? "每股成本" : "成交价" }
+        if key == "计划" && card.kind == .project { return "截止日期" }
+        if key == "数量" { return card.quantityUnit + "数" }
+        if key == "价格" { return card.kind == .holding ? "每" + card.quantityUnit + "成本" : "成交价" }
         if key == "来源" { return card.kind == .article ? "文章链接" : "来源" }
         if key == "归属" { return card.kind == .etf ? "分组" : "归属" }
         if key == "备注" && card.kind == .company { return "关注理由" }
         if card.kind == .flow {
             if key == "类别" { return heading == "出入金" ? "方向" : "类型" }
-            if card["类别"] == "兑换" { return ["金额":"付出金额","转入金额":"到账金额","币种":"付出币种","转入币种":"收到币种"][key] ?? key }
+            if card["类别"] == "兑换" { return ["账户":"转出账户","对方账户":"到账账户","金额":"付出金额","转入金额":"到账金额","币种":"付出币种","转入币种":"收到币种"][key] ?? key }
             if card["类别"] == "分红" && key == "金额" { return "净到账" }
             if card["类别"] == "转账" { return ["账户":"转出","对方账户":"转入"][key] ?? key }
         }
@@ -928,6 +1014,7 @@ private struct StudioRow: View {
             }
         }
         if key == "标题" && card.kind == .article { return "可以留空" }
+        if key == "对方账户" && card["类别"] == "兑换" { return card["账户"].nonempty.map { "同户 · " + $0 } ?? "默认同户" }
         if key == "提醒" { return "yyyy-MM-dd HH:mm" }
         return choicesPrompt(key)
     }
@@ -940,22 +1027,20 @@ private struct StudioRow: View {
             Text(label(key)).font(.footnote).foregroundStyle(Color.muted)
             HStack(spacing:4) {
                 TextField("待补充",text:value(key)).font(.body).keyboardType(.decimalPad).cxID("studio.field." + key)
-                Text(key == "数量" ? "股" : card["币种"]).font(.caption).foregroundStyle(Color.muted)
-            }
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,8).thinLine()
+                Text(key == "数量" ? card.quantityUnit : card["币种"]).font(.caption).foregroundStyle(Color.muted)
+            }.compactFieldStyle()
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)
     }
     @ViewBuilder private func field(_ key:String) -> some View {
         let choices = options(key)
         let icon = ["来源":"link","日期":"calendar","计划":"calendar","截止":"flag","正文":"text.alignleft","账户":"wallet.pass","标题":"pencil","标的":"chart.pie","颜色":"paintpalette","图标":"square.grid.2x2","项目":"folder","备注":"note.text","区域":"square.grid.2x2"][key] ?? "square.and.pencil"
         let memo = ["正文","指令内容","目标"].contains(key)
-        let layout = large || memo ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
+        let layout = large || memo || card.kind.financial ? AnyLayout(VStackLayout(alignment:.leading,spacing:6)) : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:8))
         layout {
-            if !(memo && key != "目标") {
-                HStack(alignment:.firstTextBaseline,spacing:9) {
+            HStack(alignment:.firstTextBaseline,spacing:6) {
                     Image(systemName:icon).frame(width:19)
                     Text(label(key))
-                }.font(.subheadline).foregroundStyle(Color.muted).fixedSize(horizontal:true,vertical:false)
-            }
+            }.cx(12).foregroundStyle(Color.muted).fixedSize(horizontal:true,vertical:false)
             if card.kind == .removeTrade { Text(card[key]) }
             else if key == "类别" && heading == "出入金" {
                 Picker("方向",selection:value(key)) {
@@ -1004,8 +1089,9 @@ private struct StudioRow: View {
                     }
                 }
             } else {
+                HStack(alignment:.center,spacing:3) {
                 TextField(prompt(key),text:value(key),axis:.vertical)
-                    .accessibilityLabel(label(key)).font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo ? .leading : .trailing)
+                    .accessibilityLabel(label(key)).font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo || card.kind.financial ? .leading : .trailing)
                     .cxID("studio.field." + key)
                 if key == "来源", card.kind == .article, let attach {
                     Button(action:attach) { Image(systemName:"paperclip").foregroundStyle(Color.action).frame(width:38,height:40) }
@@ -1013,10 +1099,11 @@ private struct StudioRow: View {
                 }
                 if !choices.isEmpty {
                     Menu { ForEach(choices,id:\.self) { option in Button(option) { value(key).wrappedValue = option } } }
-                    label: { Image(systemName:"chevron.up.chevron.down").frame(width:28,height:36) }.accessibilityLabel("选择" + key)
+                    label: { Image(systemName:"chevron.up.chevron.down").hitArea() }.accessibilityLabel("选择" + key)
                 }
+                }.compactFieldStyle()
             }
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).thinLine()
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,2)
     }
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
@@ -1024,8 +1111,9 @@ private struct StudioRow: View {
                 if app.studio.cards.count > 1 || (!card.selected && !card.needsCheck) {
                     Button { card.selected.toggle() } label: {
                         Image(systemName:card.selected ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.action)
-                            .frame(width:30,height:34)
-                    }.accessibilityLabel(card.selected ? "取消选择" : "选择").cxID("studio.select." + card.title)
+                            .frame(width:44,height:44).contentShape(Rectangle())
+                    }.accessibilityLabel(card.selected ? "取消选择" : "选择")
+                        .accessibilityValue(card.selected ? "已选中" : "未选中").accessibilityAddTraits(card.selected ? .isSelected : []).cxID("studio.select." + card.title)
                 }
                 if let index = app.studio.cards.firstIndex(where:{ $0.id == card.id }), index > 0 {
                     Button {
@@ -1066,11 +1154,12 @@ private struct StudioRow: View {
                 }
             }
             if card.securityCard { securities }
-            if let question = card.question { Text(question).foregroundStyle(Color.action) }
+            if let question = card.question { Text(question).foregroundStyle(Color.muted) }
+            flowDirection
             if card.kind != .task {
                 ForEach(keys,id:\.self) { key in
                     if key == "数量" && [.trade,.holding].contains(card.kind) {
-                        if large { field("数量"); field("价格") }
+                        if stackActions { number("数量"); number("价格") }
                         else { HStack(alignment:.top,spacing:12) { number("数量"); number("价格") } }
                     } else { field(key) }
                 }
@@ -1118,9 +1207,10 @@ private struct StudioRow: View {
                     HStack {
                         Text(r.type == "buy" ? "合计支出" : "合计收入")
                         Spacer()
-                        Text(Figures.cash(net,currency)).foregroundStyle(Color.action).monospacedDigit()
+                        Text(Figures.cash(net.map { r.type == "buy" ? -abs($0) : abs($0) },currency,signed:true))
+                            .foregroundStyle(Color.ink).monospacedDigit()
                     }.cx(15,.semibold)
-                    if currency != "CNY" { Text("折合人民币 " + Figures.cash(amounts.netCNY)).cx(12) }
+                    if currency != "CNY" { Text("折合人民币 " + Figures.cash(amounts.netCNY.map { r.type == "buy" ? -abs($0) : abs($0) }, signed:true)).cx(12) }
                 } else { Text("请补齐实际成交信息，未成交不入账").foregroundStyle(Color.danger) }
             }
             if [.note,.review,.idea,.article].contains(card.kind) {
@@ -1139,12 +1229,7 @@ private struct StudioRow: View {
                     .onChange(of:card.createProject) { _,_ in card.reviewed = false }
             }
             if card.kind == .holding { Text("期初持仓按含费成本记入，不扣现金。").font(.footnote) }
-            if card.needsCheck {
-                Toggle("已核对这项" + card.kind.rawValue,isOn:Binding(get:{ card.reviewed },set:{ checked in
-                    card.reviewed = checked
-                    if single { card.selected = checked }
-                })).cxID("studio.review." + card.kind.rawValue)
-            }
+            reviewFooter
         }.padding(.horizontal,card.kind == .task ? 3 : 14).padding(.vertical,10).plate(19)
             .sheet(isPresented:Binding(get:{ !dateKey.isEmpty },set:{ if !$0 { dateKey = "" } })) {
                 NavigationStack {

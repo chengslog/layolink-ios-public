@@ -279,8 +279,8 @@ extension Workspace {
             if let section, section != .overview, row.section != section { return false }
             if term.isEmpty { return true }
             var fields: [String?] = [row.displayDate, names[row.stockId ?? ""]]
-            if masked && row.isTrade {
-                fields.append(row.direction)
+            if masked && row.hasPrivateFigures {
+                fields.append(row.isTrade ? row.direction : "报告复盘")
             } else {
                 fields += [row.headline, row.body, row.source, row.author, row.note, row.url]
             }

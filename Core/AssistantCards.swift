@@ -7,6 +7,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
         case task = "待办", edit = "修改", finish = "完成", delete = "删除"
         case removeTrade = "删除交易", trade = "交易", flow = "资金", note = "手记", review = "复盘", article = "文章"
         var taskAction: Bool { [.task,.edit,.finish,.delete].contains(self) }
+        var destructive: Bool { self == .delete || self == .removeTrade }
         var financial: Bool { self == .holding || self == .account || self == .trade || self == .flow || self == .removeTrade }
         var fields: [String] {
             switch self {
@@ -45,8 +46,51 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     var manualNet: [String]?
     var dividendIdentity: [String] { ["类别","账户","标的","日期","币种","金额"].map { self[$0] } }
     var clearing: Bool { kind == .edit && clearFields?.isEmpty == false }
+    static func clearDestructiveSelections(_ rows: inout [Self]) {
+        guard rows.count > 1 else { return }
+        for i in rows.indices where rows[i].kind.destructive {
+            rows[i].selected = false
+            rows[i].reviewed = false
+        }
+    }
+    var quantityUnit: String {
+        chosen?.match.etf == true || self["市场"] == "ETF" ? "份" : "股"
+    }
+    var flowIsDebit: Bool { ["转出", "转账", "兑换", "费用"].contains(self["类别"]) }
+    var flowDirection: String {
+        let category = self["类别"]
+        let name = ["费用","利息"].contains(category) ? flowDetail : category
+        guard !name.isEmpty else { return "待核对方向" }
+        return name + (flowIsDebit ? "（记负 −）" : "（记正 +）")
+    }
+    var destinationAccount: String {
+        if self["类别"] == "兑换" { return self["对方账户"].nonempty ?? self["账户"] }
+        return self["对方账户"]
+    }
+    mutating func updateField(_ key: String, value: String) {
+        self[key] = value
+        if kind == .flow && self["类别"] == "转账" {
+            self["转入金额"] = self["金额"]
+            self["转入币种"] = self["币种"]
+        }
+        // An empty FX destination follows the debit account. An explicit one is independent.
+    }
+    var flowSummary: String? {
+        guard kind == .flow else { return nil }
+        let source = self["账户"].nonempty ?? "未选账户"
+        let from = (flowIsDebit ? "− " : "+ ") + self["币种"] + " " + (self["金额"].nonempty ?? "—")
+        if ["转账","兑换"].contains(self["类别"]) {
+            let to = "+ " + self["转入币种"] + " " + (self["转入金额"].nonempty ?? "—")
+            return source + " " + from + " → " + (destinationAccount.nonempty ?? "未选账户") + " " + to
+        }
+        return flowDirection + " · " + source + " " + from
+    }
     var confirmationText: String {
         var fields = kind.fields.compactMap { key in self[key].nonempty.map { key + " " + $0 } }
+        if let flowSummary {
+            fields = [flowSummary] + ["日期","标的","备注"].compactMap { key in self[key].nonempty.map { key + " " + $0 } }
+        }
+        if kind == .project { fields = fields.map { $0.hasPrefix("计划 ") ? "截止 " + $0.dropFirst(3) : $0 } }
         if draftDone == true && kind == .task { fields.append("标记完成") }
         if securityCard, let item = chosen {
             fields.append(item.source + " · " + item.label)
@@ -915,7 +959,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                     if flow["转入金额"].isEmpty { flow["转入金额"] = flow["金额"] }
                     if flow["转入币种"].isEmpty { flow["转入币种"] = flow["币种"] }
                 }
-                if flow["类别"] == "兑换" && flow["对方账户"].isEmpty { flow["对方账户"] = flow["账户"] }
+                if flow["类别"] == "兑换" { flow["对方账户"] = c.destinationAccount }
                 try flow.saveFlow(in:&copy)
                 continue
             }
@@ -950,8 +994,9 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             }
             let owner = c["标的"].isEmpty ? nil : try c.stock(in:copy).id
             var record = Record.new(c.kind == .review ? .reviews : c.kind == .article ? .articles : .ideas,company:owner)
-            if c.kind == .article { record.publishedAt = day.iso } else { record.date = day.iso }
+            if c.kind == .article { record.publishedAt = nil } else { record.date = day.iso }
             record.layoAssistant = true
+            if c.isReportDraft { record.source = Record.reportSource }
             if let stamp = c["日期"].nonempty {
                 _ = try DayBoundary(iso:stamp)
                 record.date = stamp

@@ -1,6 +1,23 @@
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+    var cxReduceTransparency: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.opaqueFixture { return true }
+        #endif
+        return accessibilityReduceTransparency
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    private static let opaqueFixture: Bool = {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-ChaoXiScreens"), args.contains("-OpaqueFixture"),
+              let k = args.firstIndex(of: "-TestStorage"), args.indices.contains(k+1) else { return false }
+        return UUID(uuidString: args[k+1]) != nil
+    }()
+    #endif
+}
+
 enum LayoMotion {
     static let microTap = Animation.spring(duration: 0.22, bounce: 0.15)
     static let tabLens = Animation.spring(duration: 0.34, bounce: 0.18)
@@ -337,7 +354,7 @@ private struct ScrollTail: ViewModifier {
 
 private struct AirSurfaceModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.cxReduceTransparency) private var reduceTransparency
     let radius: CGFloat
     let shadow: Bool
 
@@ -369,7 +386,7 @@ private struct AirSurfaceModifier: ViewModifier {
 
 // The bar and status area share a single backing. The scroll edge softens only its lower boundary.
 struct TopBarSurface: View {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.cxReduceTransparency) private var opaque
     var body: some View {
         Color.canvasEdge.ignoresSafeArea(edges: .top)
             .overlay(alignment: .bottom) {
@@ -381,7 +398,7 @@ struct TopBarSurface: View {
 
 private struct ChromeGlass<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.cxReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var still
     let shape: S
     var prominent = false
@@ -423,7 +440,7 @@ private struct ChromeGlass<S: Shape>: ViewModifier {
 
 private struct ChromeIdentity: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.cxReduceTransparency) private var opaque
     let id: String
     let namespace: Namespace.ID
     @ViewBuilder func body(content: Content) -> some View {
@@ -444,14 +461,22 @@ extension View {
     func toolbarGlass<S: Shape>(in shape: S, clear: Bool = false) -> some View {
         modifier(ChromeGlass(shape: shape, clear: clear))
     }
-    @ViewBuilder func floatingButton(prominent: Bool) -> some View {
+    func floatingButton(prominent: Bool) -> some View {
+        modifier(NativeFloatingAction(prominent: prominent))
+    }
+}
+
+private struct NativeFloatingAction: ViewModifier {
+    @Environment(\.cxReduceTransparency) private var opaque
+    let prominent: Bool
+    @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *), !UIAccessibility.isReduceTransparencyEnabled {
-            if prominent { buttonStyle(.glassProminent).tint(Color.btnStrongBg) }
-            else { buttonStyle(.glass) }
-        } else { buttonStyle(CapsuleActionStyle(primary: prominent)) }
+        if #available(iOS 26, *), !opaque {
+            if prominent { content.buttonStyle(.glassProminent).tint(Color.btnStrongBg) }
+            else { content.buttonStyle(.glass) }
+        } else { content.buttonStyle(CapsuleActionStyle(primary: prominent)) }
         #else
-        buttonStyle(CapsuleActionStyle(primary: prominent))
+        content.buttonStyle(CapsuleActionStyle(primary: prominent))
         #endif
     }
 }
@@ -644,7 +669,7 @@ struct Ring: View {
 // The canvas is drawn once behind the active page, including its safe areas.
 struct Horizon: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.cxReduceTransparency) private var reduceTransparency
     var tab: AppTab
     var detail = false
 
@@ -671,7 +696,7 @@ struct Horizon: View {
 // Single Hero Card surface (24pt radius; Obsidian #171920 in Soft Monolith Light).
 struct AirHeroCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.cxReduceTransparency) private var reduceTransparency
     @ViewBuilder var content: () -> Content
 
     var body: some View {

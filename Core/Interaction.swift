@@ -553,7 +553,8 @@ extension AppStore {
         workspace.search(query, section: section, maskTrades: isLocked)
     }
     func visibleHeadline(_ row: Record) -> String {
-        isLocked && row.isTrade ? row.direction + " · 金额已隐藏" : row.headline
+        if isLocked && row.isReportReview { return "报告复盘 · 已隐藏" }
+        return isLocked && row.isTrade ? row.direction + " · 金额已隐藏" : row.headline
     }
     var isRoot: Bool { path.isEmpty }
     var activeScope: TaskScope? {
@@ -996,7 +997,7 @@ extension AppStore {
             let title = (owner?.visibleName ?? "投资手记") + " · " + record.section.rawValue
             return AssistantContext(
                 title: title, owner: owner?.id, section: record.section, recordKey: record.key,
-                selection: isLocked && record.isTrade ? nil : record.headline + "\n" + (record.body ?? ""))
+                selection: isLocked && record.hasPrivateFigures ? nil : record.headline + "\n" + (record.body ?? ""))
         }
         if let id = stockID, let company = workspace.company(id), company.hidden != true {
             return AssistantContext(

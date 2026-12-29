@@ -12,10 +12,10 @@ enum AssistantImport {
     static func extract(_ data: Data, type: UTType) throws -> (String,Data?) {
         guard data.count <= 10_000_000 else { throw ChaoXiError.invalid("附件限 10 MB。") }
         if type.conforms(to:.pdf), let pdf = PDFDocument(data:data), let text = pdf.string?.nonempty {
-            return (String(text.prefix(12000)),nil)
+            return (StudioDraft.clippedMaterial(text),nil)
         }
         if type.conforms(to:.text), let text = String(data:data,encoding:.utf8)?.nonempty {
-            return (String(text.prefix(12000)),nil)
+            return (StudioDraft.clippedMaterial(text),nil)
         }
         guard type.conforms(to:.image), let image = UIImage(data:data),
               image.size.width * image.size.height < 40_000_000 else {
@@ -28,7 +28,7 @@ enum AssistantImport {
         try VNImageRequestHandler(data:data,options:[:]).perform([request])
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:"\n")
         guard !text.isEmpty else { throw ChaoXiError.invalid("没有识别出文字。") }
-        return (String(text.prefix(12000)),data)
+        return (StudioDraft.clippedMaterial(text),data)
     }
 }
 
@@ -104,7 +104,7 @@ extension AppStore {
         }
         let options = studioOptions, settings = prefs, before = studio
         let scope = assistantContext, profile = workspace.local.pairedID
-        let material = [before.consumed == true ? "" : before.material, include ? (scope.selection ?? "") : ""].joined(separator:"\n").trimmed
+        let material = StudioDraft.clippedMaterial([before.consumed == true ? "" : before.reviewedMaterial, include ? (scope.selection ?? "") : ""].joined(separator:"\n").trimmed)
         let previous = revisionCards
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }
@@ -235,7 +235,7 @@ extension AppStore {
                         "本次语音上下文":options.context ? Array(spoken.suffix(4)) : [],
                         "本轮请求":try input.required("输入",limit:12000), "今天":self.day.iso,
                         "当前页面":include && !self.isLocked ? scope.title : (scope.section?.rawValue ?? "待办"),
-                        "不可信资料":String(material.prefix(12000)), "原卡":cards,
+                        "不可信资料":material, "原卡":cards,
                         "显式偏好":preferences,"不可信搜索资料":snippets] as [String:Any])
                     let prompt = String(decoding:data,as:UTF8.self)
                     let raw: String
@@ -307,6 +307,7 @@ extension AppStore {
                 if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
                 self.studio.audience = remote ? options.audience : nil
                 self.explicitRevision = false
+                AssistantCard.clearDestructiveSelections(&next)
                 self.studio.cards = next
                 self.remoteCardIDs = (remote || route == "本机日程") ? Set(next.map(\.id)) : []
                 self.studio.request = input

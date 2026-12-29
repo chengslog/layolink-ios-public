@@ -31,7 +31,10 @@ struct StudioOptions: Codable, Equatable {
 }
 struct StudioDraft: Codable, Equatable {
     var cards: [AssistantCard] = []
+    static let materialLimit = 12_000
+    static func clippedMaterial(_ text: String) -> String { String(text.prefix(materialLimit)) }
     var material = ""
+    var reviewedMaterial: String { Self.clippedMaterial(material) }
     var image: Data?
     var source = ""
     var request = ""
@@ -68,6 +71,24 @@ struct StudioDraft: Codable, Equatable {
         self = next
     }
     var consumed: Bool?
+}
+extension AssistantCard {
+    // Use the existing record source. Historical and handwritten reviews receive no heuristics.
+    static func reportDraft(_ report: String, includeFigures: Bool = false) -> Self {
+        let heading = report.split(separator: "\n").first.map(String.init) ?? ""
+        let command = String(heading.split(separator: "·").first ?? "").trimmed
+        let date = String(heading.suffix(10))
+        let stamp = DayBoundary.stamp(date) == nil ? "" : " · " + date
+        let category = LocalReport.commands.contains(command) ? command : "本机报告"
+        let title = category + "复盘" + stamp
+        let subjects = ["资产", "市值", "收益率", "持仓", "成交", "费用", "余额", "投资", "待办", "跟踪"]
+            .filter { report.contains($0) }
+        let scope = subjects.isEmpty ? category : subjects.joined(separator: "、")
+        let summary = "已核对" + scope + "。此摘要不含账户、原文和金额。"
+        return Self(kind:.review, values:["标题": title, "正文": includeFigures ? report : summary,
+                                          "报告来源": Record.reportSource], selected:true)
+    }
+    var isReportDraft: Bool { kind == .review && self["报告来源"] == Record.reportSource }
 }
 struct LocalReport {
     var text = ""

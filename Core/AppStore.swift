@@ -384,12 +384,31 @@ final class AppStore {
             try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
             if test { testClock = now }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") {
+                if let n = args.firstIndex(of:"-Scene49"), args.indices.contains(n+1) {
+                    switch args[n+1] {
+                    case "tasks": tab = .tasks
+                    case "journal": tab = .journal
+                    case "settings": path = [.settings]
+                    case "appearance": path = [.settings, .appearance]
+                    case "assistant":
+                        revealFigures()
+                        configureStudio { $0.provider = .plan }
+                        studio.request = "帮我记一笔融资利息支出，12 元，记在港股主账户。"
+                        assistantReply = AssistantAnswer(reply:"请核对方向、金额与账户，确认后再记账。")
+                        studio.cards = [AssistantCard(kind:.flow, values:["类别":"费用", "备注":"【利息支出】融资利息",
+                            "金额":"12.00","币种":"CNY","账户":"港股主账户","日期":day.iso])]
+                        assistantOpen = true
+                        voicePhase = .typing
+                    default: break
+                    }
+                    if args.contains("-LeftFixture") { workspace.local.leftHanded = true }
+                }
                 if let n = args.firstIndex(of:"-CardLayoutTest"), args.indices.contains(n+1) {
                     revealFigures()
                     let rows = try AssistantCard.decode(args[n+1],in:workspace,original:"").1
                     studio.cards = rows.map { row in
                         var value = row
-                        value.selected = !value.needsCheck
+                        value.selected = !value.needsCheck && !value.kind.destructive
                         return value
                     }
                     assistantOpen = true

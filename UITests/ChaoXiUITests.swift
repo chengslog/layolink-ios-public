@@ -21,6 +21,106 @@ final class ChaoXiUITests: XCTestCase {
         picture.lifetime = .keepAlways
         add(picture)
     }
+    // Only these synthetic screenshots are eligible for the public scene artefact.
+    @MainActor private func layoutEvidence(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.45)
+        let screen = XCUIScreen.main.screenshot()
+        let png = XCTAttachment(data: screen.pngRepresentation, uniformTypeIdentifier: "public.png")
+        png.name = "Layout49-" + name + ".png"
+        png.lifetime = .keepAlways
+        add(png)
+    }
+    @MainActor func testStableNavigation49() {
+        let app = boot()
+        let ids = ["tab.today", "tab.tasks", "tab.journal", "assistant.open", "add"]
+        for (tab, name) in [("tab.today","today"),("tab.tasks","tasks"),("tab.journal","journal")] {
+            if name != "today" { tap(app, tab) }
+            Thread.sleep(forTimeInterval: 0.5)
+            let targets = ids.map { find(app, $0) }
+            let initial = targets.map(\.frame)
+            for (index, frame) in initial.enumerated() {
+                print("D49 \(ids[index]) \(frame)")
+                XCTAssertGreaterThanOrEqual(frame.width, 43.9)
+                XCTAssertGreaterThanOrEqual(frame.height, 43.9)
+            }
+            layoutEvidence(name + "-rest")
+            for up in [true, false] {
+                if up { app.swipeUp() } else { app.swipeDown() }
+                Thread.sleep(forTimeInterval: 0.65)
+                for i in targets.indices {
+                    let current = targets[i].frame
+                    XCTAssertEqual(current.width, initial[i].width, accuracy: 0.5)
+                    XCTAssertEqual(current.height, initial[i].height, accuracy: 0.5)
+                    XCTAssertEqual(current.minX, initial[i].minX, accuracy: 0.5)
+                    XCTAssertEqual(current.minY, initial[i].minY, accuracy: 0.5)
+                    XCTAssertTrue(targets[i].isHittable)
+                }
+                if up { layoutEvidence(name + "-scroll") }
+            }
+        }
+        let mark = find(app,"settings")
+        XCTAssertGreaterThanOrEqual(mark.frame.width, 43.9)
+        XCTAssertGreaterThanOrEqual(mark.frame.height, 43.9)
+        tap(app, "settings")
+        let entry = find(app, "settings.外观与主题")
+        let layout = find(app, "settings.文字与布局")
+        layoutEvidence("settings")
+        let height = layout.frame.maxY - entry.frame.minY
+        XCTAssertLessThan(height / (app.frame.height - 110), 0.25)
+        XCTAssertTrue(find(app,"settings.同步与数据").isHittable)
+        XCTAssertTrue(find(app,"switch.今日进度").isHittable)
+        XCTAssertFalse(app.buttons["theme.air_glass"].exists)
+        tap(app, "settings.外观与主题")
+        XCTAssertTrue(find(app,"theme.air_glass").isHittable)
+        XCTAssertTrue(find(app,"theme.soft_monolith").isHittable)
+        layoutEvidence("appearance")
+    }
+
+    @MainActor func testPrivateFigures49() {
+        let app = boot()
+        tap(app,"tab.journal")
+        let initial = find(app,"period.value").label
+        XCTAssertNotEqual(initial,"••••")
+        tap(app,"portfolio.privacy")
+        XCTAssertEqual(find(app,"period.value").label,"••••")
+        layoutEvidence("journal-locked")
+        tap(app, "tab.today")
+        XCTAssertEqual(find(app,"today.value").label,"••••")
+        tap(app,"today.privacy")
+        tap(app, "tab.journal")
+        XCTAssertEqual(find(app,"period.value").label,initial)
+    }
+
+    @MainActor func testLedgerTail49() {
+        for narrow in [false,true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-ChaoXiScreens",
+                                   "-TestStorage",UUID().uuidString,"-Scene49","assistant"] + (narrow ? ["-CompactFixture"] : [])
+            app.launch()
+            let submit = find(app,"studio.accept")
+            let cancel = find(app,"studio.cancel")
+            XCTAssertTrue(find(app,"studio.direction").label.contains("利息支出"))
+            XCTAssertTrue(find(app,"studio.signed.amount").label.contains("−"))
+            XCTAssertFalse(submit.isEnabled)
+            let toggle = find(app,"studio.review.资金")
+            for _ in 0..<5 where !toggle.isHittable || !cancel.isHittable {
+                app.swipeUp()
+            }
+            print("D49 \(toggle.frame) \(submit.frame) \(cancel.frame)")
+            layoutEvidence(narrow ? "ledger-320" : "ledger")
+            XCTAssertTrue(toggle.isHittable)
+            XCTAssertLessThanOrEqual(toggle.frame.maxY, submit.frame.minY + 2)
+            if narrow {
+                XCTAssertLessThanOrEqual(submit.frame.maxY,cancel.frame.minY + 1)
+            } else {
+                XCTAssertLessThanOrEqual(submit.frame.maxX,cancel.frame.minX + 1)
+            }
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+            layoutEvidence(narrow ? "ledger-320-reviewed" : "ledger-reviewed")
+            app.terminate()
+        }
+    }
     @MainActor private func find(
         _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
     ) -> XCUIElement {

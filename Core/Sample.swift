@@ -208,6 +208,9 @@ enum JournalSection: String, CaseIterable, Identifiable {
 }
 
 struct Record: Codable, Identifiable, Equatable {
+    static let reportSource = "assistantReport"
+    var isReportReview: Bool { section == .reviews && source == Self.reportSource }
+    var hasPrivateFigures: Bool { isTrade || isReportReview }
     let id: String
     var stockId: String?
     var type: String?

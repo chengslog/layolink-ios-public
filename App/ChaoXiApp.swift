@@ -1,6 +1,7 @@
 import Combine
 import LocalAuthentication
 import SwiftUI
+import UIKit
 
 @main
 struct ChaoXiApp: App {
@@ -51,6 +52,10 @@ struct StartView: View {
         Group {
             if let app {
                 RootView().frame(width:previewWidth).environment(app).environment(updates).environment(\.cxLargerText, app.prefs.largerText)
+                    .background {
+                        SnapshotShield(protect: app.prefs.privateFigures || app.prefs.useBiometrics || app.path.last == .funds)
+                            .frame(width: 0, height: 0).allowsHitTesting(false)
+                    }
                     .sheet(isPresented: $updates.showing, onDismiss: updates.postpone) {
                         if let item = updates.release {
                             UpdateSheet(item: item)
@@ -469,4 +474,39 @@ struct NoticeBar: View {
         .transition(.opacity)
         .accessibilityElement(children: .contain)
     }
+}
+
+// A native sheet can sit above the SwiftUI root. Cover only the window that hosts
+// this view, synchronously before it becomes inactive, including presented sheets.
+private struct SnapshotShield: UIViewRepresentable {
+    let protect: Bool
+    final class Host: UIView {
+        var protect = false
+        private let cover = UIView()
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            cover.backgroundColor = UIColor(Color.canvasEdge)
+            cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            cover.accessibilityViewIsModal = true
+            cover.isAccessibilityElement = true
+            cover.accessibilityLabel = "内容已隐藏"
+            NotificationCenter.default.addObserver(self, selector: #selector(hideContent),
+                name: UIApplication.willResignActiveNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(revealContent),
+                name: UIApplication.didBecomeActiveNotification, object: nil)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { revealContent() }
+        }
+        @objc private func hideContent() {
+            guard protect, let window else { return }
+            cover.frame = window.bounds
+            window.addSubview(cover)
+        }
+        @objc private func revealContent() { cover.removeFromSuperview() }
+    }
+    func makeUIView(context: Context) -> Host { Host(frame: .zero) }
+    func updateUIView(_ host: Host, context: Context) { host.protect = protect }
 }
