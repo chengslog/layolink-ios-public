@@ -416,7 +416,7 @@ struct TaskDirectoryView: View {
                             HStack(spacing: 12) {
                                 FolderIcon(kind: kind, item: group)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(book.directoryLabel(kind, group)).cx(15.5, .medium).foregroundStyle(Color.ink)
+                                    Text(app.directoryLabel(kind, group)).cx(15.5, .medium).foregroundStyle(Color.ink)
                                         .lineLimit(2).multilineTextAlignment(.leading)
                                     if kind == .projects, let detail = TaskDeadline(group.deadline, day: app.day, now: app.now) {
                                         Text(detail.label).cx(12).monospacedDigit()

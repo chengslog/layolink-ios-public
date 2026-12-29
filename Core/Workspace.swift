@@ -195,13 +195,17 @@ struct Workspace {
         return result
     }
 
-    func groups(_ kind: Directory) -> [GroupItem] {
-        var items: [GroupItem]
+    private func groupSources(_ kind: Directory) -> ([GroupItem], [GroupItem]) {
         switch kind {
-        case .projects: items = sample.things.projects + local.projects
-        case .areas: items = sample.things.areas + local.areas
-        case .tags: items = sample.things.tags + (local.tags ?? [])
+        case .projects: return (sample.things.projects, local.projects)
+        case .areas: return (sample.things.areas, local.areas)
+        case .tags: return (sample.things.tags, local.tags ?? [])
         }
+    }
+
+    func groups(_ kind: Directory) -> [GroupItem] {
+        let (originals, additions) = groupSources(kind)
+        let items = originals + additions
         let sorted = ordered(items.sorted { $0.order < $1.order }, by: local.displayOrders[kind.key])
         if kind == .projects {
             let ranks = ["active": 0, "onhold": 1, "completed": 2, "canceled": 3]
@@ -216,13 +220,20 @@ struct Workspace {
         groups(kind).filter { kind != .projects || ($0.status ?? "active") == "active" }
     }
 
+    // A tag keeps its suffix when a namesake is dragged past it. No display-order sort is needed.
+    func tagAliases() -> [String: String] {
+        let (originals, additions) = groupSources(.tags)
+        var labels: [String: String] = [:]
+        for (name, tags) in Dictionary(grouping: originals + additions, by: \.name) where tags.count > 1 {
+            for (index, id) in tags.map(\.id).sorted().enumerated() {
+                labels[id] = name + " · " + String(index + 1)
+            }
+        }
+        return labels
+    }
+
     func directoryLabel(_ kind: Directory, _ item: GroupItem) -> String {
-        guard kind == .tags else { return item.name }
-        let matches = groups(kind).filter { $0.name == item.name }
-        guard matches.count > 1 else { return item.name }
-        // Stable even after dragging two namesakes past each other.
-        let number = matches.map(\.id).sorted().firstIndex(of: item.id) ?? 0
-        return item.name + " · " + String(number + 1)
+        kind == .tags ? tagAliases()[item.id] ?? item.name : item.name
     }
 
     @discardableResult
@@ -239,7 +250,8 @@ struct Workspace {
     }
 
     func group(_ kind: Directory, id: String) -> GroupItem? {
-        groups(kind).first { $0.id == id }
+        let (originals, additions) = groupSources(kind)
+        return originals.first { $0.id == id } ?? additions.first { $0.id == id }
     }
 
     func title(for scope: TaskScope) -> String {
@@ -394,6 +406,38 @@ struct Workspace {
             return date
         }
         return rows.sorted { arrival($0) > arrival($1) }
+    }
+
+    // Directory badges need membership only. Do not sort the full logbook and every
+    // folder each time the navigation stack reveals the directory.
+    func taskProgressIndex(on day: DayBoundary) -> [TaskScope: (done: Int, total: Int)] {
+        let projects = sample.things.projects + local.projects
+        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let lists = TaskList.allCases.filter { $0 != .logbook }
+        var counts: [TaskScope: (done: Int, total: Int)] = [:]
+        func count(_ scope: TaskScope, done: Bool) {
+            counts[scope, default: (0, 0)].total += 1
+            if done { counts[scope, default: (0, 0)].done += 1 }
+        }
+        for row in allTasks where row.parentId == nil && (row.done || row.status == "todo") {
+            let project = row.projectId.flatMap { byID[$0] }
+            if row.done {
+                // Logbook rows are visible entries. Only Today and folders report a done fraction.
+                count(.list(.logbook), done: false)
+                if day.contains(row.completedDate ?? row.updated) { count(.list(.today), done: true) }
+            } else {
+                for list in lists where includes(row, project: project, in: .list(list), on: day) {
+                    count(.list(list), done: false)
+                }
+            }
+            if let id = row.projectId { count(.directory(.projects, id), done: row.done) }
+            if let id = row.areaId { count(.directory(.areas, id), done: row.done) }
+            if let id = project?.areaId, id != row.areaId { count(.directory(.areas, id), done: row.done) }
+            if let tags = row.tags {
+                for id in Set(tags) { count(.directory(.tags, id), done: row.done) }
+            }
+        }
+        return counts
     }
 
     func tasks(_ scope: TaskScope, on day: DayBoundary) -> [TodoItem] {

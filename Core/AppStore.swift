@@ -145,7 +145,8 @@ final class AppStore {
         }
         return taskCompletion?[row.id] ?? row.done
     }
-    @ObservationIgnored private var counts: [TaskScope:(done:Int,total:Int,ratio:Double)] = [:]
+    @ObservationIgnored private var counts: [TaskScope: (done: Int, total: Int)]?
+    @ObservationIgnored private var aliases: [String: String]?
     @ObservationIgnored private var pageGroups: [TaskScope:[TaskBucket]] = [:]
 
     func hasSubitems(_ id: String) -> Bool {
@@ -155,14 +156,17 @@ final class AppStore {
         }
         return taskParents?.contains(id) == true
     }
-    func taskProgress(_ scope: TaskScope) -> (done:Int,total:Int,ratio:Double) {
+    func directoryLabel(_ kind: Directory, _ item: GroupItem) -> String {
+        guard kind == .tags else { return item.name }
+        let book = workspace
+        if aliases == nil { aliases = book.tagAliases() }
+        return aliases?[item.id] ?? item.name
+    }
+    func taskProgress(_ scope: TaskScope) -> (done: Int, total: Int, ratio: Double) {
         let book = workspace, date = day
-        if let result = counts[scope] { return result }
-        let done = book.completed(scope,day:date).count
-        let total = book.tasks(scope,on:date).count + done
-        let result = (done,total,Double(done) / Double(max(1,total)))
-        counts[scope] = result
-        return result
+        if counts == nil { counts = book.taskProgressIndex(on: date) }
+        let value = counts?[scope] ?? (done: 0, total: 0)
+        return (value.done, value.total, Double(value.done) / Double(max(1, value.total)))
     }
     func pageBuckets(_ scope: TaskScope, filter: String?, adding: TaskDraft?) -> [TaskBucket] {
         let book = workspace, date = day
@@ -179,7 +183,8 @@ final class AppStore {
         didSet {
             taskParents = nil
             taskCompletion = nil
-            counts.removeAll()
+            counts = nil
+            aliases = nil
             pageGroups.removeAll()
             let changedProfile = workspace.sample.source != oldValue.sample.source
                 || workspace.local.pairedID != oldValue.local.pairedID
@@ -199,7 +204,7 @@ final class AppStore {
     }
     private(set) var day = DayBoundary(Date()) {
         didSet {
-            if day != oldValue { counts.removeAll(); pageGroups.removeAll() }
+            if day != oldValue { counts = nil; pageGroups.removeAll() }
         }
     }
     var tab: AppTab = .today {

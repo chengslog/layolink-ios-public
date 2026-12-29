@@ -451,7 +451,7 @@ struct TagBoard: View {
                     } label: {
                         HStack(spacing: 14) {
                             FolderIcon(kind: .tags, item: tag)
-                            Text(app.workspace.directoryLabel(.tags, tag)).cx(15, on ? .semibold : .regular).foregroundStyle(
+                            Text(app.directoryLabel(.tags, tag)).cx(15, on ? .semibold : .regular).foregroundStyle(
                                 on ? Color.sky : Color.ink)
                             Spacer()
                             if managing {

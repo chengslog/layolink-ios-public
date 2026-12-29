@@ -409,7 +409,7 @@ struct TaskCard: View {
                             Button { show(.tags) } label: {
                                 HStack(spacing: 5) {
                                     Circle().fill(tagColor).frame(width: 7, height: 7)
-                                    Text(book.directoryLabel(.tags, tag)).cx(12, .medium).foregroundStyle(Color.deep)
+                                    Text(app.directoryLabel(.tags, tag)).cx(12, .medium).foregroundStyle(Color.deep)
                                 }
                                 .padding(.horizontal, 9).frame(minHeight: 26)
                                 .background(tagColor.opacity(0.11), in: Capsule())

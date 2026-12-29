@@ -525,6 +525,50 @@ final class Checker {
         }
     }
 
+    private func verifyTaskProgress(_ original: Workspace, day: DayBoundary) throws {
+        var book = original
+        book.local.projects += [
+            GroupItem(id: "joined", name: "通用", order: 2, areaId: "linked", status: "active"),
+            GroupItem(id: "paused", name: "暂停", order: 3, areaId: "linked", status: "onhold"),
+            GroupItem(id: "archived", name: "存档", order: 4, areaId: "linked", status: "canceled")
+        ]
+        book.local.tasks += [
+            TodoItem(id: "overlap", title: "同一区域", status: "todo", projectId: "joined",
+                     areaId: "linked", tags: ["alpha", "alpha"], startDate: day.start, order: 0),
+            TodoItem(id: "inherit", title: "双区域", status: "done", projectId: "joined",
+                     areaId: "direct", tags: ["alpha", "beta"], order: 1, updated: day.next - 1),
+            TodoItem(id: "child", title: "子项", status: "done", parentId: "overlap",
+                     projectId: "joined", areaId: "linked", order: 2, completedDate: day.start),
+            TodoItem(id: "hidden", title: "已取消", status: "canceled", projectId: "joined", order: 3),
+            TodoItem(id: "hold", title: "已暂停", status: "todo", projectId: "paused",
+                     deadline: day.start, order: 4),
+            TodoItem(id: "archived-row", title: "已归档", status: "todo", projectId: "archived",
+                     startDate: day.next, order: 5),
+            TodoItem(id: "orphan", title: "未匹配", status: "todo", projectId: "missing",
+                     areaId: "direct", tags: ["alpha"], someday: true, order: 6),
+            TodoItem(id: "reopen", title: "撤销", status: "done", projectId: "joined",
+                     deadline: day.next, order: 7, completedDate: day.next),
+            TodoItem(id: "next", title: "跨日", status: "todo", projectId: "joined", order: 8)
+        ]
+        book.local.completions["reopen"] = -1
+        book.local.completions["next"] = day.next
+        var scopes = TaskList.allCases.map(TaskScope.list)
+        for kind in Directory.allCases {
+            scopes += book.groups(kind).map { .directory(kind, $0.id) }
+        }
+        scopes += [.directory(.areas, "linked"), .directory(.areas, "direct"), .directory(.projects, "missing"),
+                   .directory(.tags, "alpha"), .directory(.tags, "beta"), .directory(.tags, "empty")]
+        for date in [day, DayBoundary(DayBoundary.date(day.next))] {
+            let index = book.taskProgressIndex(on: date)
+            for scope in scopes {
+                let count = index[scope] ?? (done: 0, total: 0)
+                let done = book.completed(scope, day: date).count
+                try check(count.done == done && count.total == done + book.tasks(scope, on: date).count,
+                          "directory progress matches displayed rows \(scope.key)")
+            }
+        }
+    }
+
     @MainActor
     func exerciseNavigation(first: Snapshot, day: DayBoundary) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -534,6 +578,10 @@ final class Checker {
         let now = DayBoundary.date(day.start + 3_600_000)
         let app = try AppStore(sample: first, archive: disk, now: now)
         try check(app.tab == .today && app.path.isEmpty && !app.showMenu, "boot route")
+        try verifyTaskProgress(app.workspace, day: day)
+        for tag in app.workspace.groups(.tags) {
+            try check(app.directoryLabel(.tags, tag) == app.workspace.directoryLabel(.tags, tag), "stable tag labels")
+        }
         for scope in [TaskScope.list(.logbook),.list(.today),.directory(.projects,"project-0")] {
             let rows = app.workspace.tasks(scope,on:app.day)
             let progress = app.taskProgress(scope)
@@ -600,8 +648,13 @@ final class Checker {
         let invalid = again.update { try $0.addGroup(.projects, name: " ") }
         try check(
             invalid == nil && again.workspace.local == before && again.message != nil, "feedback on unsaved form")
+        _ = again.taskProgress(.list(.today))
         again.refreshDay(now: DayBoundary.date(day.next))
         try check(again.day.start == day.next && again.workspace.local.anchor == day.start, "new day")
+        let afterMidnight = again.taskProgress(.list(.today))
+        try check(afterMidnight.done == again.workspace.completed(.list(.today), day: again.day).count
+                  && afterMidnight.total - afterMidnight.done == again.workspace.tasks(.list(.today), on: again.day).count,
+                  "directory refresh at midnight")
         again.openList(.list(.today))
         again.startTask(in: .list(.today), heading: "evening", before: "todo-2")
         try check(again.taskDraft?.item.startDate == again.day.eveningStart, "drag + into evening")
@@ -613,7 +666,10 @@ final class Checker {
         again.editTask(queued)
         again.taskDraft?.item.notes = "保留的备注"
         again.finishEditing(preserve: true)
+        let beforeLogbook = again.taskProgress(.list(.logbook))
         try check(again.perform("已移入日志") { $0.toggle(queued, now: now) }, "complete after saving a note draft")
+        try check(again.taskProgress(.list(.logbook)).total == beforeLogbook.total + 1,
+                  "directory refresh after completion")
         again.openList(.list(.logbook))
         again.editTask(queued)
         try check(again.taskDraft?.item.done == true && again.taskDraft?.item.notes == "保留的备注",

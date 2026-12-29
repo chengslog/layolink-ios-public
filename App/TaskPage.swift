@@ -403,7 +403,7 @@ struct TaskPage: View {
         var rows = [("", "全部"), ("direct", "未分配项目"), ("no-tag", "无标签")]
         rows += book.groups(.projects).map { ("project:" + $0.id, $0.name) }
         rows += book.groups(.areas).map { ("area:" + $0.id, $0.name) }
-        rows += book.groups(.tags).map { ("tag:" + $0.id, book.directoryLabel(.tags, $0)) }
+        rows += book.groups(.tags).map { ("tag:" + $0.id, app.directoryLabel(.tags, $0)) }
         return rows
     }
     var filterName: String { filterOptions.first { $0.0 == filter }?.1 ?? "全部" }

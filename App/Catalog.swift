@@ -102,7 +102,7 @@ struct CatalogView: View {
                         FolderBadge(kind: kind, item: item)
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(app.workspace.directoryLabel(kind, item)).cx(15, .semibold).lineLimit(1)
+                        Text(app.directoryLabel(kind, item)).cx(15, .semibold).lineLimit(1)
                             .opacity(archived ? 0.68 : 1)
                         if kind == .projects {
                             let overdue = (item.deadline ?? Int64.max) < app.day.next && (item.status ?? "active") == "active"
