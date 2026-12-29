@@ -494,7 +494,7 @@ private struct ReceiptTransfer: View {
                                 .background(Color.surfaceInset, in: RoundedRectangle(cornerRadius: CXRadius.button, style: .continuous))
                         }
 
-                        SecureField("64 位独立密钥", text: $key)
+                        SecureField(inputHint: "64 位独立密钥", text: $key)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .privacySensitive()

@@ -271,7 +271,7 @@ struct AssistantDeck: View {
         .sheet(isPresented:$link) {
             NavigationStack {
                 Form {
-                    TextField("https://",text:$address).keyboardType(.URL).textInputAutocapitalization(.never)
+                    TextField(inputHint: "https://",text:$address).keyboardType(.URL).textInputAutocapitalization(.never)
                         .autocorrectionDisabled().cxID("link.url")
                     Text("读取网页正文，发送给助手前可核对。")
                 }.navigationTitle("添加链接").navigationBarTitleDisplayMode(.inline)
@@ -744,8 +744,8 @@ struct AssistantDeck: View {
         }
         if cards.count > 1 && cards.contains(where:{ $0.kind == .task || $0.kind == .edit }) {
             DisclosureGroup("批改所选待办") {
-                TextField("计划 yyyy-MM-dd",text:$plan)
-                TextField("项目名称",text:$project)
+                TextField(inputHint: "计划 yyyy-MM-dd",text:$plan)
+                TextField(inputHint: "项目名称",text:$project)
                 Button("应用到草稿") {
                     app.priorCards = cards
                     for i in cards.indices where cards[i].selected && [.task,.edit].contains(cards[i].kind) {
@@ -789,11 +789,11 @@ private struct StudioRow: View {
             }
             if !card.validSelection || edit == card.id {
                 FieldCaption("证券名称")
-                TextField("输入名称",text:Binding(get:{ card.securityName ?? card["标的"] },set:{
+                TextField(inputHint: "输入名称",text:Binding(get:{ card.securityName ?? card["标的"] },set:{
                     card.prepareSecurity(name:$0,code:card.securityCode ?? "")
                 })).compactFieldStyle().accessibilityLabel("证券名称").cxID("studio.security.name")
                 FieldCaption("证券代码（可选）")
-                TextField("输入准确代码",text:Binding(get:{ card.securityCode ?? "" },set:{
+                TextField(inputHint: "输入准确代码",text:Binding(get:{ card.securityCode ?? "" },set:{
                     card.prepareSecurity(name:card.securityName ?? card["标的"],code:$0)
                 })).autocorrectionDisabled().compactFieldStyle().accessibilityLabel("证券代码").cxID("studio.security.code")
                 Button(searching ? "检索中…" : "查询本机及东方财富") {
@@ -1114,7 +1114,7 @@ private struct StudioRow: View {
         VStack(alignment:.leading,spacing:6) {
             Text(label(key)).font(.footnote).foregroundStyle(Color.muted)
             HStack(spacing:4) {
-                TextField("待补充",text:value(key)).font(.body).keyboardType(.decimalPad).cxID("studio.field." + key)
+                TextField(inputHint: "待补充",text:value(key)).font(.body).keyboardType(.decimalPad).cxID("studio.field." + key)
                 Text(key == "数量" ? card.quantityUnit : card["币种"]).font(.caption).foregroundStyle(Color.muted)
             }.compactFieldStyle()
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)
@@ -1173,7 +1173,7 @@ private struct StudioRow: View {
                 DirectoryColorGrid(current: LayoTagSwatch.named(card[key])?.lightHex) { card[key] = $0.zhName }
             } else {
                 HStack(alignment:.center,spacing:3) {
-                TextField(prompt(key),text:value(key),axis:.vertical)
+                TextField(inputHint: prompt(key),text:value(key),axis:.vertical)
                     .accessibilityLabel(label(key)).font(.body).lineLimit(memo ? 3...8 : 1...6).multilineTextAlignment(large || memo || card.kind.financial ? .leading : .trailing)
                     .cxID("studio.field." + key)
                 if key == "来源", card.kind == .article, let attach {

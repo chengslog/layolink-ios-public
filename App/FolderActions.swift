@@ -186,7 +186,7 @@ struct GroupEditor: View {
                         }
                         if varGoal != nil {
                             TextField(
-                                "项目目标",
+                                inputHint: "项目目标",
                                 text: Binding(get: { item.goal?.title ?? "" }, set: { item.goal?.title = $0 })
                             ).fieldStyle()
                         }

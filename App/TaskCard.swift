@@ -324,7 +324,7 @@ struct TaskCard: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(row.done ? "恢复待办" : "标记完成").cxID("task.check")
-                TextField("新建待办事项", text: $draft.item.title, axis: .vertical)
+                TextField(inputHint: "新建待办事项", text: $draft.item.title, axis: .vertical)
                     .cx(17, .semibold).lineSpacing(3).lineLimit(assistantActions == nil ? 5 : nil)
                     .fixedSize(horizontal:false,vertical:assistantActions != nil).padding(.top, 1)
                     .frame(minHeight: 28, alignment: .top).focused(focus, equals: .title)
@@ -337,7 +337,7 @@ struct TaskCard: View {
                     }.cxID("task.title").id(TaskField.title)
                 if let assistantActions { assistantActions }
             }.padding(.leading, 7).padding(.trailing, 16)
-            TextField("备注", text: noteTextBinding, axis: .vertical)
+            TextField(inputHint: "备注", text: noteTextBinding, axis: .vertical)
                 .cx(14).foregroundStyle(Color.muted).lineSpacing(4).focused(focus, equals: .notes)
                 .frame(minHeight: 28, alignment: .top)
                 .padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16)
@@ -481,7 +481,7 @@ struct TaskCard: View {
                             .contentShape(Rectangle())
                     }.accessibilityLabel((item.done ? "取消完成" : "完成") + item.title)
                         .cxID("check.toggle." + id)
-                    TextField("检查列表", text: $item.title).cx(15).strikethrough(item.done)
+                    TextField(inputHint: "检查列表", text: $item.title).cx(15).strikethrough(item.done)
                         .foregroundStyle(item.done ? Color.fog : Color.ink)
                         .focused(focus, equals: .check(id)).submitLabel(.next)
                         .onSubmit {

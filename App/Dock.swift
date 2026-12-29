@@ -566,7 +566,7 @@ struct ActionDock: View {
                 voiceReport = ""
                 withAnimation(reduceMotion ? nil : LayoMotion.glassMorph) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
-                TextField("告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
+                TextField(inputHint: "告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
                     .textFieldStyle(.plain).lineLimit(1...5).cx(17).focused($typing)
                     .fixedSize(horizontal:false,vertical:true).frame(minHeight:44,alignment:.center)
                     .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }

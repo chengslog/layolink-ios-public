@@ -543,7 +543,7 @@ struct AssistantGeneralSettings: View {
                             .cx(12.5).foregroundStyle(Color.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    TextField("输入偏好，不填密钥或账户号码", text: $value, axis: .vertical)
+                    TextField(inputHint: "输入偏好，不填密钥或账户号码", text: $value, axis: .vertical)
                         .lineLimit(2...6)
                         .padding(.vertical, 8)
                         .fieldStyle()

@@ -227,9 +227,9 @@ struct CompanyEditor: View {
     }
     @ViewBuilder private var fields: some View {
         FieldCaption("证券名称")
-        TextField("名称", text: $draft.name).fieldStyle().focused($focus).cxID("company.name")
+        TextField(inputHint: "名称", text: $draft.name).fieldStyle().focused($focus).cxID("company.name")
         FieldCaption("证券代码")
-        TextField("证券代码", text: $draft.code).fieldStyle().textInputAutocapitalization(.characters)
+        TextField(inputHint: "证券代码", text: $draft.code).fieldStyle().textInputAutocapitalization(.characters)
             .autocorrectionDisabled()
             .cxID("company.code")
         if company == nil {
@@ -278,7 +278,7 @@ struct CompanyEditor: View {
         }
     }
     private var currencyField: some View {
-        TextField("币种", text: Binding(
+        TextField(inputHint: "币种", text: Binding(
             get: { draft.currency },
             set: { draft.currency = $0; currencyEdited = true }
         )).textInputAutocapitalization(.characters).autocorrectionDisabled().monospacedDigit()
@@ -599,11 +599,11 @@ struct RecordEditor: View {
     }
     @ViewBuilder private var writing: some View {
         FieldCaption(section == .articles ? "文章标题" : "标题")
-        TextField(section == .articles ? "文章标题" : "标题", text: $draft.row.title, axis: .vertical)
+        TextField(inputHint: section == .articles ? "文章标题" : "标题", text: $draft.row.title, axis: .vertical)
             .lineLimit(1...3).cx(17, .semibold).focused($focus, equals: .title).fieldStyle().cxID("record.title")
         if section == .articles {
             FieldCaption("原文链接")
-            TextField("原文链接", text: $draft.row.url.plain).keyboardType(.URL).textInputAutocapitalization(.never)
+            TextField(inputHint: "原文链接", text: $draft.row.url.plain).keyboardType(.URL).textInputAutocapitalization(.never)
                 .autocorrectionDisabled().fieldStyle().cxID("article.url")
             HStack(spacing: 9) {
                 EntryText("来源", $draft.row.source.plain)
@@ -653,7 +653,7 @@ struct RecordEditor: View {
         }
         FieldCaption(section == .articles ? "摘要或正文" : "正文")
         TextField(
-            section == .ideas ? "记下观察…" : section == .articles ? "摘要或正文" : "回看当时的判断、结果和原因…",
+            inputHint: section == .ideas ? "记下观察…" : section == .articles ? "摘要或正文" : "回看当时的判断、结果和原因…",
             text: $draft.row.body.plain, axis: .vertical
         )
         .lineLimit(5...15).padding(.vertical, 10).focused($focus, equals: .body).fieldStyle().cxID("record.body")

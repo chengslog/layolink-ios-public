@@ -86,7 +86,7 @@ struct PasswordEntry: View {
     var body: some View {
         VStack(spacing: 6) {
             FieldCaption(label)
-            SecureField(placeholder, text: $text).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField(inputHint: placeholder, text: $text).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .privacySensitive().fieldStyle().accessibilityLabel(label)
         }
     }

@@ -273,10 +273,10 @@ struct CapsuleActionStyle: ButtonStyle {
     }
 }
 
-private struct FieldOutline: View {
+struct FieldOutline<Outline: Shape>: View {
     @Environment(\.isFocused) private var focused
-    let shape: RoundedRectangle
-    init(shape: RoundedRectangle) { self.shape = shape }
+    let shape: Outline
+    init(shape: Outline) { self.shape = shape }
     var body: some View {
         shape.stroke(focused ? Color.action : Color.borderInput, lineWidth: focused ? 1.5 : 0.85)
             .allowsHitTesting(false)
@@ -519,6 +519,20 @@ private struct NativeFloatingAction: ViewModifier {
         #else
         content.buttonStyle(CapsuleActionStyle(primary: prominent))
         #endif
+    }
+}
+
+// Keep the original field label for VoiceOver and keyboard focus. Supplying the
+// prompt separately avoids the system's translucent default on tinted surfaces.
+extension TextField where Label == Text {
+    init(inputHint title: String, text: Binding<String>, axis: Axis = .horizontal) {
+        self.init(title, text: text, prompt: Text(verbatim: title).foregroundStyle(Color.placeholderInk), axis: axis)
+    }
+}
+
+extension SecureField where Label == Text {
+    init(inputHint title: String, text: Binding<String>) {
+        self.init(title, text: text, prompt: Text(verbatim: title).foregroundStyle(Color.placeholderInk))
     }
 }
 

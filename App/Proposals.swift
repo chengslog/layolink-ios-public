@@ -88,7 +88,7 @@ struct ProposalForm: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("单条待办").cx(18, .semibold)
                     if let row = draft.rows.first {
-                        TextField("待办标题", text: $draft.rows[0].title, axis: .vertical).cx(16, .semibold).lineLimit(
+                        TextField(inputHint: "待办标题", text: $draft.rows[0].title, axis: .vertical).cx(16, .semibold).lineLimit(
                             1...4
                         ).cxID("draft.title")
                         if let notes = row.notes { Text(notes).cx(13).foregroundStyle(Color.muted).lineLimit(4) }

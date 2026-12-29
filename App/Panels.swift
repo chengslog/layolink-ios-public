@@ -107,7 +107,7 @@ struct EntryText: View {
     var body: some View {
         VStack(spacing: 6) {
             if !title.isEmpty { FieldCaption(title) }
-            TextField(hint.isEmpty ? title : hint, text: $value, axis: multiline ? .vertical : .horizontal)
+            TextField(inputHint: hint.isEmpty ? title : hint, text: $value, axis: multiline ? .vertical : .horizontal)
                 .lineLimit(multiline ? 2...10 : 1...1).padding(.vertical, multiline ? 9 : 0).fieldStyle()
                 .accessibilityLabel(title)
                 .cxID(key ?? "field." + title)
@@ -233,7 +233,7 @@ struct SearchBox: View {
     var body: some View {
         HStack(spacing: 8) {
             Mark("Search", 15, .muted)
-            TextField(placeholder, text: $text).cx(15).submitLabel(.search)
+            TextField(inputHint: placeholder, text: $text).cx(15).submitLabel(.search)
                 .modifier(OptionalID(id: id))
             if !text.isEmpty {
                 Button {
@@ -241,12 +241,15 @@ struct SearchBox: View {
                 } label: {
                     Mark("X", 12, .muted)
                         .frame(width: 22, height: 22)
-                        .background(Color.surfaceCardTop.opacity(0.8), in: Circle())
+                        .background(Color.surfaceCardTop, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("清空搜索")
             }
         }
-        .padding(.vertical, 10).padding(.horizontal, 12)
-        .background(Color.surfaceTint.opacity(0.75), in: Capsule())
+        .padding(.leading, 12).padding(.trailing, text.isEmpty ? 12 : 2)
+        .frame(minHeight: 44)
+        .background(Color.surfaceCardSolid, in: Capsule())
+        .overlay { FieldOutline(shape: Capsule()) }
     }
 }
 private struct OptionalID: ViewModifier {

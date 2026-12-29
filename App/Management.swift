@@ -374,7 +374,7 @@ struct RatesView: View {
                             .foregroundStyle(Color.ink)
                             .lineLimit(1).minimumScaleFactor(0.85)
                         Spacer(minLength: 8)
-                        TextField("未设置", text: Binding(get: { values[code] ?? "" }, set: { values[code] = $0 }))
+                        TextField(inputHint: "未设置", text: Binding(get: { values[code] ?? "" }, set: { values[code] = $0 }))
                             .multilineTextAlignment(.trailing)
                             .keyboardType(.decimalPad)
                             .monospacedDigit()
