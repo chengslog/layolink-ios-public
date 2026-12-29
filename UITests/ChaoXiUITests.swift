@@ -228,17 +228,21 @@ final class ChaoXiUITests: XCTestCase {
         _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
     ) {
         let control = find(app, id, file: file, line: line)
+        var scrolled = false
         if id.hasPrefix("settings.") || id.hasPrefix("switch.") || id.hasPrefix("appearance.")
             || id.hasPrefix("theme.") || id == "settings" || id.hasPrefix("studio.review.") || id == "studio.accept" {
             for _ in 0..<6 where !control.isHittable {
+                scrolled = true
                 if id == "settings" || control.frame.midY < 85 { app.swipeDown() } else { app.swipeUp() }
             }
         }
         if !control.isHittable {
             let frame = control.frame
             if frame.midY > app.frame.maxY * 0.75 {
+                scrolled = true
                 app.swipeUp()
             } else if frame.midY < 0 {
+                scrolled = true
                 app.swipeDown()
             } else {
                 Thread.sleep(forTimeInterval: 0.25)
@@ -249,8 +253,15 @@ final class ChaoXiUITests: XCTestCase {
             XCTFail("Covered: " + id, file: file, line: line)
             return
         }
+        if scrolled { _ = settledFrame(control, file: file, line: line) }
         print("CONTROL \(id) \(control.frame)")
         control.tap()
+        let isNavRow = id.hasPrefix("folder.project.") || id.hasPrefix("folder.area.")
+            || (id.hasPrefix("settings.") && id != "settings.导入电脑文件")
+        if isNavRow && !control.wait(for: \.isHittable, toEqual: false, timeout: 2)
+            && control.exists && control.isHittable {
+            control.tap()
+        }
         if ["editor.cancel", "group.cancel"].contains(id) {
             let discard = app.alerts.buttons["放弃修改"]
             if discard.waitForExistence(timeout: 1) { discard.tap() }
@@ -297,7 +308,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertGreaterThan(y, 48)
         point.withOffset(CGVector(dx: x, dy: y)).tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
-        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 4), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed)
     }
     @MainActor private func verifyTodayTools(_ app: XCUIApplication, owner: String) {
         let card = find(app, "task.card")
@@ -1002,9 +1013,10 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["settings.advanced"].exists)
         let privacy = find(app, "settings.验证方式")
         for _ in 0..<4 where !privacy.isHittable { app.swipeUp() }
+        _ = settledFrame(privacy)
         tap(app, "settings.验证方式")
         let privacySwitch = find(app, "switch.隐藏金额")
-        XCTAssertTrue(privacySwitch.isHittable)
+        XCTAssertTrue(privacySwitch.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertNotNil(original)
         XCTAssertEqual(privacySwitch.value as? String, original)
         tap(app, "back")

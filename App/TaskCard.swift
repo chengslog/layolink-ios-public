@@ -174,7 +174,7 @@ extension TaskPage {
         if reduceCardMotion {
             finish()
         } else {
-            withAnimation(LayoMotion.containerLayout, completionCriteria: .removed) {
+            withAnimation(LayoMotion.containerLayout, completionCriteria: .logicallyComplete) {
                 closingCard = true
             } completion: {
                 finish()
