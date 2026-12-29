@@ -35,6 +35,11 @@ struct StudioDraft: Codable, Equatable {
     static func clippedMaterial(_ text: String) -> String { String(text.prefix(materialLimit)) }
     var material = ""
     var reviewedMaterial: String { Self.clippedMaterial(material) }
+
+    // Use the same ordered character budget for the confirmation sheet and request.
+    func outboundMaterial(selection: String?) -> String {
+        Self.clippedMaterial([consumed == true ? "" : reviewedMaterial, selection ?? ""].joined(separator: "\n").trimmed)
+    }
     var image: Data?
     var source = ""
     var request = ""

@@ -22,6 +22,9 @@ struct InvestmentOverview: View {
     @Environment(\.cxReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.cxLargerText) private var large
+    @Environment(\.cxSmallerText) private var small
+    @ScaledMetric(relativeTo: .body) private var heroPoints: CGFloat = 30
     let home: Bool
     private var ink: HeroInk { HeroInk(solid: solid) }
     private var window: ReturnWindow { home ? .month : app.period }
@@ -125,8 +128,13 @@ struct InvestmentOverview: View {
         let amount = window == .day ? day?.amount : series?.amount
         let text = amount == nil && window != .day ? (series?.rateText ?? "—") : Figures.cash(amount, signed: true)
         let rate = window == .day ? day?.referenceRate : series?.rate
-        let heading = Text(app.figure(text)).cx(32, .light).tracking(-0.6).financialDigits().foregroundStyle(ink.primary)
-            .fixedSize(horizontal: false, vertical: true).cxID(home ? "today.value" : "period.value")
+        let label = app.isLocked ? "¥ ••••••" : text
+        let size = heroPoints * (large ? 1.10 : small ? 0.93 : 1)
+        let heading = Text(formattedAmount(label, size: size))
+            .font(.system(size: size, weight: .light)).tracking(-size * 0.03)
+            .financialDigits().foregroundStyle(ink.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(label).cxID(home ? "today.value" : "period.value")
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .lastTextBaseline, spacing: 9) {
                 heading.fixedSize()
@@ -137,7 +145,15 @@ struct InvestmentOverview: View {
                 if !app.isLocked, amount != nil, let rate { tag(rate) }
             }
         }.frame(minHeight: 42, alignment: .leading)
-            .animation(reduced ? nil : LayoMotion.tabLens, value: app.figure(text))
+            .animation(reduced ? nil : LayoMotion.tabLens, value: label)
+    }
+
+    private func formattedAmount(_ label: String, size: CGFloat) -> AttributedString {
+        var text = AttributedString(label)
+        if let currency = text.range(of: "¥") {
+            text[currency].font = Font.system(size: max(11, size * 0.62), weight: .light)
+        }
+        return text
     }
 
     private func tag(_ rate: Double) -> some View {

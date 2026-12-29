@@ -160,8 +160,12 @@ struct StudioSettings: View {
 
     private var currentModelTitle: String {
         if options.model.isEmpty { return "自动 · 首个可用" }
-        if let matched = models.first(where: { $0.0 == options.model }) { return matched.1 }
-        return options.model + (models.isEmpty ? " · 待验证" : " · 不可用")
+        return models.first(where: { $0.0 == options.model })?.1 ?? options.model
+    }
+
+    private var modelStatus: String? {
+        guard !options.model.isEmpty, !models.contains(where: { $0.0 == options.model }) else { return nil }
+        return models.isEmpty ? "待验证" : "不可用"
     }
 
     var body: some View {
@@ -200,11 +204,6 @@ struct StudioSettings: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .privacySensitive()
                             .cxID("studio.account")
-                    } else {
-                        Text("ChatGPT · " + info.state)
-                            .cx(13)
-                            .foregroundStyle(Color.muted)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     AdaptiveButtonPair {
@@ -284,10 +283,10 @@ struct StudioSettings: View {
 
                 SettingsDivider(inset: false)
 
-                SettingRow("", .action, "套餐模型") {
+                SettingRow("", .action, "套餐模型", modelStatus ?? "") {
                     InlineSelect(currentModelTitle) {
                         if !options.model.isEmpty && !models.contains(where: { $0.0 == options.model }) {
-                            Button(options.model + (models.isEmpty ? " · 待验证" : " · 不可用")) {
+                            Button((modelStatus ?? "") + " · " + options.model) {
                                 if options.provider == .plan { app.configureStudio { $0.model = options.model } }
                             }
                         }
@@ -308,7 +307,7 @@ struct StudioSettings: View {
                         }
                     }
                     .accessibilityLabel("套餐模型")
-                    .accessibilityValue(currentModelTitle)
+                    .accessibilityValue([modelStatus, currentModelTitle].compactMap { $0 }.joined(separator: " · "))
                     .cxID("studio.model")
                 }
 

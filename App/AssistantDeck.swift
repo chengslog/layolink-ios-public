@@ -888,21 +888,40 @@ private struct StudioRow: View {
         if singleLedger {
             Text("仅本机记账，不触发下单").cx(11).foregroundStyle(Color.muted).multilineTextAlignment(.trailing)
         } else if single {
-            HStack(spacing:6) {
-                Button(action:cancel) {
-                    Text("取消").foregroundStyle(Color.muted).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-                }.cxID("studio.cancel")
-                Button(action:accept) {
-                    Text(verb).foregroundStyle(Color.action).fontWeight(.semibold)
-                        .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-                }.cxID("studio.accept")
-                    .disabled(disabled || !card.selected || card.question != nil || (card.needsCheck && !card.reviewed))
-            }.font(.subheadline).buttonStyle(.plain).fixedSize(horizontal:true,vertical:false)
+            if !stackActions {
+                HStack(spacing:6) {
+                    Button(action:cancel) {
+                        Text("取消").foregroundStyle(Color.muted).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                    }.cxID("studio.cancel")
+                    Button(action:accept) {
+                        Text(verb).foregroundStyle(Color.action).fontWeight(.semibold)
+                            .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                    }.cxID("studio.accept").disabled(saveDisabled)
+                }.font(.subheadline).buttonStyle(.plain).fixedSize(horizontal:true,vertical:false)
+            }
         } else if edit != card.id {
             Button { app.priorCards = app.studio.cards; edit = card.id } label: { Image(systemName:"pencil") }
                 .accessibilityLabel("编辑").cxID("studio.edit." + card.title).disabled(card.kind == .removeTrade)
         }
     }
+    private var saveDisabled: Bool {
+        disabled || !card.selected || card.question != nil || (card.needsCheck && !card.reviewed)
+    }
+
+    private var stackedEditorActions: some View {
+        VStack(spacing: 8) {
+            Button(action: accept) {
+                Text(verb).cx(14, .semibold).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(CapsuleActionStyle(danger: card.kind.destructive))
+            .disabled(saveDisabled).cxID("studio.accept")
+            Button(action: cancel) {
+                Text("取消").cx(14, .medium).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(CapsuleActionStyle(primary: false)).cxID("studio.cancel")
+        }.padding(.horizontal, card.kind == .task ? 10 : 0)
+    }
+
     @ViewBuilder private var reviewFooter: some View {
         if card.needsCheck {
             Divider()
@@ -940,7 +959,6 @@ private struct StudioRow: View {
                         Text("取消").cx(14,.medium).frame(maxWidth:.infinity,minHeight:44)
                     }.buttonStyle(CapsuleActionStyle(primary:false)).cxID("studio.cancel")
                 }
-                .onGeometryChange(for: Bool.self) { $0.size.width < 286 } action: { compactWidth = $0 }
                 .accessibilityElement(children:.contain).cxID("studio.footer")
             }
         }
@@ -950,11 +968,18 @@ private struct StudioRow: View {
             let amount = Double(card["金额"])
             let sign = card.flowIsDebit ? -1.0 : 1.0
             let value = amount.map { abs($0) * sign }
-            VStack(alignment:.leading,spacing:6) {
-                StatusTag(text:card.flowDirection, tint:card.flowIsDebit ? .danger : .success,
-                          background:card.flowIsDebit ? .surfaceDanger : .surfaceSuccess)
-                    .cxID("studio.direction")
-                Text(Figures.cash(value,card["币种"].nonempty ?? "",signed:true)).cx(20,.medium).financialDigits().foregroundStyle(Color.ink).cxID("studio.signed.amount")
+            let layout = stackActions
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 10))
+            VStack(alignment: .leading, spacing: 6) {
+                layout {
+                    StatusTag(text:card.flowDirection, tint:card.flowIsDebit ? .danger : .success,
+                              background:card.flowIsDebit ? .surfaceDanger : .surfaceSuccess)
+                        .fixedSize(horizontal: true, vertical: false).cxID("studio.direction")
+                    Text(Figures.cash(value,card["币种"].nonempty ?? "",signed:true))
+                        .cx(20,.medium).financialDigits().foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true).cxID("studio.signed.amount")
+                }
                 if ["转账","兑换"].contains(card["类别"]), let summary = card.flowSummary {
                     Text(summary).cx(13,.medium).monospacedDigit().foregroundStyle(Color.inkSecondary)
                         .fixedSize(horizontal:false,vertical:true).cxID("studio.pair")
@@ -989,16 +1014,38 @@ private struct StudioRow: View {
     private var keys: [String] {
         if card.kind == .trade { return ["方向","数量","账户","日期","成交状态","费用","汇率","成交编号","理由"] }
         if card.kind == .holding { return ["数量","账户","日期","汇率"] }
-        if card.kind == .flow {
-            switch card["类别"] {
-            case "分红": return ["标的","金额","账户","币种","日期","备注"]
-            case "转账": return ["账户","对方账户","金额","币种","日期","备注"]
-            case "兑换": return ["账户","对方账户","币种","金额","转入币种","转入金额","日期","备注"]
-            default: return ["类别","金额","账户","币种","日期","备注"]
-            }
-        }
         return card.kind.fields.filter { !(card.securityCard && ["标题","代码"].contains($0)) && ($0 != "跟踪待办" || !card[$0].isEmpty) }
     }
+    @ViewBuilder private func pairedFields(_ leading: String, _ trailing: String) -> some View {
+        let layout = stackActions
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        layout {
+            field(leading)
+            field(trailing)
+        }
+    }
+
+    @ViewBuilder private var cashFields: some View {
+        switch card["类别"] {
+        case "兑换":
+            pairedFields("账户", "对方账户")
+            pairedFields("金额", "币种")
+            pairedFields("转入金额", "转入币种")
+            field("日期")
+        case "转账":
+            pairedFields("账户", "对方账户")
+            pairedFields("金额", "币种")
+            field("日期")
+        default:
+            if card["类别"] == "分红" { field("标的") }
+            else { field("类别") }
+            pairedFields("金额", "币种")
+            pairedFields("账户", "日期")
+        }
+        field("备注")
+    }
+
     private func options(_ key:String) -> [String] {
         switch key {
         case "图标": return ["房子","公文包","书本","星星"]
@@ -1090,7 +1137,8 @@ private struct StudioRow: View {
             } else if key == "类别" && heading == "利息费用" {
                 Picker("类型",selection:Binding(get:{ card.flowDetail },set:{ card.flowDetail = $0 })) {
                     ForEach(AssistantCard.flowDetails,id:\.self) { Text($0).tag($0) }
-                }.labelsHidden().pickerStyle(.menu)
+                }.labelsHidden().pickerStyle(.menu).frame(minHeight: 44)
+                    .cxID("studio.field.类别")
             } else if ["方向","成交状态","周期","关联待办"].contains(key) && !large {
                 Picker(label(key),selection:value(key)) {
                     if !choices.contains(card[key]) { Text("请选择").tag(card[key]) }
@@ -1114,8 +1162,9 @@ private struct StudioRow: View {
                 } label: {
                     HStack {
                         Spacer(minLength:0)
-                        Text(card[key] == app.day.iso ? "今天 · " + card[key] : (card[key].nonempty ?? "未设置"))
-                            .foregroundStyle(card[key].isEmpty ? Color.muted : Color.ink)
+                        Text(card[key] == app.day.iso && card.kind != .flow ? "今天 · " + card[key] : (card[key].nonempty ?? "未设置"))
+                            .cx(14).monospacedDigit().foregroundStyle(card[key].isEmpty ? Color.muted : Color.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                         Image(systemName:"chevron.right").font(.caption).foregroundStyle(Color.muted)
                     }.frame(minHeight:44).contentShape(Rectangle())
                 }.cxID("studio.field." + key)
@@ -1199,7 +1248,9 @@ private struct StudioRow: View {
             if card.securityCard { securities }
             if let question = card.question { Text(question).foregroundStyle(Color.muted) }
             flowDirection
-            if card.kind != .task {
+            if card.kind == .flow {
+                cashFields
+            } else if card.kind != .task {
                 ForEach(keys,id:\.self) { key in
                     if key == "数量" && [.trade,.holding].contains(card.kind) {
                         if stackActions { number("数量"); number("价格") }
@@ -1273,7 +1324,10 @@ private struct StudioRow: View {
             }
             if card.kind == .holding { Text("期初持仓按含费成本记入，不扣现金。").font(.footnote) }
             reviewFooter
-        }.padding(.horizontal,card.kind == .task ? 3 : 14).padding(.vertical,10).plate(19)
+            if single && !singleLedger && stackActions { stackedEditorActions }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal,card.kind == .task ? 3 : 14).padding(.vertical,10).plate(CXRadius.card)
+            .onGeometryChange(for: Bool.self) { $0.size.width < 310 } action: { compactWidth = $0 }
             .sheet(isPresented:$choosingOwner) {
                 TaskOwnerBoard(item:Binding(get:{ taskBinding.wrappedValue.item },set:{ row in
                     card.assignOwner(row, in:app.workspace)

@@ -32,6 +32,15 @@ extension AppStore {
         let now = DayBoundary.date(try DayBoundary(iso:sample.day).start)
         let app = try AppStore(sample:sample,archive:archive,now:now)
         try verifyEntries(app.workspace,day:app.day)
+        var sampleLayout = app.workspace
+        sampleLayout.prepareLayoutSample(on: app.day)
+        let monthly = sampleLayout.investmentReturn(period: 1, today: app.day)
+        precondition((monthly.amount ?? 0) < 0 && monthly.values.count >= 2)
+        precondition(Figures.cash(monthly.amount, signed: true).hasPrefix("−¥"))
+        precondition(sampleLayout.todayPreview(on: app.day).contains { $0.id == "evening" && !$0.rows.isEmpty })
+        precondition(sampleLayout.task("todo-0")?.deadline == app.day.adding(-1))
+        precondition(app.workspace.sample.feeds.asOf == nil)
+        print("PASS   Isolated scene uses genuine monthly calculation, signed currency and timed task groups")
         let model = PlanSession.shared
         app.assistantOpen = true
         app.voicePhase = .typing

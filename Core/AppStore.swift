@@ -417,18 +417,30 @@ final class AppStore {
             if test { testClock = now }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") {
                 if let n = args.firstIndex(of:"-Scene49"), args.indices.contains(n+1) {
+                    if ["today", "tasks", "journal"].contains(args[n+1]) {
+                        workspace.prepareLayoutSample(on: day)
+                    }
                     switch args[n+1] {
                     case "tasks": tab = .tasks
                     case "journal": tab = .journal
                     case "settings": path = [.settings]
                     case "appearance": path = [.settings, .appearance]
-                    case "assistant":
+                    case "assistant", "assistant-mixed":
                         revealFigures()
                         configureStudio { $0.provider = .plan }
                         studio.request = "帮我记一笔融资利息支出，12 元，记在港股主账户。"
                         assistantReply = AssistantAnswer(reply:"请核对方向、金额与账户，确认后再记账。")
                         studio.cards = [AssistantCard(kind:.flow, values:["类别":"费用", "备注":"【利息支出】融资利息",
                             "金额":"12.00","币种":"CNY","账户":"港股主账户","日期":day.iso])]
+                        if args[n+1] == "assistant-mixed" {
+                            studio.request = "明天上午复核持仓清单，再把 12 元融资利息支出记在港股主账户。"
+                            assistantReply = AssistantAnswer(reply: "已整理 2 项草稿。请核对方向和字段后保存。")
+                            studio.cards[0].selected = true
+                            let tomorrow = DayBoundary.iso(DayBoundary.date(day.next))
+                            let item = AssistantCard(kind: .task, values: ["标题": "复核持仓清单", "计划": tomorrow])
+                            studio.cards.insert(item, at: 0)
+                            studio.cards[0].selected = true
+                        }
                         assistantOpen = true
                         voicePhase = .typing
                     default: break
@@ -672,3 +684,32 @@ final class AppStore {
         }
     }
 }
+
+#if STUDIO_SIMULATION || (DEBUG && targetEnvironment(simulator))
+extension Workspace {
+    // Only the bundled, isolated data is eligible for simulated closing prices and deadlines.
+    mutating func prepareLayoutSample(on day: DayBoundary) {
+        guard sample.source == "preview-only" else { return }
+        let dates = [-8, -5, -4, -3, -2, -1].map { day.adding($0) }
+        var history = PortfolioHistory()
+        for stock in sample.journal.stocks {
+            guard let quote = sample.feeds.market[stock.id] else { continue }
+            let values = quote.curve.suffix(dates.count)
+            history.prices[PortfolioHistory.key(stock)] = zip(dates, values).map { millis, price in
+                MeasurementPoint(date: DayBoundary.iso(DayBoundary.date(millis)), value: price)
+            }
+        }
+        local.priceHistory = history
+        sample.feeds.periods = nil
+        sample.feeds.asOf = day.iso
+        for i in sample.things.tasks.indices {
+            switch sample.things.tasks[i].id {
+            case "todo-0": sample.things.tasks[i].deadline = day.adding(-1)
+            case "todo-1": sample.things.tasks[i].deadline = day.start + 14 * 3_600_000
+            case "todo-2": sample.things.tasks[i].startDate = day.eveningStart
+            default: break
+            }
+        }
+    }
+}
+#endif

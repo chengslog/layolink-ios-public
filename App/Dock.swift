@@ -81,8 +81,9 @@ struct ActionDock: View {
     private var outboundReferences: String {
         guard [.plan,.compatible].contains(app.studioOptions.provider) else { return "" }
         var lines: [String] = []
-        if include, let text = app.assistantContext.selection?.nonempty { lines.append(app.assistantContext.title + "\n" + text) }
-        if app.studio.consumed != true, let text = app.studio.material.nonempty { lines.append("材料\n" + text) }
+        let selection = include ? app.assistantContext.selection : nil
+        let material = app.studio.outboundMaterial(selection: selection)
+        if !material.isEmpty { lines.append("引用内容\n" + material) }
         for card in app.revisionCards {
             let values = card.values.keys.sorted().map { $0 + " " + card[$0] }
             lines.append(card.kind.rawValue + " · " + values.joined(separator:"，"))

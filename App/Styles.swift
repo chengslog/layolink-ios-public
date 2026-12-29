@@ -832,6 +832,24 @@ private struct CompactSync: View {
     }
 }
 
+// Track only the travel between the native large and compact title baselines.
+// Binding reads stay inside the chrome so a pixel of scroll never rebuilds the feed.
+private struct HomeChrome: View {
+    @Binding var travel: CGFloat
+    let compact: Bool
+    let layout: PageSpacing.HomeHeading
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if compact { CompactSync() }
+            Spacer(minLength: 0)
+            HomeSettings(height: compact ? 26 : layout.markHeight)
+                .offset(y: 56 - travel)
+        }
+        .pageMargins().frame(height: 44)
+    }
+}
+
 struct HomeFeed<Content: View>: View {
     @Environment(AppStore.self) private var app
     @Environment(\.cxScrollTail) private var tail
@@ -841,6 +859,7 @@ struct HomeFeed<Content: View>: View {
     var hint: String? = nil
     var trackHeaderAnchor = false
     @State private var compact = false
+    @State private var titleTravel: CGFloat = 0
     @ViewBuilder var content: (CGSize) -> Content
 
     var body: some View {
@@ -851,10 +870,12 @@ struct HomeFeed<Content: View>: View {
             if #available(iOS 26.0, *) {
                 NavigationStack {
                     feed(size, layout: layout, customHeader: false)
-                        .onScrollGeometryChange(for: Bool.self) { position in
-                            position.contentOffset.y + position.contentInsets.top > 40
+                        .onScrollGeometryChange(for: CGFloat.self) { position in
+                            min(56, max(0, position.contentOffset.y + position.contentInsets.top))
                         } action: { _, value in
-                            compact = value
+                            titleTravel = value
+                            let collapsed = value > 40
+                            if compact != collapsed { compact = collapsed }
                         }
                         .background { Horizon(tab: app.tab) }
                         .navigationTitle(title)
@@ -865,12 +886,7 @@ struct HomeFeed<Content: View>: View {
                         .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
                 }
                 .overlay(alignment: .top) {
-                    HStack(spacing: 8) {
-                        if compact { CompactSync() }
-                        Spacer(minLength: 0)
-                        HomeSettings(height: compact ? 26 : layout.markHeight)
-                    }
-                    .pageMargins().frame(height: 44)
+                    HomeChrome(travel: $titleTravel, compact: compact, layout: layout)
                 }
                 .background { TopBarSurface() }
             } else {

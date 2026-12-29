@@ -1867,6 +1867,16 @@ extension Checker {
         let input = String(repeating: "中", count: 11_999) + "👋🏾末尾"
         try check(StudioDraft.clippedMaterial(input).count == 12_000 && StudioDraft.clippedMaterial(input).last == "👋🏾",
                   "material uses the same grapheme-safe limit everywhere")
+        var budget = StudioDraft()
+        budget.material = input
+        try check(budget.outboundMaterial(selection: "额外上下文") == budget.reviewedMaterial,
+                  "confirmation excludes context cut off by the shared request budget")
+        budget.material = String(repeating: "甲", count: 11_998)
+        try check(budget.outboundMaterial(selection: "👋🏾乙") == budget.material + "\n👋🏾",
+                  "material and selected context share one grapheme budget")
+        budget.consumed = true
+        try check(budget.outboundMaterial(selection: " 节选 ") == "节选"
+                  && budget.outboundMaterial(selection: nil).isEmpty, "consumed material is never sent again")
         for item in LayoTagSwatch.all {
             try check(LayoTagSwatch.named(item.zhName) == item && LayoTagSwatch.match(item.lightHex) == item, "swatch round trip")
         }

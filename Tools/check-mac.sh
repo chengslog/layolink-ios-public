@@ -161,6 +161,17 @@ import json,subprocess,sys,uuid,time,pathlib
 folder=pathlib.Path(sys.argv[2])
 folder.mkdir()
 def sim(*args): subprocess.run(["xcrun","simctl",*args],check=True)
+import runpy
+scene_ready = runpy.run_path("Tools/export-scenes.py")["scene_ready"]
+def capture(path):
+    for delay in (3.0, 1.25, 1.75, 2.5, 4.0):
+        time.sleep(delay)
+        sim("io",sys.argv[1],"screenshot",str(path))
+        if scene_ready(path):
+            return
+        print("Waiting for content in", path.name, flush=True)
+        path.unlink()
+    raise SystemExit("No rendered content for " + path.name)
 cases=["待办","项目","区域","公司","ETF","交易","复盘","想法","文章","账户","持仓","分红","转账","兑换","转入","利息","手记","跟踪","多项","批量","别名","常用指令"]
 for i,name in enumerate(cases):
     row={"类型":name,"标题":"核对资料","正文":"记录本周进展与下一步安排。","日期":"2026-01-12","周期":"周复盘","方向":"买入","数量":"12","账户":"测试账户","币种":"CNY","成交状态":"已成交","图标":"星星","颜色":"薄荷绿","账户类型":"现金","关联待办":"仅跟踪"}
@@ -173,18 +184,16 @@ for i,name in enumerate(cases):
     if i%2: args+=["-test.assistant."+store,"深色"]
     if i%4==0: args+=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
     sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
-    time.sleep(2.4)
-    sim("io",sys.argv[1],"screenshot",str(folder/("%02d.png"%i)))
+    capture(folder/("%02d.png"%i))
     sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
 for i,state in enumerate(["-SignedOutPlan","-ExpiredPlan","-ConsentPlan","-AuthorizedPlan"]):
     args=["-ChaoXiScreens","-TestStorage",str(uuid.uuid4()),"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-ServiceFixture","-ShowServiceTest",state]
     if i==3: args+=["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
     sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
-    time.sleep(2.4)
-    sim("io",sys.argv[1],"screenshot",str(folder/("service%d.png"%i)))
+    capture(folder/("service%d.png"%i))
     sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
 # Only simulator-only fixture routes, each with an isolated UUID archive.
-screens=("today","tasks","journal","settings","appearance","assistant")
+screens=("today","tasks","journal","settings","appearance","assistant","assistant-mixed")
 cases=[(page,preset,style,[]) for preset in ("air_glass","soft_monolith") for style in ("light","dark") for page in screens]
 cases.extend((page,"air_glass","light",["-CompactFixture"]) for page in screens)
 cases.extend((page,"soft_monolith","light",["-OpaqueFixture","-LeftFixture"]) for page in ("today","journal","tasks"))
@@ -194,8 +203,7 @@ for page,preset,style,options in cases:
     args=["-ChaoXiScreens","-TestStorage",store,"-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN",
           "-test.assistant."+store,"浅色" if style=="light" else "深色","-test.theme."+store,preset,"-Scene49",page]+options
     sim("launch",sys.argv[1],"com.chengslog.chaoxi",*args)
-    time.sleep(2.5)
-    sim("io",sys.argv[1],"screenshot",str(folder/(label+".png")))
+    capture(folder/(label+".png"))
     sim("terminate",sys.argv[1],"com.chengslog.chaoxi")
 print("PASS   Captured",len(cases),"synthetic landing page layouts")
 PY
@@ -208,7 +216,7 @@ if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testStableNavigation49 testPrivateFigures49 testLedgerTail49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testStableNavigation49 testPrivateFigures49 testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

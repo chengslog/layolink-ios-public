@@ -31,7 +31,7 @@ final class ChaoXiUITests: XCTestCase {
         add(png)
     }
     @MainActor func testStableNavigation49() {
-        let app = boot()
+        let app = boot(extraArguments: ["-Scene49", "today"])
         let ids = ["tab.today", "tab.tasks", "tab.journal", "assistant.open", "add"]
         for (tab, name) in [("tab.today","today"),("tab.tasks","tasks"),("tab.journal","journal")] {
             if name != "today" { tap(app, tab) }
@@ -49,6 +49,9 @@ final class ChaoXiUITests: XCTestCase {
             print("D49 REST \(title) \(heading.frame)")
             XCTAssertGreaterThanOrEqual(heading.frame.height, 27)
             XCTAssertLessThan(heading.frame.minY, 145)
+            let logo = find(app, "settings")
+            XCTAssertTrue(logo.isHittable)
+            XCTAssertEqual(logo.frame.midY, heading.frame.midY, accuracy: 12)
             for up in [true, false] {
                 if up { app.swipeUp() } else { app.swipeDown() }
                 Thread.sleep(forTimeInterval: 0.65)
@@ -66,6 +69,8 @@ final class ChaoXiUITests: XCTestCase {
                     print("D49 SCROLL \(title) \(compact.frame)")
                     XCTAssertLessThan(compact.frame.minY, 125)
                     XCTAssertLessThanOrEqual(compact.frame.height, 48)
+                    XCTAssertTrue(logo.isHittable)
+                    XCTAssertEqual(logo.frame.midY, compact.frame.midY, accuracy: 8)
                 }
             }
         }
@@ -85,21 +90,49 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(find(app,"theme.air_glass").isHittable)
         XCTAssertTrue(find(app,"theme.soft_monolith").isHittable)
         layoutEvidence("appearance")
+        tap(app, "back")
+        let brand = find(app, "settings.brand")
+        for _ in 0..<5 where !brand.isHittable || brand.frame.maxY > app.frame.maxY - 20 {
+            app.swipeUp()
+        }
+        XCTAssertTrue(brand.isHittable)
+        XCTAssertTrue(brand.label.contains("0.9.12 (49)"))
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.12"))
+        layoutEvidence("settings-brand")
     }
 
     @MainActor func testPrivateFigures49() {
-        let app = boot()
-        tap(app,"tab.journal")
+        let app = boot(extraArguments: ["-Scene49", "journal"])
         let initial = find(app,"period.value").label
-        XCTAssertNotEqual(initial,"••••")
+        XCTAssertTrue(initial.contains("−¥"))
         tap(app,"portfolio.privacy")
-        XCTAssertEqual(find(app,"period.value").label,"••••")
+        XCTAssertEqual(find(app,"period.value").label,"¥ ••••••")
         layoutEvidence("journal-locked")
         tap(app, "tab.today")
-        XCTAssertEqual(find(app,"today.value").label,"••••")
+        XCTAssertEqual(find(app,"today.value").label,"¥ ••••••")
         tap(app,"today.privacy")
         tap(app, "tab.journal")
         XCTAssertEqual(find(app,"period.value").label,initial)
+    }
+
+    @MainActor func testMixedLedgerJump49() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens",
+                               "-TestStorage", UUID().uuidString, "-Scene49", "assistant-mixed"]
+        app.launch()
+        let summary = find(app, "studio.summary")
+        let submit = find(app, "studio.accept")
+        let review = find(app, "studio.review.资金")
+        XCTAssertTrue(summary.label.contains("2 / 2"))
+        XCTAssertFalse(submit.isEnabled)
+        let summaryFrame = summary.frame
+        tap(app, "studio.jump")
+        XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(summary.frame.midY, summaryFrame.midY, accuracy: 1)
+        layoutEvidence("mixed-review")
+        review.tap()
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        XCTAssertFalse(app.buttons["studio.jump"].exists)
     }
 
     @MainActor func testLedgerTail49() {
@@ -406,7 +439,8 @@ final class ChaoXiUITests: XCTestCase {
                 } else {
                     XCTAssertEqual(sync.frame.midY, subtitle.frame.midY, accuracy: 2)
                 }
-                capture("home-sync-" + title + (size.isEmpty ? "-normal" : "-large"), delay: 0.1)
+                let route = tab.replacingOccurrences(of: "tab.", with: "")
+                layoutEvidence("sync-" + route + (size.isEmpty ? "-normal" : "-large"))
                 tap(app, "home.sync")
                 XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 3))
                 tap(app, "back")
@@ -921,7 +955,7 @@ final class ChaoXiUITests: XCTestCase {
         enableFigurePrivacy(app)
         tap(app, "back")
         tap(app, "tab.journal")
-        XCTAssertEqual(find(app, "period.value").label, "••••")
+        XCTAssertEqual(find(app, "period.value").label, "¥ ••••••")
         openTrade(app)
         _ = find(app, "trade.reveal")
         XCTAssertFalse(app.textFields["trade.price"].exists)
@@ -933,7 +967,7 @@ final class ChaoXiUITests: XCTestCase {
         _ = find(app, "funds.unlock")
         XCTAssertFalse(app.staticTexts["funds.total"].exists)
         tap(app, "back")
-        XCTAssertEqual(find(app, "period.value").label, "••••")
+        XCTAssertEqual(find(app, "period.value").label, "¥ ••••••")
     }
 
     @MainActor func testLocalAuthorizationEntry() {
@@ -957,7 +991,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["模拟回跳已完成，未登录真实账号。"].waitForExistence(timeout:30))
         XCTAssertEqual(find(app,"studio.feedback").label,"模拟回跳已完成，未登录真实账号。")
         XCTAssertTrue(find(app,"studio.login").isEnabled)
-        XCTAssertTrue(app.staticTexts["ChatGPT · 未登录"].exists)
+        XCTAssertEqual(find(app, "studio.authorization").label, "未登录")
     }
 
     @MainActor func testStudioUnsignedBuildExplainsMissingLogin() {
@@ -1124,7 +1158,8 @@ final class ChaoXiUITests: XCTestCase {
                     else { XCTAssertLessThanOrEqual(save.frame.maxX,cancel.frame.minX+1,name) }
                     XCTAssertEqual(save.label,index == 9 ? "确认添加" : "确认记账")
                 } else {
-                    XCTAssertLessThanOrEqual(cancel.frame.maxX,save.frame.minX+1,name)
+                    if index % 4 == 0 { XCTAssertLessThanOrEqual(save.frame.maxY,cancel.frame.minY + 1,name) }
+                    else { XCTAssertLessThanOrEqual(cancel.frame.maxX,save.frame.minX+1,name) }
                     XCTAssertEqual(save.label,index == 8 ? "收藏" : "添加")
                 }
             } else {
@@ -1143,7 +1178,9 @@ final class ChaoXiUITests: XCTestCase {
                 title.typeText("A")
                 XCTAssertTrue((title.value as? String)?.contains("A") == true)
             }
-            for _ in 0..<3 where !cancel.isHittable { app.swipeDown() }
+            for _ in 0..<8 where !cancel.isHittable {
+                if cancel.frame.midY < 120 { app.swipeDown() } else { app.swipeUp() }
+            }
             XCTAssertTrue(cancel.isHittable,name)
             cancel.tap()
             let discard = app.buttons["丢弃"].firstMatch

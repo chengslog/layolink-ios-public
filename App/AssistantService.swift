@@ -106,7 +106,7 @@ extension AppStore {
         let scope = assistantContext, profile = workspace.local.pairedID
         let origin = taskDraft?.item
         let filter = activeScope == nil ? nil : taskFilter
-        let material = StudioDraft.clippedMaterial([before.consumed == true ? "" : before.reviewedMaterial, include ? (scope.selection ?? "") : ""].joined(separator:"\n").trimmed)
+        let material = before.outboundMaterial(selection: include ? scope.selection : nil)
         let previous = revisionCards
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }

@@ -369,7 +369,7 @@ struct TaskDirectoryView: View {
                 StatusTag(text: "\(totals.done) / \(totals.total) 已完成", tint: ink.secondary, background: ink.control)
                     .financialDigits()
             }
-            Text("\(percent)%").cx(32, .light).financialDigits()
+            Text("\(percent)%").cx(30, .light).tracking(-0.9).financialDigits()
                 .foregroundStyle(ink.primary).padding(.vertical, 4)
             ProgressLine(completed: totals.done, total: totals.total, track: ink.separator,
                          fill: !opaque && Appearance.shared.theme == .softMonolith ? ink.primary : .action)
