@@ -28,16 +28,20 @@ def scene_ready(path):
     rows = zlib.decompress(b"".join(blocks))
     if len(rows) != pitch * height:
         return False
-    # Uniform rows have near-constant PNG filter residuals. Multiple distinct edges on
-    # ten independent scanlines avoid accepting just a status bar or the home indicator.
-    detailed = 0
-    for y in range(height // 6, height * 5 // 6, max(1, height // 350)):
-        inner = rows[pitch*y + pitch//8 : pitch*(y+1) - pitch//8]
-        if len(set(inner)) >= 20:
-            detailed += 1
-            if detailed >= 10:
-                return True
-    return False
+    # Check the original middle region AND the first content band. The simulator
+    # can paint the bottom of a card while the entire top is still launch white.
+    # The latter test starts below the status bar and excludes the navigation dock.
+    def has_detail(start, stop):
+        detailed = 0
+        for y in range(start, stop, max(1, height // 350)):
+            inner = rows[pitch*y + pitch//8 : pitch*(y+1) - pitch//8]
+            if len(set(inner)) >= 20:
+                detailed += 1
+                if detailed >= 10:
+                    return True
+        return False
+
+    return has_detail(height // 6, height * 5 // 6) and has_detail(height // 8, height * 3 // 8)
 
 
 def capture_when_ready(path, take, *, sleep=time.sleep, clock=time.monotonic):
