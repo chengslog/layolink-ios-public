@@ -38,11 +38,19 @@ struct DockLayout {
     let bottom: CGFloat
     let editorBottom: CGFloat
     let homeHeight: CGFloat
+    private let scrollSafeArea: CGFloat
 
     init(safeArea: CGFloat, keyboard: Bool, assistant: Bool, width: CGFloat = 390) {
         editorBottom = Self.editorInset(safeArea: safeArea, keyboard: keyboard)
         bottom = assistant ? editorBottom : Self.bottomInset(safeArea: safeArea, keyboard: keyboard)
         homeHeight = Self.barHeight(for: width)
+        scrollSafeArea = keyboard ? 0 : max(0, safeArea)
+    }
+
+    // NavigationStack already insets scroll content by the system safe area.
+    // The target clearance is measured from the physical bottom of the window.
+    func scrollPadding(for clearance: CGFloat) -> CGFloat {
+        max(0, clearance - scrollSafeArea)
     }
 
     static func barHeight(for width: CGFloat) -> CGFloat {

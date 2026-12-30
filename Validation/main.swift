@@ -1568,6 +1568,11 @@ extension Checker {
                 let feed = DockLayout.home(bottom: layout.bottom, assistant: false, barHeight: layout.homeHeight)
                 let page = DockLayout.detail(bottom: layout.bottom, floating: true, assistant: false, editing: false, barHeight: layout.homeHeight)
                 try check(feed.tail == bar + CGFloat(gap) + 16 && page.tail == feed.tail, "exact width-aware clearance on root and pushed lists")
+                let scrollPadding = layout.scrollPadding(for: feed.tail)
+                try check(scrollPadding + CGFloat(safe) == feed.tail && layout.scrollPadding(for: page.tail) == scrollPadding,
+                          "system inset plus scroll padding leaves exactly 16pt above both floating bars")
+                try check(layout.scrollPadding(for: 0) == 0 && keyboard.scrollPadding(for: 22) == 22,
+                          "no negative padding or double credit while the keyboard is visible")
                 try check(DockLayout.capsulePadding == 4 && bar - 2 * DockLayout.capsulePadding == (width <= 360 ? 40 : 46),
                           "the inner lens is concentric with the floating bar")
                 let slotWidth = width - 2 * (inset + orb + DockLayout.orbSpacing)

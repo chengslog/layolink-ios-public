@@ -314,10 +314,13 @@ struct RootView: View {
         let detail = DockLayout.detail(
             bottom: floating ? dock.bottom : dock.editorBottom, floating: floating,
             assistant: reserveEditor, editing: editing || app.isSelecting, barHeight: dock.homeHeight)
+        let homeTail = dock.scrollPadding(for: homeLayout.tail)
+        let detailTail = floating ? dock.scrollPadding(for: detail.tail) : detail.tail
+        let inactiveTail = dock.scrollPadding(for: DockLayout.contentInset(bottom: dock.bottom, barHeight: dock.homeHeight))
         ZStack(alignment: .topLeading) {
             NavigationStack(path: $model.path) {
                 home(app.tab)
-                    .environment(\.cxScrollTail, homeLayout.tail)
+                    .environment(\.cxScrollTail, homeTail)
                     .padding(.bottom, homeLayout.reserved)
                     .accessibilityElement(children: app.path.isEmpty ? .contain : .ignore)
                     .allowsHitTesting(app.path.isEmpty && !app.assistantOpen && !app.showMenu)
@@ -337,7 +340,7 @@ struct RootView: View {
                         let covered = active && (app.editor != nil || app.showMenu)
                         screen(page)
                             .environment(\.cxActivePage, active)
-                            .environment(\.cxScrollTail, active ? detail.tail : DockLayout.contentInset(bottom: dock.bottom, barHeight: dock.homeHeight))
+                            .environment(\.cxScrollTail, active ? detailTail : inactiveTail)
                             .padding(.bottom, margin)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .background { Horizon(tab: app.tab, detail: true) }

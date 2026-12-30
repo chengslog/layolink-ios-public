@@ -74,6 +74,26 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(bottom - 13, 8, accuracy: 0.5)
     }
 
+    @MainActor private func checkHomeEnd(_ app: XCUIApplication, page: String, dock: CGRect, width: CGFloat) {
+        // The fixtures have a known last button in the final card. Its own inset
+        // is separate from the requested 16pt gap from the card to the dock.
+        let id: String
+        let inside: CGFloat
+        switch page {
+        case "today": (id, inside) = ("stock.stock-2", 8)
+        case "tasks": (id, inside) = ("folder.tag.tag-6", 5)
+        case "journal": (id, inside) = ("records", 14)
+        default: XCTFail("Unrecognized page"); return
+        }
+        let last = find(app, id)
+        let frame = settledFrame(last)
+        let gap = dock.minY - frame.maxY - inside
+        print("D50 HOME_END \(page) width=\(width) last=\(frame) dock=\(dock) inside=\(inside) gap=\(gap)")
+        XCTAssertTrue(last.isHittable)
+        XCTAssertEqual(gap, 16, accuracy: 1)
+        XCTAssertEqual(app.frame.maxY - frame.maxY - inside, width <= 360 ? 85 : 91, accuracy: 1)
+    }
+
     @MainActor func testStableNavigation49() {
         let app = boot(extraArguments: ["-Scene49", "today"])
         let ids = ["tab.today", "tab.tasks", "tab.journal", "assistant.open", "add"]
@@ -125,6 +145,7 @@ final class ChaoXiUITests: XCTestCase {
                 }
                 if up {
                     layoutEvidence(name + "-scroll")
+                    checkHomeEnd(app, page: name, dock: addFrame, width: app.frame.width)
                     let compact = homeHeading(app, title)
                     print("D49 SCROLL \(title) \(compact.frame)")
                     XCTAssertLessThan(compact.frame.minY, 125)
@@ -215,6 +236,13 @@ final class ChaoXiUITests: XCTestCase {
             }
             checkDock(app, frames: frames + [ai, add], narrow: true, left: true)
             layoutEvidence("compact-" + name + "-dark")
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.65)
+            layoutEvidence("compact-" + name + "-end-dark")
+            let after = (ids + ["assistant.open", "add"]).map { find(app, $0).frame }
+            XCTAssertEqual(after, frames + [ai, add])
+            checkHomeEnd(app, page: name, dock: add, width: 320)
+            app.swipeDown()
         }
     }
 
@@ -1382,6 +1410,48 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertGreaterThan(heading.minX, back.maxX)
         XCTAssertGreaterThan(counter.minY, back.maxY)
         XCTAssertFalse(app.buttons["settings"].exists)
+    }
+
+    @MainActor func testCompactDetailClearance50() {
+        for page in ["company", "funds", "trade-detail"] {
+            let app = XCUIApplication()
+            app.launchArguments = [
+                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens", "-TestStorage",
+                UUID().uuidString, "-Scene49", page, "-CompactFixture",
+                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM",
+            ]
+            app.launch()
+            let dock = settledFrame(find(app, "add"))
+            XCTAssertEqual(dock.width, 48, accuracy: 0.5)
+            XCTAssertEqual(app.frame.maxY - dock.maxY, 21, accuracy: 0.5)
+            let last: XCUIElement
+            switch page {
+            case "company": last = find(app, "company.plan")
+            case "funds": last = find(app, "funds.lock")
+            default:
+                last = app.staticTexts["记录本次分批买入的数量与成本。"]
+                XCTAssertTrue(last.waitForExistence(timeout: 5))
+            }
+            for _ in 0..<5 where !last.isHittable || last.frame.maxY > dock.minY - 14 {
+                app.swipeUp()
+            }
+            let frame = settledFrame(last)
+            let gap = dock.minY - frame.maxY
+            print("D50 DETAIL_END \(page) last=\(frame) dock=\(dock) gap=\(gap)")
+            layoutEvidence("b50-" + page + "-end-320")
+            XCTAssertTrue(last.isHittable)
+            XCTAssertGreaterThanOrEqual(frame.minY, find(app, "back").frame.maxY)
+            XCTAssertEqual(find(app, "add").frame, dock)
+            if page == "trade-detail" {
+                // Text is inset by the card content padding plus its paragraph padding.
+                XCTAssertGreaterThanOrEqual(gap, 16)
+                XCTAssertLessThanOrEqual(gap, 40)
+            } else {
+                XCTAssertEqual(gap, 16, accuracy: 1)
+            }
+            if page == "company" { XCTAssertTrue(find(app, "plan.edit").isHittable) }
+            app.terminate()
+        }
     }
 
     @MainActor func testReaderTitle50() {

@@ -78,6 +78,8 @@ def export(directory):
     expected = {"settings","settings-brand","appearance","journal-locked","ledger","ledger-320","ledger-reviewed","ledger-320-reviewed"}
     expected.update(f"{page}-{kind}" for page in ("today","tasks","journal") for kind in ("rest","scroll"))
     expected.update(f"compact-{page}-dark" for page in ("today","tasks","journal"))
+    expected.update(f"compact-{page}-end-dark" for page in ("today","tasks","journal"))
+    expected.update(f"b50-{page}-end-320" for page in ("company","funds","trade-detail"))
     expected.update({"mixed-review", "settings-amounts", "project-edit", "add-task", "today-evening"})
     expected.update({"route-logbook", "route-today", "route-project", "route-archive"})
     expected.update({"b50-journal-soft", "b50-company-native", "b50-tasks-soft", "b50-today-native",
