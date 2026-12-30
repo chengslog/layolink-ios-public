@@ -185,8 +185,7 @@ struct SettingsSegment<Option: Hashable>: View {
                         .frame(maxWidth: .infinity, minHeight: 32, maxHeight: dynamicSize.isAccessibilitySize ? nil : 32)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.selectedSurface)
+                                SegmentThumb(shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                     .shadow(color: Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }

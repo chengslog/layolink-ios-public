@@ -1175,6 +1175,24 @@ extension View {
     }
 }
 
+/// Dark control and card fills can be nearly identical. Keep the distinction
+/// inside the selected thumb so neither its size nor its hit target changes.
+struct SegmentThumb<S: InsettableShape>: View {
+    @Environment(\.colorScheme) private var scheme
+    let shape: S
+    var fill: Color = .selectedSurface
+    var obsidian = false
+
+    var body: some View {
+        shape.fill(fill).overlay {
+            if scheme == .dark || obsidian {
+                shape.strokeBorder(obsidian ? Color.heroInkSecondary : Color.muted, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct SwitchBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     let titles: [String]
@@ -1182,6 +1200,13 @@ struct SwitchBar: View {
     var compact = false
     var key = "segment"
     var identifierKeys: [String] = []
+    var selectedColors: [Color] = []
+
+    private func labelColor(_ i: Int) -> Color {
+        guard index == i else { return .muted }
+        return selectedColors.indices.contains(i) ? selectedColors[i] : .ink
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             ForEach(titles.indices, id: \.self) { i in
@@ -1192,12 +1217,11 @@ struct SwitchBar: View {
                         .cx(compact ? 13 : 13.5, index == i ? .semibold : .medium, capped: true)
                         .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.76)
                         .padding(.horizontal, compact ? 4 : 8)
-                        .foregroundStyle(index == i ? Color.ink : Color.muted)
+                        .foregroundStyle(labelColor(i))
                         .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
                         .background {
                             if index == i {
-                                Capsule()
-                                    .fill(Color.selectedSurface)
+                                SegmentThumb(shape: Capsule())
                                     .shadow(color: Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }

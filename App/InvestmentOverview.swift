@@ -147,7 +147,8 @@ struct InvestmentOverview: View {
                         .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ink.selectedPillBg)
+                                SegmentThumb(shape: RoundedRectangle(cornerRadius: 8, style: .continuous),
+                                             fill: ink.selectedPillBg, obsidian: isObsidian)
                                     .shadow(color: solid || isObsidian ? .clear : Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }

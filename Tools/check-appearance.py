@@ -182,6 +182,20 @@ for name,p in colors.items():
     require(name+".dockActiveLabel",p["dockIconActive"],lens)
     require(name+".opaqueLens",p["accentSignal"],p["accentSoftBg"])
     require(name+".opaqueInput",p["borderInput"],p["reduceTransparencyCardBg"],3)
+    dark = name.endswith("Dark")
+    thumb = p["btnSecondaryBg" if dark else "reduceTransparencyCardBg"]
+    track = p["btnStrongDisabledBg"]
+    require(name+".segmentLabel", p["inkMuted"], track)
+    for role in ("inkPrimary", "marketUpFg", "marketDownFg"):
+        require(name+".segment."+role, p[role], thumb)
+    hero_track = composite(p["heroInkPrimary"], p["bgHeroEffective"], .08)
+    if dark:
+        for bg in (track, thumb, hero_track, p["reduceTransparencyCardBg"]):
+            require(name+".segmentStroke."+hex(bg), p["inkMuted"], bg, 3)
+    if name == "softLight":
+        require(name+".obsidianText", p["heroInkPrimary"], 0x2D323E)
+        for bg in (hero_track, 0x2D323E):
+            require(name+".obsidianStroke."+hex(bg), p["heroInkSecondary"], bg, 3)
     for bg in ("bgCardEffective", "reduceTransparencyCardBg"):
         surface = name + "." + bg
         ratio = require(surface+".disabledInk", p["disabledRowTitleFg"], p[bg], 4.5)

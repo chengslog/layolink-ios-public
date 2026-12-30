@@ -682,22 +682,11 @@ struct RecordEditor: View {
             }
             .cxID("trade.direction.required")
         }
-        HStack(spacing: 2) {
-            ForEach(["buy", "sell"], id: \.self) { type in
-                let buy = type == "buy"
-                let on = draft.row.type == type
-                Button {
-                    draft.chooseDirection(type)
-                } label: {
-                    Text(buy ? "买入" : "卖出").cx(14, on ? .semibold : .regular)
-                        .foregroundStyle(on ? (buy ? Color.rise : Color.fall) : Color.muted)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(
-                            on ? Color.selectedSurface : Color.clear,
-                            in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-                }.accessibilityAddTraits(on ? .isSelected : []).cxID("trade." + type)
-            }
-        }.padding(3).background(Color.surfaceControl, in: RoundedRectangle(cornerRadius: CXRadius.field + 2, style: .continuous))
+        let directions = ["buy", "sell"]
+        SwitchBar(titles: ["买入", "卖出"], index: Binding(
+            get: { directions.firstIndex(of: draft.row.type ?? "") ?? -1 },
+            set: { if directions.indices.contains($0) { draft.chooseDirection(directions[$0]) } }),
+            key: "trade", identifierKeys: directions, selectedColors: [.rise, .fall])
         HStack(spacing: 10) {
             EntryText("成交价 · " + code, $draft.price, "0.00", key: "trade.price").keyboardType(.decimalPad)
                 .monospacedDigit().focused($focus, equals: .price)

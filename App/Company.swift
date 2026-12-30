@@ -33,7 +33,10 @@ struct JournalBar: View {
                                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                                 .padding(.vertical, 6)
                                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                                .background(on ? Color.selectedSurface : Color.surfaceControl, in: Capsule())
+                                .background {
+                                    if on { SegmentThumb(shape: Capsule()) }
+                                    else { Capsule().fill(Color.surfaceControl) }
+                                }
                                 .contentShape(Rectangle())
                         }
                         .accessibilityAddTraits(on ? .isSelected : []).cxID("section." + kind.key)
