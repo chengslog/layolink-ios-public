@@ -200,7 +200,7 @@ struct Floating<Contents: View, Footer: View>: View {
                         .frame(height: max(1, min(contentSize, max(40, cap))))
                     if hasFooter { footer.padding(.horizontal, calendar ? 8 : 0).padding(.top, 7) }
                 }.padding(.horizontal, calendar ? 4 : 14).padding(.top, 10).padding(.bottom, hasFooter ? 14 : 9)
-                    .frame(width: max(1, min(width, proxy.size.width - 2 * margin))).plate(CXRadius.sheet)
+                    .frame(width: max(1, min(width, proxy.size.width - 2 * margin))).panelSurface()
                     .shadow(color: Color.shadowCool.opacity(0.12), radius: 24, y: 12)
                     .transition(reduced ? .opacity : .scale(scale: 0.965).combined(with: .opacity))
             }.frame(width: proxy.size.width, height: proxy.size.height)

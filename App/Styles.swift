@@ -381,10 +381,11 @@ private struct AirSurfaceModifier: ViewModifier {
     @Environment(\.cxReduceTransparency) private var reduceTransparency
     let radius: CGFloat
     let shadow: Bool
+    var solid = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let fill: Color = reduceTransparency ? .surfaceCardSolid : .translucentReadingSurface
+        let fill: Color = (reduceTransparency || solid) ? .surfaceCardSolid : .translucentReadingSurface
         return content.background {
             shape.fill(fill)
                 .shadow(
@@ -582,6 +583,11 @@ extension View {
     }
     func plate(_ radius: CGFloat = CXRadius.card, shadow: Bool = true) -> some View {
         modifier(AirSurfaceModifier(radius: radius, shadow: shadow))
+    }
+    // A floating form may cover text and graphs. Its reading surface must
+    // fully occlude them, independently of the glass controls above it.
+    func panelSurface() -> some View {
+        modifier(AirSurfaceModifier(radius: CXRadius.sheet, shadow: false, solid: true))
     }
     func fieldStyle() -> some View {
         let shape = RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
@@ -966,6 +972,12 @@ struct HomeFeed<Content: View>: View {
     @State private var compact = false
     @ViewBuilder var content: (CGSize) -> Content
 
+    // Native bar items live outside the content's z-order and accessibility group.
+    private var showsHomeActions: Bool {
+        app.path.isEmpty && !app.assistantOpen && app.editor == nil && !app.showMenu
+            && !app.activePanel && app.folderReveal == nil && !app.composing && app.taskDraft == nil
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
@@ -982,7 +994,7 @@ struct HomeFeed<Content: View>: View {
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.large)
                     .toolbar {
-                        if app.path.isEmpty && !app.assistantOpen {
+                        if showsHomeActions {
                             if compact && app.homeSyncStatus() != nil {
                                 ToolbarItem(placement: .topBarLeading) {
                                     CompactSync()
@@ -1014,7 +1026,7 @@ struct HomeFeed<Content: View>: View {
                             HomeMetadata(hint: hint)
                         }
                         Spacer(minLength: 4)
-                        if !compact { HomeSettings() }
+                        if showsHomeActions && !compact { HomeSettings() }
                     }
                     .frame(minHeight: layout.minimumHeight)
                     .padding(.top, layout.topInset)
@@ -1045,9 +1057,11 @@ struct HomeFeed<Content: View>: View {
                     ZStack {
                         Text(title).cx(16, .medium, capped: true).accessibilityAddTraits(.isHeader)
                         HStack {
-                            CompactSync()
-                            Spacer()
-                            HomeSettings()
+                            if showsHomeActions {
+                                CompactSync()
+                                Spacer()
+                                HomeSettings()
+                            }
                         }.pageMargins()
                     }
                     .frame(height: 44)
@@ -1136,7 +1150,7 @@ struct NativeSecondaryBar<Trailing: View>: ViewModifier {
                         .accessibilityAddTraits(.isHeader)
                     }
                 }
-                if Trailing.self != EmptyView.self {
+                if Trailing.self != EmptyView.self && app.editor == nil && !app.assistantOpen {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         trailing()
                     }

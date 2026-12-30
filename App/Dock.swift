@@ -115,10 +115,6 @@ struct ActionDock: View {
         VStack(alignment: left ? .leading : .trailing, spacing: 0) {
             if typingNow {
                 conversation
-                    .task {
-                        await Task.yield()
-                        if typingNow && app.studio.cards.isEmpty && !continuous && !recording && !app.assistantBusy { typing = true }
-                    }
                     .accessibilityHidden(continuous).allowsHitTesting(!continuous)
                     .overlay { if continuous { livePanel } }
                     .background { Horizon(tab: app.tab, detail: true) }
@@ -204,7 +200,6 @@ struct ActionDock: View {
             if token != nil && typingNow && recording && !finishing { finishSpeech(send:continuous) }
         }
         .onChange(of: app.voicePhase, initial: true) { _, phase in
-            if phase == .typing { typing = app.studio.cards.isEmpty && !continuous && !recording }
             if phase == .inactive {
                 // An external close must not rearm the same finger before lift.
                 continuous = false
@@ -468,7 +463,6 @@ struct ActionDock: View {
         app.refreshDay()
         app.assistantOpen = true
         app.voicePhase = .typing
-        typing = !recording
     }
     private func submit() {
         attachments = false
@@ -595,6 +589,15 @@ struct ActionDock: View {
                     .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
                     .disabled(recording).opacity(recording ? 0 : 1)
                     .accessibilityLabel("告诉叠应").cxID("assistant.input")
+                    // Request initial focus from the mounted field inside NavigationStack.
+                    // The dock button can fire before this focus binding is in the hierarchy.
+                    .task { @MainActor in
+                        await Task.yield()
+                        guard !Task.isCancelled, typingNow, !typing, app.studio.cards.isEmpty,
+                              !continuous, !recording, !finishing, !app.assistantBusy,
+                              !showHistory, !attachments, !importing, scene == .active else { return }
+                        typing = true
+                    }
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
                     HStack(spacing:3) {

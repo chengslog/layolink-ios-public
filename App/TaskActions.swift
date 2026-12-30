@@ -212,7 +212,7 @@ extension TaskPage {
                     moreLine("在文本中查找", "find19")
                 }.padding(.top, 4)
                 ShareLink(item: taskText) { moreLine("共享", "share19") }
-            }.padding(8).frame(minWidth: 208, maxWidth: 248).plate(CXRadius.sheet)
+            }.padding(8).frame(minWidth: 208, maxWidth: 248).panelSurface()
                 .padding(.trailing, 18).padding(.bottom, bottom + 62)
         }
     }

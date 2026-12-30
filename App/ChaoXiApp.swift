@@ -205,8 +205,8 @@ struct RootView: View {
                     LockedPage().frame(maxHeight: .infinity)
                 } else {
                     layers(width: g.size.width, height: height, dock: dock)
-                        .allowsHitTesting(!app.assistantOpen)
-                        .accessibilityHidden(app.assistantOpen || phase != .active)
+                        .allowsHitTesting(!app.assistantOpen && app.editor == nil)
+                        .accessibilityHidden(app.assistantOpen || app.editor != nil || phase != .active)
                     if app.showMenu {
                         Color.surfaceMask.ignoresSafeArea()
                             .contentShape(Rectangle()).onTapGesture { app.showMenu = false }

@@ -290,6 +290,32 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(hidden.height, revealed.height, accuracy: 1)
     }
 
+    @MainActor private func checkEditorIsolation(_ app: XCUIApplication, name: String) {
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "settings").firstMatch.exists)
+        let surface = settledFrame(find(app, "editor.surface"))
+        let save = find(app, "editor.save")
+        XCTAssertTrue(save.isHittable)
+        let shot = Pixels(app)
+        // The root toolbar and the large title can both bleed through even if
+        // their AX nodes are hidden. Sample the unprinted portions of this form.
+        func variation(x: CGFloat, y: CGFloat, width: Int, height: Int) -> Int {
+            var low = 765, high = 0
+            for i in 0..<height {
+                for j in 0..<width {
+                    let value = shot.rgb(x + CGFloat(j), y + CGFloat(i)).reduce(0, +)
+                    low = min(low, value)
+                    high = max(high, value)
+                }
+            }
+            return high - low
+        }
+        let mark = variation(x: surface.maxX - 31, y: surface.minY - 11, width: 14, height: 9)
+        let header = variation(x: surface.minX + 76, y: save.frame.midY + 4, width: 26, height: 16)
+        print("D50 EDITOR \(name) surface=\(surface) markRange=\(mark) titleRange=\(header)")
+        XCTAssertLessThan(mark, 45, "The home mark must not float over the editor")
+        XCTAssertLessThan(header, 24, "The underlying large title must not show through")
+    }
+
     @MainActor func testCompanyActions50() {
         let store = UUID().uuidString
         let app = XCUIApplication()
@@ -317,7 +343,12 @@ final class ChaoXiUITests: XCTestCase {
             previous = frame
         }
         let index = find(app, "section.index")
-        let indexFrame = index.frame
+        let indexFrame = settledFrame(index)
+        XCTAssertEqual(index.label, "指数观察")
+        XCTAssertFalse(index.isSelected)
+        XCTAssertTrue(index.isHittable)
+        XCTAssertGreaterThanOrEqual(indexFrame.width, 44)
+        XCTAssertEqual(indexFrame.height, 44, accuracy: 0.5)
         print("D50 ETF segment=\(overview) quote=\(quote) toolbar=\(indexFrame)")
         XCTAssertLessThanOrEqual(indexFrame.maxY, overview.minY)
         XCTAssertEqual(indexFrame.midY, find(app, "back").frame.midY, accuracy: 6)
@@ -327,6 +358,7 @@ final class ChaoXiUITests: XCTestCase {
         layoutEvidence("b50-etf-index")
         tap(app, "section.overview")
         _ = find(app, "company.quote")
+        XCTAssertFalse(index.isSelected)
         XCTAssertTrue(find(app, "section.overview").isSelected)
         tap(app, "back")
         _ = find(app, "stock.stock-2")
@@ -337,6 +369,7 @@ final class ChaoXiUITests: XCTestCase {
         let save = find(app, "editor.save").frame
         XCTAssertEqual(formButton.midY, save.midY, accuracy: 0.5)
         XCTAssertEqual(save.height, 44, accuracy: 0.5)
+        checkEditorIsolation(app, name: "company")
         layoutEvidence("b50-company-form")
         tap(app, "editor.cancel")
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 4))
@@ -645,13 +678,21 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor private func settledFrame(
         _ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line
     ) -> CGRect {
-        let deadline = Date().addingTimeInterval(5)
-        var previous = CGRect.null
+        // Resolving the first AX snapshot can itself take seconds on a busy simulator.
+        // Start the stability window with actual geometry, still requiring three
+        // consecutive nonempty frames and the same tolerance on all four edges.
+        Thread.sleep(forTimeInterval: 0.17)
+        let started = ProcessInfo.processInfo.systemUptime
+        var previous = control.frame
+        let baseline = ProcessInfo.processInfo.systemUptime
+        let deadline = baseline + 5
         var stable = 0
+        var samples = 1
         repeat {
             Thread.sleep(forTimeInterval: 0.17)
             let frame = control.frame
-            if !previous.isNull && !frame.isEmpty &&
+            samples += 1
+            if !previous.isEmpty && !frame.isEmpty &&
                 abs(frame.minX - previous.minX) < 0.15 && abs(frame.minY - previous.minY) < 0.15 &&
                 abs(frame.maxX - previous.maxX) < 0.15 && abs(frame.maxY - previous.maxY) < 0.15 {
                 stable += 1
@@ -660,8 +701,8 @@ final class ChaoXiUITests: XCTestCase {
                 stable = 0
             }
             previous = frame
-        } while Date() < deadline
-        XCTFail("Geometry did not settle for \(control.identifier) at \(previous)", file: file, line: line)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        XCTFail("Geometry did not settle for \(control.identifier) at \(previous) in \(samples) samples, initial AX lookup \(baseline - started)s", file: file, line: line)
         return previous
     }
     @MainActor private func outside(_ app: XCUIApplication) {
@@ -1118,10 +1159,19 @@ final class ChaoXiUITests: XCTestCase {
         dismissCard(app)
         _ = find(app, "task.todo-5")
         verifyChat(app)
+        let inboxFrame = settledFrame(find(app, "task.todo-5"))
         tap(app, "add")
         XCTAssertTrue(app.staticTexts["新建待办"].waitForExistence(timeout: 3))
+        let card = find(app, "task.card")
         tap(app, "task.cancel")
-        XCTAssertTrue(find(app, "task.todo-5").isHittable)
+        // List hit testing resumes in the card's animation completion, not on touch up.
+        XCTAssertTrue(card.waitForNonExistence(timeout: 3))
+        let restored = find(app, "task.todo-5")
+        let restoredFrame = settledFrame(restored)
+        print("D50 INBOX_RETURN before=\(inboxFrame) restored=\(restoredFrame)")
+        XCTAssertEqual(restoredFrame.minY, inboxFrame.minY, accuracy: 1)
+        XCTAssertEqual(restoredFrame.height, inboxFrame.height, accuracy: 1)
+        XCTAssertTrue(restored.isHittable)
     }
 
     @MainActor func testDismissCardToOriginalRow() {
@@ -1518,6 +1568,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(left.midY, right.midY, accuracy: 0.5)
         XCTAssertEqual(right.minX - left.maxX, 2, accuracy: 0.5)
         print("D50 TRADE buy=\(left) sell=\(right)")
+        checkEditorIsolation(app, name: "trade")
         layoutEvidence("b50-trade-segments")
         tap(app, "trade.sell")
         XCTAssertTrue(sell.isSelected)
@@ -1757,7 +1808,15 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot(extraArguments:["-ServiceFixture","-CompactFixture","-ThreadFixture",
                                        "-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"])
         tap(app,"assistant.open")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout:4))
+        let composer = find(app, "assistant.input")
+        XCTAssertTrue(composer.isHittable)
+        let entryFrame = settledFrame(composer)
+        XCTAssertTrue(keyboard.exists)
+        let keyboardFrame = keyboard.frame
+        print("D50 FIRST_FOCUS input=\(entryFrame) keyboard=\(keyboardFrame)")
+        XCTAssertLessThanOrEqual(entryFrame.maxY, keyboardFrame.minY + 1)
         tray(app)
         tap(app,"assistant.attach.done")
         XCTAssertFalse(app.buttons["assistant.service"].exists)

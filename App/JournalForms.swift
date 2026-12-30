@@ -68,7 +68,7 @@ struct TopForm<Fields: View>: View {
                             }
                     }.frame(maxHeight: content)
                         .scrollDismissesKeyboard(.interactively).scrollBounceBehavior(.basedOnSize)
-                }.frame(maxWidth: .infinity).plate(CXRadius.sheet)
+                }.frame(maxWidth: .infinity).panelSurface()
                     #if DEBUG && targetEnvironment(simulator)
                     .background {
                         if ProcessInfo.processInfo.arguments.contains("-ChaoXiScreens") {
