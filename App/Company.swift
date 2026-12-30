@@ -182,7 +182,8 @@ struct QuoteCard: View {
                 StatNumber(
                     "浮动盈亏", app.figure(Figures.cash(position?.floating, company.currency, signed: true)),
                     tint: app.colorFor(position?.floating), align: .trailing)
-            }.padding(.top, 14).frame(minHeight: 57).thinLine(true).padding(.top, 13)
+            }.padding(.top, 14).frame(minHeight: 57)
+                .stableFigureHeight(masked: app.isLocked).thinLine(true).padding(.top, 13)
             if (position?.pending ?? 0) > 0 {
                 Text("有待补交割信息的交易，盈亏暂不完整。").cx(12).foregroundStyle(Color.muted).flexStart().padding(.top, 10)
             } else if position == nil {
@@ -390,7 +391,8 @@ struct RecordCard: View {
                 case .articles: article
                 default: note
                 }
-            }.padding(16.5).plate(CXRadius.card)
+            }.stableFigureHeight(masked: app.isLocked && row.hasPrivateFigures)
+                .padding(16.5).plate(CXRadius.card)
                 .contentShape(RoundedRectangle(cornerRadius: CXRadius.card, style: .continuous))
         }.multilineTextAlignment(.leading).cxID("record." + row.key)
     }
@@ -431,8 +433,7 @@ struct RecordCard: View {
                 Mark("ChevronRight", CXIcon.chevron, .faint)
             }.frame(minHeight: 24)
             FinancialRow {
-                Text(app.figure(Figures.cash(value?.gross, currency)))
-                    .cx(22).tracking(-0.44).financialDigits()
+                CurrencyText(app.figure(Figures.cash(value?.gross, currency)), size: 22, weight: .regular)
             } value: {
                 Text(app.figure(Figures.units(row.quantity) + unit + " × "
                                 + Figures.price(row.price, minimum: stock?.isETF == true ? 3 : 2)))

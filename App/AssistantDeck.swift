@@ -992,8 +992,8 @@ private struct StudioRow: View {
                     StatusTag(text:card.flowDirection, tint:card.flowIsDebit ? .danger : .success,
                               background:card.flowIsDebit ? .surfaceDanger : .surfaceSuccess)
                         .fixedSize(horizontal: true, vertical: false).cxID("studio.direction")
-                    Text(Figures.cash(value,card["币种"].nonempty ?? "",signed:true))
-                        .cx(20,.medium).financialDigits().foregroundStyle(Color.ink)
+                    CurrencyText(Figures.cash(value,card["币种"].nonempty ?? "",signed:true), size: 20)
+                        .foregroundStyle(Color.ink)
                         .fixedSize(horizontal: false, vertical: true).cxID("studio.signed.amount")
                 }
                 if ["转账","兑换"].contains(card["类别"]), let summary = card.flowSummary {
@@ -1317,10 +1317,13 @@ private struct StudioRow: View {
                     HStack {
                         Text(r.type == "buy" ? "合计支出" : "合计收入")
                         Spacer()
-                        Text(Figures.cash(net.map { r.type == "buy" ? -abs($0) : abs($0) },currency,signed:true))
-                            .foregroundStyle(Color.ink).monospacedDigit()
+                        CurrencyText(Figures.cash(net.map { r.type == "buy" ? -abs($0) : abs($0) },currency,signed:true),
+                                     size: 15, weight: .semibold).foregroundStyle(Color.ink)
                     }.cx(15,.semibold)
-                    if currency != "CNY" { Text("折合人民币 " + Figures.cash(amounts.netCNY.map { r.type == "buy" ? -abs($0) : abs($0) }, signed:true)).cx(12) }
+                    if currency != "CNY" {
+                        CurrencyText("折合人民币 " + Figures.cash(amounts.netCNY.map { r.type == "buy" ? -abs($0) : abs($0) }, signed:true),
+                                     size: 12, weight: .regular)
+                    }
                 } else { Text("请补齐实际成交信息，未成交不入账").foregroundStyle(Color.danger) }
             }
             if [.note,.review,.idea,.article].contains(card.kind) {

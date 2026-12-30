@@ -228,21 +228,28 @@ struct HeroNumber: View {
     var body: some View {
         let size = heroPoints * (large ? 1.10 : small ? 0.93 : 1)
         Text(Self.formattedAmount(label, size: size, weight: .light))
-            .font(.system(size: size, weight: .light)).tracking(-size * 0.025)
+            .font(.system(size: size, weight: .light))
             .financialDigits().fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(label)
     }
 
     static func formattedAmount(_ label: String, size: CGFloat, weight: Font.Weight) -> AttributedString {
-        let compact = label.replacingOccurrences(of: "¥ ", with: "¥")
-        var text = AttributedString(compact)
-        if let sign = text.range(of: "+") ?? text.range(of: "−") {
-            text[sign].kern = size >= 24 ? 1.0 : 0.6
+        var text = AttributedString()
+        var cursor = label.startIndex
+        for span in Figures.currencySpans(in: label) {
+            var prefix = AttributedString(String(label[cursor..<span.lowerBound]))
+            if let sign = prefix.characters.last, sign == "+" || sign == "−" {
+                prefix[prefix.characters.index(before: prefix.endIndex)...].kern = size >= 24 ? 1.0 : 0.6
+            }
+            text += prefix
+            // HK$ and JP¥ are single units. Only the final glyph carries the gap.
+            var symbol = AttributedString(String(label[span].dropLast()))
+            symbol.font = Font.system(size: size * 0.70, weight: weight == .light ? .regular : weight)
+            symbol[symbol.characters.index(before: symbol.endIndex)...].kern = size >= 24 ? 2.5 : 2.0
+            text += symbol
+            cursor = span.upperBound
         }
-        if let currency = text.range(of: "¥") {
-            text[currency].font = Font.system(size: max(11, size * 0.70), weight: weight == .light ? .regular : weight)
-            text[currency].kern = size >= 24 ? 2.5 : 1.5
-        }
+        text += AttributedString(String(label[cursor...]))
         return text
     }
 }
@@ -267,6 +274,33 @@ struct CurrencyText: View {
             .font(.system(size: points, weight: weight))
             .financialDigits()
             .accessibilityLabel(label)
+    }
+}
+
+// A masked card can lose lines at larger text sizes. Retain only the measured
+// size, never a hidden copy of the original values or their accessibility tree.
+private struct FigureHeight: ViewModifier {
+    let masked: Bool
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var revealed: CGSize?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                if !masked {
+                    revealed = size
+                } else if let previous = revealed, abs(previous.width - size.width) > 1 {
+                    revealed = nil
+                }
+            }
+            .frame(minHeight: masked ? revealed?.height : nil, alignment: .topLeading)
+            .onChange(of: type) { _, _ in if masked { revealed = nil } }
+    }
+}
+
+extension View {
+    func stableFigureHeight(masked: Bool) -> some View {
+        modifier(FigureHeight(masked: masked))
     }
 }
 
@@ -322,7 +356,7 @@ struct StatNumber: View {
     }
     var body: some View {
         let caption = Text(title).cx(12).foregroundStyle(Color.muted)
-        let value = Text(text).cx(15, .semibold).financialDigits().foregroundStyle(tint)
+        let value = CurrencyText(text, size: 15, weight: .semibold).foregroundStyle(tint)
         if stacked {
             FinancialRow { caption } value: { value }
         } else {

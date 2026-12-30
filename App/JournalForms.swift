@@ -847,7 +847,7 @@ struct RecordEditor: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text("成交金额").cx(12).foregroundStyle(Color.muted)
-                Text(Figures.cash(numbers?.gross, currency)).cx(28, .light).tracking(-0.6).financialDigits()
+                CurrencyText(Figures.cash(numbers?.gross, currency), size: 28, weight: .light)
                     .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
@@ -891,8 +891,8 @@ struct RecordEditor: View {
     private func receiptRow(_ label: String, _ value: String, emphasis: Bool = false, warn: Bool = false, last: Bool = false) -> some View {
         let caption = Text(label).cx(13, emphasis ? .semibold : .regular)
             .foregroundStyle(emphasis ? Color.deep : Color.muted)
-        let figure = Text(value).cx(emphasis ? 15 : 14, emphasis ? .semibold : .medium)
-            .financialDigits().foregroundStyle(warn ? Color.warn : Color.ink)
+        let figure = CurrencyText(value, size: emphasis ? 15 : 14, weight: emphasis ? .semibold : .medium)
+            .foregroundStyle(warn ? Color.warn : Color.ink)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 caption.fixedSize()

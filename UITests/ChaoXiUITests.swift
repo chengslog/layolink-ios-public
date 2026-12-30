@@ -238,6 +238,47 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(find(app,"period.value").label,initial)
     }
 
+    @MainActor func testCompactFigureMask50() {
+        let app = boot(extraArguments: [
+            "-Scene49", "journal", "-CompactFixture",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM",
+        ])
+        let segment = find(app, "holding.0")
+        XCTAssertEqual(segment.label, "跟踪中 (3)")
+        XCTAssertEqual(find(app, "holding.1").label, "已结束 (1)")
+        let track = settledFrame(segment)
+        XCTAssertGreaterThanOrEqual(track.width, 90)
+        XCTAssertEqual(track.height, 44, accuracy: 0.5)
+        let search = find(app, "stocks.find").frame
+        XCTAssertEqual(search.midY, track.midY, accuracy: 0.5)
+        let row = find(app, "stock.stock-0")
+        let unmaskedRow = settledFrame(row)
+        let journal = settledFrame(find(app, "market.chart"))
+        XCTAssertTrue(find(app, "period.value").label.contains("−¥"))
+        tap(app, "portfolio.privacy")
+        XCTAssertEqual(find(app, "period.value").label, "¥ ••••••")
+        let masked = settledFrame(find(app, "market.chart"))
+        let maskedRow = settledFrame(row)
+        print("D50 LARGE_JOURNAL before=\(journal) masked=\(masked) first=\(unmaskedRow) hidden=\(maskedRow) segment=\(track)")
+        XCTAssertEqual(masked.height, journal.height, accuracy: 1)
+        XCTAssertEqual(maskedRow.minY, unmaskedRow.minY, accuracy: 1)
+        XCTAssertEqual(maskedRow.height, unmaskedRow.height, accuracy: 1)
+        XCTAssertFalse(row.label.contains("28.40"))
+        layoutEvidence("b50-journal-locked-320")
+        tap(app, "tab.today")
+        XCTAssertEqual(find(app, "today.value").label, "¥ ••••••")
+        let today = settledFrame(find(app, "today.investment"))
+        layoutEvidence("b50-today-locked-320")
+        tap(app, "today.privacy")
+        let revealed = settledFrame(find(app, "today.investment"))
+        XCTAssertTrue(find(app, "today.value").label.contains("−¥"))
+        tap(app, "today.privacy")
+        let hidden = settledFrame(find(app, "today.investment"))
+        print("D50 LARGE_TODAY masked=\(today) revealed=\(revealed) hidden=\(hidden)")
+        XCTAssertEqual(today.height, revealed.height, accuracy: 1)
+        XCTAssertEqual(hidden.height, revealed.height, accuracy: 1)
+    }
+
     @MainActor func testBuild50VisualAndNavFixes() {
         let store = UUID().uuidString
         let app = XCUIApplication()
@@ -687,13 +728,20 @@ final class ChaoXiUITests: XCTestCase {
     }
     @MainActor private func homeHeading(_ app: XCUIApplication, _ title: String) -> XCUIElement {
         let system = app.navigationBars.staticTexts[title].firstMatch
-        if system.exists { return system }
         let custom = app.staticTexts["home.title"].firstMatch
-        if custom.exists { return custom }
-        // On iOS 26 an expanded native title may be exposed in the scroll view.
-        let match = app.staticTexts.matching(NSPredicate(format: "label == %@", title))
-            .allElementsBoundByIndex.first { $0.frame.minY >= 0 && $0.frame.minY < 150 && $0.frame.height > 16 }
-        if let match { return match }
+        // A tab can be selected one AX publication before its large title moves
+        // from the navigation bar to the scroll view. Wait for this exact title.
+        let named = app.staticTexts.matching(NSPredicate(format: "label == %@", title))
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            if system.exists, system.label == title, !system.frame.isEmpty { return system }
+            if custom.exists, custom.label == title, !custom.frame.isEmpty { return custom }
+            if let match = named.allElementsBoundByIndex.first(where: {
+                let frame = $0.frame
+                return frame.minY >= 0 && frame.minY < 150 && frame.height > 16
+            }) { return match }
+            Thread.sleep(forTimeInterval: 0.15)
+        } while Date() < deadline
         capture("missing-home-heading")
         XCTFail("未找到可见的首页大标题 " + title)
         return system
@@ -2224,11 +2272,23 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "tab.tasks")
         tap(app, "list.today")
         let task = find(app, "task.todo-0")
-        task.swipeRight()
-        _ = find(app, "schedule.evening")
+        // Send one real horizontal stroke inside the settled row. Its endpoints
+        // stay outside the system back-swipe strip and off the checkbox.
+        let frame = settledFrame(task)
+        XCTAssertTrue(task.isHittable)
+        let left = task.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
+        let right = task.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.5))
+        XCTAssertGreaterThan(frame.minX + frame.width * 0.20, 56)
+        XCTAssertGreaterThan(frame.width * 0.60, 104)
+        left.press(forDuration: 0.04, thenDragTo: right, withVelocity: .slow, thenHoldForDuration: 0.06)
+        let evening = find(app, "schedule.evening")
+        XCTAssertTrue(evening.isHittable)
         capture("swipe-time")
         tap(app, "panel.close")
-        task.swipeLeft()
+        XCTAssertTrue(evening.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(settledFrame(task).midY, frame.midY, accuracy: 1)
+        XCTAssertTrue(task.isHittable)
+        right.press(forDuration: 0.04, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0.06)
         _ = find(app, "selection.time")
         capture("swipe-select")
         tap(app, "selection.done")
@@ -2299,12 +2359,23 @@ final class ChaoXiUITests: XCTestCase {
         for id in ["task.todo-1", "task.todo-0"] {
             let row = find(app, id)
             let y = row.frame.midY
+            // The editor intentionally hides the underlying list from VoiceOver.
+            // Preserve all three rendered states for pixel registration and check
+            // that the next group, its controls and the following row all return.
+            let adjacent = id == "task.todo-0"
+                ? ["stage.section-1", "stage.menu.section-1", "check.todo-1", "task.todo-1"] : []
+            let resting = adjacent.map { find(app, $0).frame }
+            if !adjacent.isEmpty { layoutEvidence("b50-project-before") }
             if id == "task.todo-1" { XCTAssertTrue(row.label.contains("联系供应商")) }
             tap(app, id)
             let card = find(app, "task.card")
             capture("D-project-" + id)
             XCTAssertGreaterThanOrEqual(card.frame.minY, noteRect.maxY)
             verifyInlineTitle(app)
+            if !adjacent.isEmpty {
+                print("D50 PROJECT_ROWS before=\(resting) editor=\(card.frame)")
+                layoutEvidence("b50-project-expanded")
+            }
             XCTAssertTrue(card.frame.contains(find(app, "task.owner").frame))
             for (index, rect) in [titleRect, noteRect].enumerated() {
                 let pixels = try textPixels(rect)
@@ -2317,6 +2388,15 @@ final class ChaoXiUITests: XCTestCase {
             }
             dismissCard(app)
             XCTAssertEqual(find(app, id).frame.midY, y, accuracy: 2)
+            if !adjacent.isEmpty {
+                _ = settledFrame(find(app, adjacent[0]))
+                for (key, frame) in zip(adjacent, resting) {
+                    let restored = find(app, key).frame
+                    XCTAssertEqual(restored.midY, frame.midY, accuracy: 1, key)
+                    XCTAssertEqual(restored.midX, frame.midX, accuracy: 1, key)
+                }
+                layoutEvidence("b50-project-restored")
+            }
         }
         tap(app, "task.todo-1")
         let field = find(app, "task.notes")

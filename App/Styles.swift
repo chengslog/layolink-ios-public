@@ -1197,9 +1197,9 @@ struct SwitchBar: View {
                     withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) { index = i }
                 } label: {
                     Text(titles[i])
-                        .cx(compact ? 13 : 13.5, index == i ? .semibold : .medium)
-                        .lineLimit(1).minimumScaleFactor(0.76)
-                        .padding(.horizontal, compact ? 10 : 8)
+                        .cx(compact ? 13 : 13.5, index == i ? .semibold : .medium, capped: true)
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.76)
+                        .padding(.horizontal, compact ? 4 : 8)
                         .foregroundStyle(index == i ? Color.ink : Color.muted)
                         .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
                         .background {

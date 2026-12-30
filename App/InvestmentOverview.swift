@@ -48,29 +48,32 @@ struct InvestmentOverview: View {
         let day = !app.isLocked && (home || window == .day) ? book.referenceProfit(on: app.day) : nil
         let gain = app.isLocked ? nil : (try? book.summary())?.gain
         AirHeroCard {
-            heading(series)
-            if !home { windows }
-            if home {
-                Button {
-                    if privatePage { app.protectedRequest = true } else {
-                        app.period = .month
-                        app.switchTab(.journal)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 7) {
-                        value(series, day: nil)
-                        plot(series, day: nil)
-                        separator
-                        homeMetrics(day, gain: gain)
-                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).cxID("today.return")
-            } else {
-                value(series, day: day)
-                plot(series, day: day).padding(.vertical, 6)
-                separator
-                prices(gain: gain)
-                if !app.isPreview || showExplanationFixture { explanation(series) }
-            }
+            VStack(alignment: .leading, spacing: 0) {
+                heading(series)
+                if !home { windows }
+                if home {
+                    Button {
+                        if privatePage { app.protectedRequest = true } else {
+                            app.period = .month
+                            app.switchTab(.journal)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            value(series, day: nil)
+                            plot(series, day: nil)
+                            separator
+                            homeMetrics(day, gain: gain)
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).cxID("today.return")
+                } else {
+                    value(series, day: day)
+                    plot(series, day: day).padding(.vertical, 6)
+                    separator
+                    prices(gain: gain)
+                    if !app.isPreview || showExplanationFixture { explanation(series) }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .stableFigureHeight(masked: app.isLocked)
         }.accessibilityElement(children: .contain).cxID(home ? "today.investment" : "market.chart")
     }
 
@@ -87,10 +90,12 @@ struct InvestmentOverview: View {
         let label = Text(name).cx(12).foregroundStyle(ink.secondary)
             .cxID(home ? "today.period" : "period.title")
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                label.fixedSize()
-                Spacer(minLength: 2)
-                amountVisibility
+            if !type.isAccessibilitySize {
+                HStack(spacing: 6) {
+                    label.fixedSize()
+                    Spacer(minLength: 2)
+                    amountVisibility
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
                 if home {
@@ -165,16 +170,23 @@ struct InvestmentOverview: View {
         let heading = HeroNumber(label).foregroundStyle(ink.primary)
             .cxID(home ? "today.value" : "period.value")
         return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .lastTextBaseline, spacing: 9) {
-                heading.fixedSize()
-                if !app.isLocked, amount != nil, let rate { tag(rate) }
+            if !type.isAccessibilitySize {
+                HStack(alignment: .lastTextBaseline, spacing: 9) {
+                    heading.fixedSize()
+                    if !app.isLocked, amount != nil, let rate { tag(rate) }
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 heading
-                if !app.isLocked, amount != nil, let rate { tag(rate) }
+                if !app.isLocked, amount != nil, let rate {
+                    tag(rate)
+                } else if app.isLocked && type.isAccessibilitySize {
+                    // A cold launch can already be masked, before the first measurement.
+                    tag(0).hidden().accessibilityHidden(true)
+                }
             }
         }.frame(minHeight: 42, alignment: .leading)
-            .animation(reduced ? nil : LayoMotion.tabLens, value: label)
+            .transaction { if app.isLocked { $0.animation = nil } }
     }
 
     private func tag(_ rate: Double) -> some View {

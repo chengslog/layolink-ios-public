@@ -51,6 +51,13 @@ final class Checker {
         try check(Figures.percent(-1.2) == "−1.20%" && Figures.percent(1.2) == "+1.20%", "market changes have explicit signs")
         try check(Figures.cash(-12, signed: true) == "−¥ 12.00" && Figures.cash(12, signed: true) == "+¥ 12.00", "cash sign precedes currency")
         try check(Figures.cash(-0.00003, signed: true) == "¥ 0.00", "rounding suppresses negative zero")
+        for (code, symbol) in [("CNY","¥"), ("USD","$"), ("HKD","HK$"), ("JPY","JP¥"), ("EUR","€"), ("GBP","£")] {
+            let pair = "转出 " + Figures.cash(-12, code, signed: true) + " → 到账 " + Figures.cash(12, code, signed: true)
+            try check(Figures.currencySpans(in: pair).map { String(pair[$0]) } == [symbol + " ", symbol + " "],
+                      "both currency runs keep the leading sign and the spoken amount " + code)
+        }
+        try check(Figures.currencySpans(in: "💡 ¥ ••••••").count == 1 && Figures.currencySpans(in: "¥ 已隐藏 · CNY 1.234").isEmpty,
+                  "masked currency, arbitrary text and precise unit price")
         try check(Figures.cash(-0.005, signed: true) == "−¥ 0.01" && Figures.percent(2.125) == "+2.13%", "explicit rounding on display boundaries")
         try check(Figures.percent(.infinity) == "—" && Figures.rate("nan") == nil, "unsupported rates have no percent suffix")
         try check(Figures.digits(1234567.8, grouped: false) == "1234567.80", "ungrouped form and accessibility values")

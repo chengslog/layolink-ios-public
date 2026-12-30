@@ -94,7 +94,7 @@ struct FundsView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 SwitchBar(titles: ["现有持仓", "历史持仓"], index: $history, key: "holdings")
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 12)
                 if rows.isEmpty {
                     Text("暂无对应记录").cx(14).foregroundStyle(Color.muted).frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
@@ -195,8 +195,8 @@ private struct LedgerOperationRow: View {
 
     private func leg(_ flow: CashFlow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text((flow.amount < 0 ? (operation.credit == nil ? "支出 · " : "转出 · ") : "到账 · ") + account(flow))
-                .cx(14, .medium).monospacedDigit().foregroundStyle(Color.ink)
+            CurrencyText((flow.amount < 0 ? (operation.credit == nil ? "支出 · " : "转出 · ") : "到账 · ") + account(flow), size: 14)
+                .foregroundStyle(Color.ink)
             if let name = flow.linkedStock.flatMap({ app.workspace.company($0)?.visibleName }) {
                 Text(name).cx(12).foregroundStyle(Color.muted)
             }
@@ -213,7 +213,7 @@ private struct LedgerOperationRow: View {
                     leg(flow)
                     leg(credit)
                 } label: {
-                    Text(account(flow) + " → " + account(credit)).cx(14, .medium).monospacedDigit()
+                    CurrencyText(account(flow) + " → " + account(credit), size: 14)
                         .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: 44, alignment: .leading)
                         .accessibilityLabel("转出 " + account(flow) + "，到账 " + account(credit))
@@ -312,12 +312,12 @@ private struct AccountReconciliation: View {
             VStack(alignment:.leading,spacing:12) {
                 ForEach(app.workspace.ledgerAccounts,id:\.self) { key in
                     if let statement = try? app.workspace.statement(key,through:app.day.iso) {
-                        Text(key + " · 市值 " + Figures.cash(statement.marketCNY)).cx(14,.semibold)
+                        CurrencyText(key + " · 市值 " + Figures.cash(statement.marketCNY), size: 14, weight: .semibold)
                         ForEach(statement.movements.keys.sorted(),id:\.self) { currency in
-                            Text("已结算净变动 " + Figures.cash(statement.movements[currency],currency)).cx(13)
+                            CurrencyText("已结算净变动 " + Figures.cash(statement.movements[currency],currency), size: 13, weight: .regular)
                         }
                         ForEach(statement.balances.keys.sorted(),id:\.self) { currency in
-                            Text("对账后余额 " + Figures.cash(statement.balances[currency],currency)).cx(13,.semibold)
+                            CurrencyText("对账后余额 " + Figures.cash(statement.balances[currency],currency), size: 13, weight: .semibold)
                         }
                         if statement.pending > 0 { Text("待交割 \(statement.pending) 笔").cx(12) }
                     }

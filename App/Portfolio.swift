@@ -39,7 +39,7 @@ struct PortfolioView: View {
             HStack(spacing: 10) {
                 SwitchBar(titles: labels, index: index, compact: true, key: "holding")
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 244)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     searching = true
                     app.activePanel = true
@@ -65,7 +65,7 @@ struct PortfolioView: View {
             ForEach(rows) { stock in
                 CompanyLink(stock: stock) { app.openCompany(stock.id) }
                     .overlay(alignment: .bottom) {
-                        if stock.id != rows.last?.id { Divider() }
+                        if stock.id != rows.last?.id { Rectangle().fill(Color.hair).frame(height: 0.5) }
                     }
                     .modifier(FolderSwipe(kind: nil, id: stock.id, active: app.isRoot && !searching, panel: false))
                     .lifted(.stock(stock.id), stock.name, enabled: app.isRoot && !searching)
@@ -249,6 +249,7 @@ struct CompanyRemoval: View {
 
 struct CompanyLink: View {
     @Environment(AppStore.self) var app
+    @Environment(\.dynamicTypeSize) private var type
     let stock: Company
     var action: () -> Void
     var body: some View {
@@ -256,17 +257,20 @@ struct CompanyLink: View {
         let change = quote?.percent
         Button(action: action) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    identity
-                    Spacer(minLength: 2)
-                    price(quote, change: change).fixedSize(horizontal: true, vertical: true)
+                if !type.isAccessibilitySize {
+                    HStack(spacing: 6) {
+                        identity
+                        Spacer(minLength: 2)
+                        price(quote, change: change).fixedSize(horizontal: true, vertical: true)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     identity
                     price(quote, change: change)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 7).frame(minHeight: 52).contentShape(Rectangle())
+                .padding(.vertical, 7).frame(minHeight: 52)
+                .stableFigureHeight(masked: app.isLocked).contentShape(Rectangle())
         }.cxID("stock." + stock.id)
     }
 
@@ -283,7 +287,10 @@ struct CompanyLink: View {
     @ViewBuilder private func price(_ quote: Quote?, change: Double?) -> some View {
         HStack(spacing: 6) {
             if app.isLocked {
-                Text("••••").cx(14).foregroundStyle(Color.muted).accessibilityLabel("金额已隐藏")
+                Text("••••").cx(14, .medium).foregroundStyle(Color.muted).accessibilityLabel("金额已隐藏")
+                if quote != nil && !app.prefs.hideChanges {
+                    StatusTag(text: "0.00%").hidden().accessibilityHidden(true)
+                }
             } else if let quote {
                 Text(Figures.price(quote.last, minimum: stock.isETF ? 3 : 2)).cx(14, .medium)
                     .financialDigits().foregroundStyle(Color.ink)

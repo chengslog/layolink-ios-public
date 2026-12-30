@@ -471,8 +471,8 @@ struct RatesView: View {
                     if row.pendingFees {
                         StatusPill(text: "待补费用", tone: .warn, dot: false)
                     } else {
-                        Text("费用 " + app.figure(Figures.cash(row.fees, unit)))
-                            .cx(12.5).monospacedDigit().foregroundStyle(Color.muted)
+                        CurrencyText("费用 " + app.figure(Figures.cash(row.fees, unit)), size: 12.5, weight: .regular)
+                            .foregroundStyle(Color.muted)
                     }
                     if missingRate {
                         StatusPill(text: "缺成交汇率", tone: .warn, dot: false)
@@ -480,11 +480,11 @@ struct RatesView: View {
                     Spacer(minLength: 0)
                 }
                 if stock?.currency != "CNY" {
-                    Text(
+                    CurrencyText(
                         "成交汇率 " + app.figure(row.historicalRate.map { Figures.digits($0, 6) } ?? "—")
-                            + " · 交割 " + app.figure(Figures.cash(row.actualAmountCny))
+                            + " · 交割 " + app.figure(Figures.cash(row.actualAmountCny)), size: 12.5, weight: .regular
                     )
-                    .cx(12.5).monospacedDigit().foregroundStyle(Color.muted)
+                    .foregroundStyle(Color.muted)
                 }
             }
             .flexStart()

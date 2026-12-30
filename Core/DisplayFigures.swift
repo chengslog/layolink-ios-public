@@ -46,6 +46,13 @@ enum Figures {
             ["CNY": "¥", "USD": "$", "HKD": "HK$", "EUR": "€", "JPY": "JP¥", "GBP": "£"][currency] ?? currency
         return sign + unit + " " + amount
     }
+    // Keep the plain string intact for exports, VoiceOver and matching. Only the
+    // renderer replaces the separator after a known currency in a cash amount.
+    private static let displaySymbol = try! NSRegularExpression(pattern: #"(?:HK\$|JP¥|[¥$€£]) (?=[0-9•])"#)
+    static func currencySpans(in label: String) -> [Range<String.Index>] {
+        displaySymbol.matches(in: label, range: NSRange(label.startIndex..., in: label))
+            .compactMap { Range($0.range, in: label) }
+    }
     static func currency(_ code: String) -> String {
         ["CNY": "人民币", "HKD": "港元", "USD": "美元", "EUR": "欧元", "JPY": "日元", "GBP": "英镑"][code] ?? code
     }

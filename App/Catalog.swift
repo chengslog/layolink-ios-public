@@ -24,7 +24,7 @@ struct CatalogView: View {
                     SwitchBar(
                         titles: Directory.allCases.map(\.rawValue), index: selected, compact: true, key: "directory"
                     )
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 12)
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if kind == .projects {
                             let first = GroupItem.statuses.first { status in

@@ -80,6 +80,8 @@ def export(directory):
     expected.update({"b50-journal-soft", "b50-company-native", "b50-tasks-soft", "b50-today-native",
                      "b50-new-task-soft", "b50-project-native", "b50-settings-scroll-soft", "b50-transfer-soft",
                      "b50-transfer-disabled", "b50-service-authorized-320"})
+    expected.update({"b50-journal-locked-320", "b50-today-locked-320",
+                     "b50-project-before", "b50-project-expanded", "b50-project-restored"})
     expected.update(f"sync-{page}-{kind}" for page in ("today","tasks","journal") for kind in ("normal","large"))
     found = set()
 

@@ -301,7 +301,7 @@ private struct ArticleBody: View {
         HStack {
             Text(name).cx(13, emphasis ? .semibold : .regular).foregroundStyle(emphasis ? Color.deep : Color.muted)
             Spacer()
-            Text(value).cx(emphasis ? 15 : 14, emphasis ? .semibold : .medium).monospacedDigit()
+            CurrencyText(value, size: emphasis ? 15 : 14, weight: emphasis ? .semibold : .medium)
                 .foregroundStyle(Color.ink)
         }
         .frame(minHeight: 40).thinLine()
