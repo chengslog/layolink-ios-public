@@ -7,6 +7,7 @@ struct ReaderView: View {
     @State private var positions: [String: Int] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var direction = 1
+    @Environment(\.cxPageMargin) private var pageMargin
     var key: String { app.activeRecord ?? recordKey }
     var keys: [String] {
         app.visibleReaderKeys(current: key)
@@ -15,6 +16,7 @@ struct ReaderView: View {
         if let entry = app.workspace.record(key: key) {
             let pages = keys
             let position = pages.firstIndex(of: key) ?? 0
+            let title = entry.section.rawValue + "详情"
             ZStack {
                 ArticleBody(
                     row: entry, page: position + 1, pageCount: pages.count,
@@ -56,7 +58,7 @@ struct ReaderView: View {
                     }
                 }
             }.onChange(of: app.closeRequest) { _, _ in if confirm { close() } }
-            .secondaryNavigation(entry.section.rawValue + "详情") {
+            .secondaryNavigation(title) {
                 // A page counter between the two actions pushed the system title
                 // off center and hid it at 320pt with larger text.
                 if pages.count > 1 {
@@ -72,6 +74,17 @@ struct ReaderView: View {
                     .disabled(position + 1 >= pages.count)
                     .accessibilityLabel("下一篇")
                     .cxID("reader.next")
+                }
+            }
+            .toolbar {
+                // At 320pt the automatic 20pt AX headline moves to the leading
+                // edge beside Back. Keep the two standard paging actions intact.
+                if pages.count > 1 && pageMargin < PageSpacing.standardMargin {
+                    ToolbarItem(placement: .principal) {
+                        Text(title).font(.headline).dynamicTypeSize(...DynamicTypeSize.large)
+                            .foregroundStyle(Color.ink).lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                 }
             }
         } else {

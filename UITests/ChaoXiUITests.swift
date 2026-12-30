@@ -453,10 +453,21 @@ final class ChaoXiUITests: XCTestCase {
         print("D50 FORM enabled=\(enabledFrame)")
         XCTAssertGreaterThanOrEqual(enabledFrame.height, 43.9)
         layoutEvidence("b50-new-task-enabled")
+        let taskCard = find(app, "task.card")
         tap(app, "task.cancel")
-        if app.alerts.buttons["放弃修改"].waitForExistence(timeout: 2) {
-            app.alerts.buttons["放弃修改"].tap()
-        }
+        let discard = app.alerts.buttons["放弃修改"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 2))
+        discard.tap()
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(taskCard.waitForNonExistence(timeout: 3))
+        // The editing toolbar has a local escape action. Wait for the route's
+        // native back button to replace it before checking the project route.
+        let backAfterDiscard = find(app, "back")
+        XCTAssertTrue(backAfterDiscard.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        let restoredBack = settledFrame(backAfterDiscard)
+        print("D50 DISCARD back=\(restoredBack)")
+        XCTAssertEqual(restoredBack.width, 44, accuracy: 0.5)
+        XCTAssertEqual(restoredBack.height, 44, accuracy: 0.5)
         tap(app, "back")
 
         // 5. Native secondary nav bar on Project detail.
