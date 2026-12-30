@@ -277,30 +277,74 @@ struct CurrencyText: View {
     }
 }
 
-// A masked card can lose lines at larger text sizes. Retain only the measured
-// size, never a hidden copy of the original values or their accessibility tree.
-private struct FigureHeight: ViewModifier {
-    let masked: Bool
+// Large text uses a single vertical subtree. Avoid inserting an empty
+// horizontal candidate into ViewThatFits when accessibility sizes are active.
+struct FigureAlternatives<Row: View, Column: View>: View {
     @Environment(\.dynamicTypeSize) private var type
-    @State private var revealed: CGSize?
+    @ViewBuilder let row: () -> Row
+    @ViewBuilder let column: () -> Column
+
+    var body: some View {
+        if type.isAccessibilitySize {
+            column()
+        } else {
+            ViewThatFits(in: .horizontal) {
+                row()
+                column()
+            }
+        }
+    }
+}
+
+// Keep the last placed size in the layout pass. No observed state, text or
+// unmasked copy of the view is retained when the figures are hidden.
+private struct FigureHeight: Layout {
+    let masked: Bool
+    let type: DynamicTypeSize
+
+    struct Cache {
+        var revealed: CGSize?
+        var type: DynamicTypeSize?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        if cache.type != type { cache = Cache() }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard let item = subviews.first else { return .zero }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let size = item.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        guard masked, cache.type == type, let previous = cache.revealed,
+              abs(size.width - previous.width) < 1 else { return size }
+        return CGSize(width: size.width, height: max(size.height, previous.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        if !masked {
+            cache = Cache(revealed: bounds.size, type: type)
+        } else if let previous = cache.revealed, abs(bounds.width - previous.width) >= 1 {
+            cache = Cache()
+        }
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+private struct StableFigureHeight: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var type
+    let masked: Bool
 
     func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                if !masked {
-                    revealed = size
-                } else if let previous = revealed, abs(previous.width - size.width) > 1 {
-                    revealed = nil
-                }
-            }
-            .frame(minHeight: masked ? revealed?.height : nil, alignment: .topLeading)
-            .onChange(of: type) { _, _ in if masked { revealed = nil } }
+        FigureHeight(masked: masked, type: type) { content }
     }
 }
 
 extension View {
     func stableFigureHeight(masked: Bool) -> some View {
-        modifier(FigureHeight(masked: masked))
+        modifier(StableFigureHeight(masked: masked))
     }
 }
 

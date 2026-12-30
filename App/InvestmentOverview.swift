@@ -89,14 +89,13 @@ struct InvestmentOverview: View {
         let name = (home ? "投资手记 · " : "") + period
         let label = Text(name).cx(12).foregroundStyle(ink.secondary)
             .cxID(home ? "today.period" : "period.title")
-        return ViewThatFits(in: .horizontal) {
-            if !type.isAccessibilitySize {
-                HStack(spacing: 6) {
-                    label.fixedSize()
-                    Spacer(minLength: 2)
-                    amountVisibility
-                }
+        return FigureAlternatives {
+            HStack(spacing: 6) {
+                label.fixedSize()
+                Spacer(minLength: 2)
+                amountVisibility
             }
+        } column: {
             VStack(alignment: .leading, spacing: 2) {
                 if home {
                     HStack(spacing: 6) {
@@ -170,20 +169,21 @@ struct InvestmentOverview: View {
         let label = app.isLocked ? "¥ ••••••" : text
         let heading = HeroNumber(label).foregroundStyle(ink.primary)
             .cxID(home ? "today.value" : "period.value")
-        return ViewThatFits(in: .horizontal) {
-            if !type.isAccessibilitySize {
-                HStack(alignment: .lastTextBaseline, spacing: 9) {
-                    heading.fixedSize()
-                    if !app.isLocked, amount != nil, let rate { tag(rate) }
-                }
+        let visibleRate = app.isLocked || amount == nil ? nil : rate
+        return FigureAlternatives {
+            HStack(alignment: .lastTextBaseline, spacing: 9) {
+                heading.fixedSize()
+                if let visibleRate { tag(visibleRate) }
             }
+        } column: {
             VStack(alignment: .leading, spacing: 4) {
                 heading
-                if !app.isLocked, amount != nil, let rate {
-                    tag(rate)
-                } else if app.isLocked && type.isAccessibilitySize {
-                    // A cold launch can already be masked, before the first measurement.
-                    tag(0).hidden().accessibilityHidden(true)
+                if visibleRate != nil || (app.isLocked && type.isAccessibilitySize) {
+                    // Reserve one line on a cold masked launch. Never keep the old
+                    // number around for VoiceOver or an in-flight numeric animation.
+                    tag(visibleRate ?? 0)
+                        .opacity(visibleRate == nil ? 0 : 1)
+                        .accessibilityHidden(visibleRate == nil)
                 }
             }
         }.frame(minHeight: 42, alignment: .leading)

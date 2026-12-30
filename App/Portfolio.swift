@@ -249,21 +249,19 @@ struct CompanyRemoval: View {
 
 struct CompanyLink: View {
     @Environment(AppStore.self) var app
-    @Environment(\.dynamicTypeSize) private var type
     let stock: Company
     var action: () -> Void
     var body: some View {
         let quote = app.workspace.quote(stock.id)
         let change = quote?.percent
         Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                if !type.isAccessibilitySize {
-                    HStack(spacing: 6) {
-                        identity
-                        Spacer(minLength: 2)
-                        price(quote, change: change).fixedSize(horizontal: true, vertical: true)
-                    }
+            FigureAlternatives {
+                HStack(spacing: 6) {
+                    identity
+                    Spacer(minLength: 2)
+                    price(quote, change: change).fixedSize(horizontal: true, vertical: true)
                 }
+            } column: {
                 VStack(alignment: .leading, spacing: 4) {
                     identity
                     price(quote, change: change)

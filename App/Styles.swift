@@ -637,15 +637,14 @@ extension View {
 struct LayoBrandMark: View {
     @Environment(\.colorScheme) private var colorScheme
     var height: CGFloat = 32
-    private var width: CGFloat { height * 671 / 744 }
-
     var body: some View {
+        let canvas = BrandMarkGeometry.canvas(for: height)
         Image("LayoLinkMark")
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
             .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
-            .frame(width: width, height: height)
+            .frame(width: canvas.width, height: canvas.height)
             .padding(max(2, height / 8))
     }
 }

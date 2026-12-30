@@ -1695,6 +1695,13 @@ extension Checker {
                   "settings and sheet toolbar controls use the same 44pt circle and an uncropped 22pt original mark")
         try check((diameter - markHeight) / 2 == 11 && (diameter - markWidth) / 2 >= 11
                   && markHeight * 1.25 <= diameter, "official mark, quiet zone and glass fit in both axes")
+        let canvas = BrandMarkGeometry.canvas(for: markHeight)
+        let inkWidth = BrandMarkGeometry.pathWidth * canvas.width / 671
+        try check(abs(BrandMarkGeometry.pathHeight * canvas.height / 744 - 22) < 0.001
+                  && abs(inkWidth - 19.8) < 0.25 && abs(canvas.width / canvas.height - 671.0 / 744.0) < 0.0001,
+                  "visible mark covers the optical target without stretching or redrawing the source SVG")
+        try check(diameter / 2 - 367.118 * canvas.height / 744 >= 9
+                  && canvas.height + markHeight / 4 <= diameter, "radial clearance from the farthest node")
         let titleTop = 59 + heading.topInset
         let cardTop = titleTop + heading.minimumHeight + PageSpacing.HomeHeading.separation
         try check(titleTop == 73 && heading.minimumHeight >= diameter && heading.titleSize == 30,

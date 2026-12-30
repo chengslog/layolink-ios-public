@@ -248,6 +248,22 @@ metrics = (root/"Core/Interaction.swift").read_text(encoding="utf8").split("enum
 assert re.search(r"static let brandHeight: CGFloat = 22\s*$", metrics, re.M)
 assert re.search(r"static let diameter: CGFloat = 44\s*$", metrics, re.M)
 assert "LayoBrandMark(height: ToolbarMetrics.brandHeight)" in header
+# The original vector is a closed polyline. Verify all vertices, including the
+# furthest diagonal rather than just four points on the horizontal/vertical axes.
+original, = re.findall(rb'\sd="([^"]+)"', path)
+assert re.fullmatch(rb'(?:[LM][\d.]+ [\d.]+|Z)+', original)
+points = [(float(x), float(y)) for x,y in re.findall(rb'[LM]([\d.]+) ([\d.]+)', original)]
+assert len(points) == 2205
+width, height = (max(v)-min(v) for v in zip(*points))
+geometry = (root/"Core/Interaction.swift").read_text("utf8").split("enum BrandMarkGeometry {", 1)[1].split("\n}",1)[0]
+for k,v in (("pathHeight",height),("pathWidth",width)):
+    assert f"static let {k}: CGFloat = {v:.2f}" in geometry
+assert "let scale = height / pathHeight" in geometry and "width: 671 * scale, height: 744 * scale" in geometry
+assert "BrandMarkGeometry.canvas(for: height)" in files["Styles.swift"]
+scale = 22/height
+clearance = 22 - max(((x-335.5)**2+(y-372)**2)**.5*scale for x,y in points)
+assert abs(width*scale-19.8)<.25 and abs(height*scale-22)<.001 and clearance>=9
+print(f"PASS   {len(points)} network-L vertices, visible {width*scale:.3f}x{height*scale:.3f}pt, radial clearance {clearance:.3f}pt")
 frame = "frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)"
 assert header.count(frame) == 2 and frame in files["Panels.swift"]
 assert ".glassEffect(.regular.interactive(!still), in: .circle)" in header

@@ -9,6 +9,18 @@ enum ToolbarMetrics {
     static let brandHeight: CGFloat = 22
 }
 
+// The official 671×744 SVG includes transparent margins. Derive the layout
+// size from the path's outermost nodes so the requested height is visible ink.
+enum BrandMarkGeometry {
+    static let pathHeight: CGFloat = 672.34
+    static let pathWidth: CGFloat = 598.77
+
+    static func canvas(for height: CGFloat) -> CGSize {
+        let scale = height / pathHeight
+        return CGSize(width: 671 * scale, height: 744 * scale)
+    }
+}
+
 struct DockLayout {
     static let height: CGFloat = 54
     static let narrowHeight: CGFloat = 48
