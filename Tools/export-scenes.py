@@ -44,7 +44,7 @@ def scene_ready(path):
     return has_detail(height // 6, height * 5 // 6) and has_detail(height // 8, height * 3 // 8)
 
 
-def capture_when_ready(path, take, *, sleep=time.sleep, clock=time.monotonic):
+def capture_when_ready(path, take, finish, *, sleep=time.sleep, clock=time.monotonic):
     """Wait for the same launch to render. Only a validated frame enters the public directory."""
     # A busy simulator can return several launch frames in a row. Keep the original
     # samples and add a bounded tail, without relaunching or relaxing scene_ready.
@@ -57,6 +57,9 @@ def capture_when_ready(path, take, *, sleep=time.sleep, clock=time.monotonic):
             take(pending)
             elapsed = clock() - started
             if scene_ready(pending):
+                # The Home Screen also has plenty of detail if the app exits.
+                # A failed simctl terminate must fail the run before publishing.
+                finish()
                 pending.replace(path)
                 print(f"Rendered {path.name} on sample {attempt} at {elapsed:.2f}s", flush=True)
                 return
