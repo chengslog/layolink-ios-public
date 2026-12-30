@@ -362,6 +362,7 @@ struct TaskPage: View {
                         area: book.projectArea(folder),
                         deadline: book.projectDeadline(folder, day: app.day),
                         overdue: overdue)
+                    .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Text(kind.rawValue + " · \(value.total-value.done) 待办").cx(11, capped: true).monospacedDigit()
                         .foregroundStyle(Color.muted).lineLimit(1)

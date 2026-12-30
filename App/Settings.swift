@@ -444,9 +444,11 @@ extension SettingLink where Trailing == EmptyView {
     }
 }
 
+// Pure SwiftUI button + confirmationDialog avoids UIKit Menu portal escape / cross-page ghosting on iOS 26/27.
 struct InlineSelect<Content: View>: View {
     var title: String
     let content: Content
+    @State private var open = false
 
     init(_ title: String, @ViewBuilder items: () -> Content) {
         self.title = title
@@ -454,8 +456,8 @@ struct InlineSelect<Content: View>: View {
     }
 
     var body: some View {
-        Menu {
-            content
+        Button {
+            open = true
         } label: {
             HStack(spacing: 4) {
                 Text(title)
@@ -466,6 +468,10 @@ struct InlineSelect<Content: View>: View {
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .confirmationDialog(title, isPresented: $open, titleVisibility: .hidden) {
+            content
         }
     }
 }
@@ -726,15 +732,13 @@ struct PreferenceView: View {
                     Button("收件箱") { app.change { $0.defaultScope = "inbox" } }
                     Button("今天") { app.change { $0.defaultScope = "today" } }
                     ForEach([Directory.projects, .areas]) { kind in
-                        Section(kind.rawValue) {
-                            ForEach(
-                                app.workspace.groups(kind).filter {
-                                    !["completed", "canceled"].contains($0.status ?? "")
-                                }
-                            ) { row in
-                                Button(row.name) {
-                                    app.change { $0.defaultScope = TaskScope.directory(kind, row.id).key }
-                                }
+                        ForEach(
+                            app.workspace.groups(kind).filter {
+                                !["completed", "canceled"].contains($0.status ?? "")
+                            }
+                        ) { row in
+                            Button(kind.rawValue + " · " + row.name) {
+                                app.change { $0.defaultScope = TaskScope.directory(kind, row.id).key }
                             }
                         }
                     }

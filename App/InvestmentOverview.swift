@@ -35,6 +35,13 @@ struct InvestmentOverview: View {
     private var window: ReturnWindow { home ? .month : app.period }
     private var book: Workspace { app.workspace }
     private var privatePage: Bool { app.prefs.useBiometrics && app.isLocked }
+    private var showExplanationFixture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("-ShowExplanationFixture")
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         let series = app.isLocked ? nil : window.feedIndex.map { PeriodSeries(book, period: $0, today: app.day, mini: home) }
@@ -62,7 +69,7 @@ struct InvestmentOverview: View {
                 plot(series, day: day).padding(.vertical, 6)
                 separator
                 prices(gain: gain)
-                if !app.isPreview { explanation(series) }
+                if !app.isPreview || showExplanationFixture { explanation(series) }
             }
         }.accessibilityElement(children: .contain).cxID(home ? "today.investment" : "market.chart")
     }

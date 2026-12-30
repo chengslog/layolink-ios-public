@@ -10,6 +10,7 @@ struct StudiesView: View {
     @State private var deletingPoint: (study: Study, point: MeasurementPoint)?
     @State private var output: LocalDocument?
     @State private var saveAs = false
+    @State private var choosingStudy = false
 
     var all: [Study] {
         let saved = app.workspace.local.metrics ?? []
@@ -32,16 +33,18 @@ struct StudiesView: View {
 
             if let row = selected {
                 OptionGroup("当前观测指标", footer: row.notes?.nonempty) {
-                    Menu {
+                    Button { choosingStudy = true } label: {
+                        SettingRow("chart", .action, name(row), row.category + " · \(row.values.count) 条观测") {
+                            Mark("ChevronDown", 13, .action)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .confirmationDialog("当前观测指标", isPresented: $choosingStudy, titleVisibility: .visible) {
                         ForEach(data) { study in
                             Button(name(study)) {
                                 choice = study.id
                                 showList = false
                             }
-                        }
-                    } label: {
-                        SettingRow("chart", .action, name(row), row.category + " · \(row.values.count) 条观测") {
-                            Mark("ChevronDown", 13, .action)
                         }
                     }
                     .cxID("tools.choose")

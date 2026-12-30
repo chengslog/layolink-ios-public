@@ -73,30 +73,21 @@ for line in appearance.splitlines():
         tags.append(tag)
 assert len(tags) == 8
 fingerprint = hashlib.sha256(json.dumps([colors,tags],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-assert fingerprint == "4049d1f880b47df132dadc23e300e1bc40ebd3ce0f6bfc0856c74793711812d0", "unreviewed palette change " + fingerprint
-
-# Owner-approved Build 50 light-fog bright glass override for soft_monolith light dock
-# (design-system spec sync follows real-device sign-off).
-SOFT_LIGHT_DOCK_OVERRIDES = {
-    "dockBg": (0xFFFFFF, 0.36),
-    "dockBgEffectiveHex": (0xF5F6F9, 1.0),
-    "dockRim": (0xFFFFFF, 0.94),
-    "dockIcon": (0x4A5160, 1.0),
-    "dockIconActive": (0x13151B, 1.0),
-    "dockActiveHalo": (0xFFFFFF, 0.68),
-    "starlightAiOrbFg": (0x463DD4, 1.0),
-}
+assert fingerprint == "49bb97a39c127e2ddd2ccf9c07fff7e8fd149f3295813f83fc30515380960479", "unreviewed palette change " + fingerprint
 
 if args.spec:
     spec = json.loads((args.spec / "tokens.json").read_text(encoding="utf8"))
-    assert spec["meta"]["version"] == "2.4.0"
+    assert spec["meta"]["version"] == "2.5.0"
     assert tags == spec["tagPalette"]
     # Match all native fields, including rgba opacity, independently of the fingerprint.
     renamed = {"inkOnHeroPrimary":"heroInkPrimary", "inkOnHeroSecondary":"heroInkSecondary",
+               "inkOnHeroMuted":"heroInkMuted", "inkOnHeroIcon":"heroInkIcon",
+               "dividerOnHero":"heroDivider",
                "statusUpOnHeroBg":"heroStatusUpBg", "statusUpOnHeroFg":"heroStatusUpFg"}
     opacity = {"bgCard":"bgCardAlpha","bgHero":"bgHeroAlpha","bgSubtle":"bgSubtleAlpha",
                "bgFocusRow":"bgFocusAlpha","specularTopEdge":"specularTopAlpha",
-               "hairlineDivider":"hairlineAlpha","chartSelectionBand":"chartSelectionAlpha",
+               "hairlineDivider":"hairlineAlpha","dividerOnHero":"heroDividerAlpha",
+               "chartSelectionBand":"chartSelectionAlpha",
                "ringTrack":"ringTrackAlpha","dockBg":"dockBgAlpha","dockRim":"dockRimAlpha",
                "dockActiveHalo":"dockActiveHaloAlpha"}
     count = 0
@@ -104,11 +95,10 @@ if args.spec:
         for mode in ("light","dark"):
             fields = colors[prefix + mode.title()]
             for key, token in spec["presets"][preset][mode].items():
+                if key == "dockBgUsageNote": continue
                 field = renamed.get(key, key.removesuffix("Hex"))
                 if key in ("bgCard","bgHero","dockBg"): field += "Tint"
-                if preset == "soft_monolith" and mode == "light" and key in SOFT_LIGHT_DOCK_OVERRIDES:
-                    rgb, alpha = SOFT_LIGHT_DOCK_OVERRIDES[key]
-                elif token.startswith("#"):
+                if token.startswith("#"):
                     rgb, alpha = int(token[1:],16), 1.0
                 else:
                     red, green, blue, value = re.findall(r"[\d.]+", token)
@@ -116,7 +106,7 @@ if args.spec:
                 assert fields[field] == rgb, (prefix,mode,key,token)
                 if key in opacity: assert fields[opacity[key]] == alpha, (prefix,mode,key,alpha)
                 count += 1
-    print(f"PASS   Matched {count} authoritative color and alpha tokens (with 7 approved soft_monolith light-fog dock tokens) and 8 named swatches")
+    print(f"PASS   Matched {count} authoritative v2.5.0 color and alpha tokens and 8 named swatches")
 
 def luminance(rgb):
     def linear(shift):
@@ -181,10 +171,11 @@ for name,p in colors.items():
     require(name+".dockActiveLabel",p["dockIconActive"],lens)
     require(name+".opaqueLens",p["accentSignal"],p["accentSoftBg"])
     require(name+".opaqueInput",p["borderInput"],p["reduceTransparencyCardBg"],3)
-    disabled_fg = 0x8C97AB if name.endswith("Dark") else 0x68707E
-    disabled_hint = 0x7B8598 if name.endswith("Dark") else 0x767E8C
-    require(name+".disabledInk", disabled_fg, p["bgCardEffective"], 4.5)
-    require(name+".disabledHint", disabled_hint, p["bgCardEffective"], 3.8)
+    require(name+".disabledInk", p["disabledRowTitleFg"], p["bgCardEffective"], 4.5)
+    require(name+".disabledHint", p["disabledRowSubtitleFg"], p["bgCardEffective"], 3.8)
+    require(name+".disabledIcon", p["disabledRowIconFg"], p["bgCardEffective"], 3.0)
+    require(name+".heroMuted", p["heroInkMuted"], p["bgHeroEffective"], 4.5)
+    require(name+".heroIcon", p["heroInkIcon"], p["bgHeroEffective"], 4.5)
     subtle = composite(p["bgSubtle"],p["bgCanvas"],p["bgSubtleAlpha"])
     for surface, bg in [("canvas",p["bgCanvas"]), ("glow",p["bgCanvasGlow"]), ("subtle",subtle)]:
         for role in ("inkSecondary","inkMuted","inkPlaceholder","accentSignal"):
@@ -226,7 +217,7 @@ assert all(".taskSectionAnchor(group," in files[name] for name in ["Tasks.swift"
 assert ".taskAnchor(.context)" in files["Tasks.swift"] and ".taskAnchor(.context)" in files["TaskPage.swift"]
 assert ".pageMargins()" in files["TaskCard.swift"]
 assert 'tabBarMinimizeBehavior' not in "".join(files.values())
-assert not any(re.search(r'"[^"\n]*(?:LayoDS|v2\.[34]|Apple 智能|从思源创建)', x, re.I) for x in files.values())
+assert not any(re.search(r'"[^"\n]*(?:LayoDS|v2\.[345]|Apple 智能|从思源创建)', x, re.I) for x in files.values())
 for width in (320,360,375,390,402,430,440):
     inset = 16 if width <= 360 else 20
     orb = 48 if width <= 360 else 54

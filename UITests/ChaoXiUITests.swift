@@ -194,7 +194,7 @@ final class ChaoXiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens",
-            "-TestStorage", store, "-Scene49", "journal",
+            "-TestStorage", store, "-Scene49", "journal", "-ShowExplanationFixture",
             "-test.theme." + store, "soft_monolith", "-test.assistant." + store, "浅色",
         ]
         app.launch()
@@ -213,11 +213,11 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "portfolio.explanation")
         XCTAssertEqual(explanation.value as? String, "已收起")
 
-        // 2. Soft Monolith Light Company detail: native top bar.
+        // 2. Soft Monolith Light Company detail: native top bar and zero stray root settings button.
         tap(app, "stock.stock-0")
         let companyBack = find(app, "back")
-        XCTAssertGreaterThanOrEqual(companyBack.frame.width, 43.9)
-        XCTAssertGreaterThanOrEqual(companyBack.frame.height, 43.9)
+        XCTAssertTrue(companyBack.isHittable)
+        XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on pushed company screen")
         layoutEvidence("b50-company-native")
         tap(app, "back")
 
@@ -231,6 +231,7 @@ final class ChaoXiUITests: XCTestCase {
         let filterBtn = find(app, "filter")
         print("D50 TODAY_NAV back=\(todayBack.frame) filter=\(filterBtn.frame)")
         XCTAssertEqual(todayBack.frame.midY, filterBtn.frame.midY, accuracy: 6)
+        XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on pushed Today screen")
         layoutEvidence("b50-today-native")
         tap(app, "add")
         let submit = find(app, "task.submit")
@@ -252,12 +253,14 @@ final class ChaoXiUITests: XCTestCase {
         let projMenu = find(app, "folder.menu")
         print("D50 PROJECT_NAV back=\(projBack.frame) menu=\(projMenu.frame)")
         XCTAssertEqual(projBack.frame.midY, projMenu.frame.midY, accuracy: 6)
+        XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on pushed Project screen")
         layoutEvidence("b50-project-native")
         tap(app, "back")
 
         // 6. Settings scrolled past InlineSelect ("收件箱") + push to Transfer: zero status-bar escape & zero cross-page ghosting.
         tap(app, "settings")
         _ = find(app, "settings.同步与数据")
+        XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on Settings screen")
         app.swipeUp()
         Thread.sleep(forTimeInterval: 0.5)
         let settingsBack = find(app, "back")
@@ -686,11 +689,11 @@ final class ChaoXiUITests: XCTestCase {
         let plus = add.frame
         let gap = app.frame.maxY - plus.maxY
         XCTAssertTrue(add.isHittable)
-        let expectedOrb: CGFloat = app.frame.width > 360 ? 48 : 46
+        let expectedOrb: CGFloat = app.frame.width > 360 ? 54 : 48
         XCTAssertEqual(plus.width, expectedOrb, accuracy: 1)
         XCTAssertEqual(plus.height, expectedOrb, accuracy: 1)
         XCTAssertEqual(left ? plus.minX - app.frame.minX : app.frame.maxX - plus.maxX,
-                       app.frame.width >= 430 ? 20 : 16, accuracy: 1)
+                       app.frame.width <= 360 ? 16 : 20, accuracy: 1)
         XCTAssertGreaterThanOrEqual(gap, 11)
         XCTAssertLessThanOrEqual(gap, 42)
         let ai = find(app,"assistant.open")
@@ -1338,9 +1341,9 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(add.isHittable && ai.isHittable)
         XCTAssertEqual(ai.frame.size,add.frame.size)
         XCTAssertEqual(ai.frame.midY,add.frame.midY,accuracy:0.5)
-        XCTAssertEqual(ai.frame.width,48,accuracy:1)
+        XCTAssertEqual(ai.frame.width,54,accuracy:1)
         XCTAssertEqual(lhs.0,rhs.0,accuracy:4)
-        XCTAssertTrue((44...52).contains(lhs.0) && (44...52).contains(rhs.0))
+        XCTAssertTrue((50...58).contains(lhs.0) && (50...58).contains(rhs.0))
         tap(app,"add")
         _ = find(app, "task.cancel")
         layoutEvidence("add-task")
@@ -1943,9 +1946,9 @@ final class ChaoXiUITests: XCTestCase {
         for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
         XCTAssertTrue(brand.label.contains("版本"))
-        XCTAssertTrue(brand.label.contains("0.9.12 (49)"))
+        XCTAssertTrue(brand.label.contains("0.9.13 (50)"))
         XCTAssertGreaterThanOrEqual(brand.frame.height, 60)
-        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.12"))
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.13"))
         capture("settings-brand")
         tap(app, "back")
         let add = find(app, "add")

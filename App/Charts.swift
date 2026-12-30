@@ -241,7 +241,7 @@ struct HeroNumber: View {
         }
         if let currency = text.range(of: "¥") {
             text[currency].font = Font.system(size: max(11, size * 0.70), weight: weight == .light ? .regular : weight)
-            text[currency].kern = size >= 24 ? 2.5 : 2.0
+            text[currency].kern = size >= 24 ? 2.5 : 1.5
         }
         return text
     }

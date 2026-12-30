@@ -16,17 +16,15 @@ struct CatalogView: View {
     }
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                SwitchBar(
-                    titles: Directory.allCases.map(\.rawValue), index: selected, compact: true, key: "directory"
-                )
-                .pageMargins()
-                .padding(.top, 8)
-                .padding(.bottom, 12)
-                let empty = contents.isEmpty ? NoRows(
-                    title: "暂无" + kind.rawValue, caption: "轻点加号新建",
-                    icon: kind == .projects ? "project13" : kind == .areas ? "area13" : "tag13") : nil
-                ResultScroll(empty: empty, tail: 22) {
+            let empty = contents.isEmpty ? NoRows(
+                title: "暂无" + kind.rawValue, caption: "轻点加号新建",
+                icon: kind == .projects ? "project13" : kind == .areas ? "area13" : "tag13") : nil
+            ResultScroll(empty: empty, tail: 22) {
+                VStack(alignment: .leading, spacing: 0) {
+                    SwitchBar(
+                        titles: Directory.allCases.map(\.rawValue), index: selected, compact: true, key: "directory"
+                    )
+                    .padding(.bottom, 14)
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if kind == .projects {
                             let first = GroupItem.statuses.first { status in
@@ -54,20 +52,21 @@ struct CatalogView: View {
                         }
                     }
                 }
-                    .background {
-                        TouchReader(
-                            active: app.path.last == .catalog && app.editor == nil && !app.activePanel
-                                && !app.assistantOpen && app.folderReveal == nil && app.drag == nil,
-                            onRelease: { dx in
-                                guard abs(dx) >= 48 else { return }
-                                let value = selected.wrappedValue + (dx < 0 ? 1 : -1)
-                                if Directory.allCases.indices.contains(value) { selected.wrappedValue = value }
-                            },
-                            acceptsSlide: { point in
-                                !app.hotspots.contains { $0.key.hasPrefix("swipe:") && $0.value.contains(point) }
-                            })
-                    }
-            }.accessibilityHidden(statusID != nil)
+            }
+            .background {
+                TouchReader(
+                    active: app.path.last == .catalog && app.editor == nil && !app.activePanel
+                        && !app.assistantOpen && app.folderReveal == nil && app.drag == nil,
+                    onRelease: { dx in
+                        guard abs(dx) >= 48 else { return }
+                        let value = selected.wrappedValue + (dx < 0 ? 1 : -1)
+                        if Directory.allCases.indices.contains(value) { selected.wrappedValue = value }
+                    },
+                    acceptsSlide: { point in
+                        !app.hotspots.contains { $0.key.hasPrefix("swipe:") && $0.value.contains(point) }
+                    })
+            }
+            .accessibilityHidden(statusID != nil)
             if let id = statusID, let item = app.workspace.group(.projects, id: id) {
                 Floating("项目状态", icon: "project13", sub: item.name, dismiss: close) {
                     ForEach(GroupItem.statuses, id: \.self) { status in

@@ -210,12 +210,27 @@ struct ActionDock: View {
                 continuous = false
                 attachments = false
                 abortTouch()
-                typing = false
+                dismissKeyboard()
                 showHistory = false
                 include = false
                 voiceReport = ""
             }
         }
+        .onChange(of: typing) { _, active in
+            if !active {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+        .onChange(of: recording) { _, active in
+            if !active && !typing { dismissKeyboard() }
+        }
+        .onChange(of: app.studio.cards.isEmpty) { _, empty in
+            if !empty && !typing { dismissKeyboard() }
+        }
+    }
+    private func dismissKeyboard() {
+        typing = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
     @ViewBuilder private var orbPair: some View {
         HStack(spacing: DockLayout.orbSpacing) {
@@ -461,9 +476,9 @@ struct ActionDock: View {
         guard !importing, !app.assistantBusy, app.assistantInput.nonempty != nil else { return }
         let references = outboundReferences
         if !references.isEmpty {
-            if continuous { leaveLive() }
+            if continuous { leaveLive(focusInput: false) }
             referencePrompt = references
-            typing = false
+            dismissKeyboard()
             return
         }
         sendReviewedInput()
@@ -477,7 +492,7 @@ struct ActionDock: View {
     }
     private func sendReviewedInput() {
         voiceReport = ""
-        typing = false
+        dismissKeyboard()
         showHistory = false
         let phrase = app.assistantInput
         let provider = app.studioOptions.provider
@@ -507,7 +522,7 @@ struct ActionDock: View {
         showHistory = false
         attachments = false
         voiceReport = ""
-        typing = false
+        dismissKeyboard()
         voice.begin(enabled:app.prefs.useSpeech)
         guard voice.live else {
             voiceReport = VoiceInput.denied ? VoiceInput.permissionStatus :
@@ -518,7 +533,7 @@ struct ActionDock: View {
         }
         take.begin(live:continuous)
         recording = true
-        typing = false
+        dismissKeyboard()
     }
     private func interruptSpeech() {
         if holdingVoice { abortTouch(); return }
@@ -556,7 +571,7 @@ struct ActionDock: View {
         abandonResult()
         continuous = false
         muted = false
-        typing = focusInput
+        if focusInput { typing = true } else { dismissKeyboard() }
     }
     private var composerGemColor: Color { Color.btnStrongBg }
     private func control(_ symbol:String, _ label:String, blue:Bool = false, action:@escaping () -> Void) -> some View {
@@ -643,7 +658,7 @@ struct ActionDock: View {
     private var historyToggle: some View {
         Button {
             abandonResult()
-            typing = false
+            dismissKeyboard()
             attachments = false
             showHistory.toggle()
         } label: {

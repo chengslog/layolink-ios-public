@@ -110,6 +110,10 @@ enum AppTheme: String, CaseIterable, Identifiable {
         // Hero ink & market overrides (Obsidian Hero in Soft Monolith Light)
         let heroInkPrimary: UInt32
         let heroInkSecondary: UInt32
+        let heroInkMuted: UInt32
+        let heroInkIcon: UInt32
+        let heroDivider: UInt32
+        let heroDividerAlpha: Double
         let heroStatusUpBg: UInt32
         let heroStatusUpFg: UInt32
         let heroMarketUpBg: UInt32
@@ -129,6 +133,9 @@ enum AppTheme: String, CaseIterable, Identifiable {
         let inkSecondary: UInt32
         let inkMuted: UInt32
         let inkPlaceholder: UInt32
+        let disabledRowTitleFg: UInt32
+        let disabledRowSubtitleFg: UInt32
+        let disabledRowIconFg: UInt32
         // Brand & 4-state buttons
         let accentSignal: UInt32
         let accentSoftBg: UInt32
@@ -214,7 +221,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
         bgCardEffective: 0xFAFCFE, bgCardTint: 0xFFFFFF, bgCardAlpha: 0.70,
         bgHeroEffective: 0xFBFDFE, bgHeroTint: 0xFFFFFF, bgHeroAlpha: 0.76,
         bgSubtle: 0xFFFFFF, bgSubtleAlpha: 0.62, bgFocusRow: 0xFFFFFF, bgFocusAlpha: 0.78, reduceTransparencyCardBg: 0xFFFFFF,
-        heroInkPrimary: 0x111827, heroInkSecondary: 0x4B5565,
+        heroInkPrimary: 0x111827, heroInkSecondary: 0x4B5565, heroInkMuted: 0x596374, heroInkIcon: 0x596374,
+        heroDivider: 0x111827, heroDividerAlpha: 0.08,
         heroStatusUpBg: 0xDCFCE7, heroStatusUpFg: 0x146C35,
         heroMarketUpBg: 0xFDE8EA, heroMarketUpFg: 0xB41D2D,
         heroMarketDownBg: 0xE6F0FD, heroMarketDownFg: 0x1850B2,
@@ -223,6 +231,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         hairlineDivider: 0x111827, hairlineAlpha: 0.08,
         borderInput: 0x7A8496,
         inkPrimary: 0x111827, inkSecondary: 0x4B5565, inkMuted: 0x596374, inkPlaceholder: 0x5E687A,
+        disabledRowTitleFg: 0x697282, disabledRowSubtitleFg: 0x757E8E, disabledRowIconFg: 0x848D9D,
         accentSignal: 0x4A41D9, accentSoftBg: 0xE6E4FA,
         btnStrongPrimaryBg: 0x463DD4, btnStrongPrimaryFg: 0xFFFFFF,
         btnStrongPressedBg: 0x372FB5, btnStrongPressedFg: 0xFFFFFF,
@@ -253,7 +262,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
         bgCardEffective: 0xFFFFFF, bgCardTint: 0xFFFFFF, bgCardAlpha: 1.0,
         bgHeroEffective: 0x171920, bgHeroTint: 0x171920, bgHeroAlpha: 1.0,
         bgSubtle: 0xEAECEF, bgSubtleAlpha: 1.0, bgFocusRow: 0xFFFFFF, bgFocusAlpha: 1.0, reduceTransparencyCardBg: 0xFFFFFF,
-        heroInkPrimary: 0xF8FAFC, heroInkSecondary: 0xA6AEBC,
+        heroInkPrimary: 0xF8FAFC, heroInkSecondary: 0xA6AEBC, heroInkMuted: 0x939CAB, heroInkIcon: 0x98A1B0,
+        heroDivider: 0xFFFFFF, heroDividerAlpha: 0.14,
         heroStatusUpBg: 0x193329, heroStatusUpFg: 0x5CD6A0,
         heroMarketUpBg: 0x3B1F27, heroMarketUpFg: 0xFF8E9A,
         heroMarketDownBg: 0x1B2D47, heroMarketDownFg: 0x7CC0FF,
@@ -262,6 +272,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         hairlineDivider: 0x13151B, hairlineAlpha: 0.07,
         borderInput: 0x828894,
         inkPrimary: 0x13151B, inkSecondary: 0x4E5461, inkMuted: 0x5D6472, inkPlaceholder: 0x646B7A,
+        disabledRowTitleFg: 0x6B7280, disabledRowSubtitleFg: 0x787F8D, disabledRowIconFg: 0x878E9C,
         accentSignal: 0x5248E8, accentSoftBg: 0xECEBFF,
         btnStrongPrimaryBg: 0x1B1E26, btnStrongPrimaryFg: 0xFFFFFF,
         btnStrongPressedBg: 0x0F1117, btnStrongPressedFg: 0xFFFFFF,
@@ -279,10 +290,10 @@ enum AppTheme: String, CaseIterable, Identifiable {
         chartEtfLow: 0x147551, chartEtfHigh: 0xB24D0D,
         chartSelectionBand: 0x5248E8, chartSelectionAlpha: 0.13,
         ringTrack: 0x13151B, ringTrackAlpha: 0.09,
-        dockBgTint: 0xFFFFFF, dockBgAlpha: 0.36, dockBgEffective: 0xF5F6F9,
-        dockRim: 0xFFFFFF, dockRimAlpha: 0.94,
-        dockIcon: 0x4A5160, dockIconActive: 0x13151B,
-        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.68,
+        dockBgTint: 0xFFFFFF, dockBgAlpha: 0.54, dockBgEffective: 0xF2F4F8,
+        dockRim: 0xFFFFFF, dockRimAlpha: 0.96,
+        dockIcon: 0x4E5461, dockIconActive: 0x13151B,
+        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.72,
         starlightAiOrbFg: 0x463DD4, starlightAiOrbReduceTransparencyFg: 0x463DD4
     )
 
@@ -293,7 +304,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
         bgCardEffective: 0x1B202A, bgCardTint: 0xFFFFFF, bgCardAlpha: 0.055,
         bgHeroEffective: 0x202530, bgHeroTint: 0xFFFFFF, bgHeroAlpha: 0.075,
         bgSubtle: 0xFFFFFF, bgSubtleAlpha: 0.045, bgFocusRow: 0xFFFFFF, bgFocusAlpha: 0.08, reduceTransparencyCardBg: 0x171C26,
-        heroInkPrimary: 0xF1F5FC, heroInkSecondary: 0xA8B4C8,
+        heroInkPrimary: 0xF1F5FC, heroInkSecondary: 0xA8B4C8, heroInkMuted: 0x909DB3, heroInkIcon: 0x8B98AE,
+        heroDivider: 0xFFFFFF, heroDividerAlpha: 0.10,
         heroStatusUpBg: 0x16302B, heroStatusUpFg: 0x5CE0A6,
         heroMarketUpBg: 0x3B1F27, heroMarketUpFg: 0xFF8E9A,
         heroMarketDownBg: 0x1B2D47, heroMarketDownFg: 0x7CC0FF,
@@ -302,6 +314,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         hairlineDivider: 0xFFFFFF, hairlineAlpha: 0.08,
         borderInput: 0x687285,
         inkPrimary: 0xF1F5FC, inkSecondary: 0xA8B4C8, inkMuted: 0x8B98AE, inkPlaceholder: 0x8D9AB0,
+        disabledRowTitleFg: 0x808CA1, disabledRowSubtitleFg: 0x737F94, disabledRowIconFg: 0x657186,
         accentSignal: 0xA59EFF, accentSoftBg: 0x272A45,
         btnStrongPrimaryBg: 0x5B52E8, btnStrongPrimaryFg: 0xFFFFFF,
         btnStrongPressedBg: 0x4B42D4, btnStrongPressedFg: 0xFFFFFF,
@@ -332,7 +345,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
         bgCardEffective: 0x21252D, bgCardTint: 0x21252D, bgCardAlpha: 1.0,
         bgHeroEffective: 0x21252D, bgHeroTint: 0x21252D, bgHeroAlpha: 1.0,
         bgSubtle: 0x262B34, bgSubtleAlpha: 1.0, bgFocusRow: 0x262B34, bgFocusAlpha: 1.0, reduceTransparencyCardBg: 0x21252D,
-        heroInkPrimary: 0xECEFF4, heroInkSecondary: 0xAEB5C2,
+        heroInkPrimary: 0xECEFF4, heroInkSecondary: 0xAEB5C2, heroInkMuted: 0x959DAC, heroInkIcon: 0x959DAC,
+        heroDivider: 0xFFFFFF, heroDividerAlpha: 0.10,
         heroStatusUpBg: 0x1E342D, heroStatusUpFg: 0x67DDA7,
         heroMarketUpBg: 0x3B1F27, heroMarketUpFg: 0xFF8E9A,
         heroMarketDownBg: 0x1B2D47, heroMarketDownFg: 0x7CC0FF,
@@ -341,6 +355,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         hairlineDivider: 0xFFFFFF, hairlineAlpha: 0.06,
         borderInput: 0x747B89,
         inkPrimary: 0xECEFF4, inkSecondary: 0xAEB5C2, inkMuted: 0x959DAC, inkPlaceholder: 0x98A0AF,
+        disabledRowTitleFg: 0x8890A0, disabledRowSubtitleFg: 0x7B8393, disabledRowIconFg: 0x6E7686,
         accentSignal: 0xACA6FF, accentSoftBg: 0x2D2E48,
         btnStrongPrimaryBg: 0x5B52E8, btnStrongPrimaryFg: 0xFFFFFF,
         btnStrongPressedBg: 0x4B42D4, btnStrongPressedFg: 0xFFFFFF,

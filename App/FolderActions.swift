@@ -155,6 +155,8 @@ struct GroupEditor: View {
     @State private var discarding = false
     @State private var deleting = false
     @State private var choosingDeadline = false
+    @State private var choosingArea = false
+    @State private var choosingStatus = false
     init(
         kind: Directory, original: GroupItem?, dismiss: @escaping () -> Void,
         deadline: Bool = false
@@ -258,9 +260,9 @@ struct GroupEditor: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(spacing: 5) {
                 FieldCaption("所属区域")
-                Menu {
-                    Button("未分配") { item.areaId = nil }
-                    ForEach(app.workspace.groups(.areas)) { a in Button(a.name) { item.areaId = a.id } }
+                Button {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    choosingArea = true
                 } label: {
                     HStack {
                         Text(item.areaId.flatMap { app.workspace.group(.areas, id: $0)?.name } ?? "未分配")
@@ -269,19 +271,29 @@ struct GroupEditor: View {
                         Mark("ChevronDown", 13, .muted)
                     }.fieldStyle()
                 }
+                .buttonStyle(.plain)
+                .confirmationDialog("所属区域", isPresented: $choosingArea, titleVisibility: .visible) {
+                    Button("未分配") { item.areaId = nil }
+                    ForEach(app.workspace.groups(.areas)) { a in Button(a.name) { item.areaId = a.id } }
+                }
             }
             VStack(spacing: 5) {
                 FieldCaption("状态")
-                Menu {
-                    ForEach(GroupItem.statuses, id: \.self) { s in
-                        Button(GroupItem.statusText(s)) { item.status = s }
-                    }
+                Button {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    choosingStatus = true
                 } label: {
                     HStack {
                         Text(item.statusName).lineLimit(1).minimumScaleFactor(0.75)
                         Spacer(minLength: 2)
                         Mark("ChevronDown", 13, .muted)
                     }.fieldStyle()
+                }
+                .buttonStyle(.plain)
+                .confirmationDialog("项目状态", isPresented: $choosingStatus, titleVisibility: .visible) {
+                    ForEach(GroupItem.statuses, id: \.self) { s in
+                        Button(GroupItem.statusText(s)) { item.status = s }
+                    }
                 }
             }
         }

@@ -359,11 +359,11 @@ struct RootView: View {
         .environment(\.cxCanReturn, canReturn)
         .background {
             // Preserve the extended 56pt back-swipe zone (e.g. empty lists) without competing
-            // with UIKit's native 0..30pt interactive pop gesture.
+            // with UIKit's native edge pop recognizer or leaving a dead zone over left controls.
             TouchReader(
                 active: canReturn,
                 acceptsSlide: { point in
-                    point.x > 28 && (!displayDock || !["dock.plus", "dock.ai"].contains { app.hotspots[$0]?.contains(point) == true })
+                    point.x > 12 && (!displayDock || !["dock.plus", "dock.ai"].contains { app.hotspots[$0]?.contains(point) == true })
                 },
                 onBack: { distance, speed, state in
                     if state == .ended, canReturn, BackSwipe.finishes(distance: distance, speed: speed, width: width) {

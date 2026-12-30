@@ -86,8 +86,8 @@ extension Color {
     static var inkSecondary: Color { adaptive(palette.inkSecondary, dark: darkPalette.inkSecondary) }
     static var muted: Color { adaptive(palette.inkMuted, dark: darkPalette.inkMuted) }
     static var placeholderInk: Color { adaptive(palette.inkPlaceholder, dark: darkPalette.inkPlaceholder) }
-    static var disabledInk: Color { adaptive(0x68707E, dark: 0x8C97AB) }
-    static var disabledHint: Color { adaptive(0x767E8C, dark: 0x7B8598) }
+    static var disabledInk: Color { adaptive(palette.disabledRowTitleFg, dark: darkPalette.disabledRowTitleFg) }
+    static var disabledHint: Color { adaptive(palette.disabledRowSubtitleFg, dark: darkPalette.disabledRowSubtitleFg) }
     static var fog: Color { muted }
     static var faint: Color { muted }
     static var sectionHeader: Color { muted }
@@ -625,10 +625,10 @@ extension View {
         #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
                 if bottomSoft {
-                    self.scrollEdgeEffectStyle(.automatic, for: .top)
+                    self.scrollEdgeEffectStyle(.soft, for: .top)
                         .scrollEdgeEffectStyle(.soft, for: .bottom)
                 } else {
-                    self.scrollEdgeEffectStyle(.automatic, for: .top)
+                    self.scrollEdgeEffectStyle(.soft, for: .top)
                 }
             } else {
                 self
@@ -992,13 +992,15 @@ struct HomeFeed<Content: View>: View {
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.large)
                     .toolbar {
-                        if compact && app.homeSyncStatus() != nil {
-                            ToolbarItem(placement: .topBarLeading) {
-                                CompactSync()
+                        if app.path.isEmpty && !app.assistantOpen {
+                            if compact && app.homeSyncStatus() != nil {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    CompactSync()
+                                }
                             }
-                        }
-                        IsolatedToolbarItem(placement: .topBarTrailing) {
-                            HomeSettings()
+                            IsolatedToolbarItem(placement: .topBarTrailing) {
+                                HomeSettings()
+                            }
                         }
                     }
             } else {
@@ -1200,7 +1202,7 @@ struct SwitchBar: View {
                         .background {
                             if index == i {
                                 Capsule()
-                                    .fill(Color.surfaceCardSolid)
+                                    .fill(Color.selectedSurface)
                                     .shadow(color: Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }
