@@ -215,7 +215,8 @@ struct TrendPlot: View {
         }
     }
 }
-// All primary amounts and prices share the same scale and currency treatment.
+// All primary amounts and prices share the same scale and currency treatment
+// (0.70x baseline-aligned currency symbol + 2-3pt micro-gap, never wide ASCII space).
 struct HeroNumber: View {
     @Environment(\.cxLargerText) private var large
     @Environment(\.cxSmallerText) private var small
@@ -226,18 +227,46 @@ struct HeroNumber: View {
 
     var body: some View {
         let size = heroPoints * (large ? 1.10 : small ? 0.93 : 1)
-        Text(formattedAmount(label, size: size))
-            .font(.system(size: size, weight: .light)).tracking(-size * 0.03)
+        Text(Self.formattedAmount(label, size: size, weight: .light))
+            .font(.system(size: size, weight: .light)).tracking(-size * 0.025)
             .financialDigits().fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(label)
     }
 
-    private func formattedAmount(_ label: String, size: CGFloat) -> AttributedString {
-        var text = AttributedString(label)
+    static func formattedAmount(_ label: String, size: CGFloat, weight: Font.Weight) -> AttributedString {
+        let compact = label.replacingOccurrences(of: "¥ ", with: "¥")
+        var text = AttributedString(compact)
+        if let sign = text.range(of: "+") ?? text.range(of: "−") {
+            text[sign].kern = size >= 24 ? 1.0 : 0.6
+        }
         if let currency = text.range(of: "¥") {
-            text[currency].font = Font.system(size: max(11, size * 0.62), weight: .light)
+            text[currency].font = Font.system(size: max(11, size * 0.70), weight: weight == .light ? .regular : weight)
+            text[currency].kern = size >= 24 ? 2.5 : 2.0
         }
         return text
+    }
+}
+
+struct CurrencyText: View {
+    @Environment(\.cxLargerText) private var large
+    @Environment(\.cxSmallerText) private var small
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    let label: String
+    let size: CGFloat
+    var weight: Font.Weight = .medium
+
+    init(_ label: String, size: CGFloat, weight: Font.Weight = .medium) {
+        self.label = label
+        self.size = size
+        self.weight = weight
+    }
+
+    var body: some View {
+        let points = max(11, size * scale * (large ? 1.10 : small ? 0.93 : 1))
+        Text(HeroNumber.formattedAmount(label, size: points, weight: weight))
+            .font(.system(size: points, weight: weight))
+            .financialDigits()
+            .accessibilityLabel(label)
     }
 }
 

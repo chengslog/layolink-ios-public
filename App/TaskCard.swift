@@ -97,7 +97,13 @@ extension TaskPage {
                         GeometryReader { size in
                             Color.clear.onChange(of: size.size.height, initial: true) { _, value in
                                 guard !closingCard, app.taskDraft?.id == draft.id else { return }
-                                if abs(value - bodyHeight) > 1 { bodyHeight = value }
+                                if abs(value - bodyHeight) > 1 {
+                                    if measuredID == draft.id && !reduceCardMotion {
+                                        withAnimation(LayoMotion.containerLayout) { bodyHeight = value }
+                                    } else {
+                                        bodyHeight = value
+                                    }
+                                }
                                 measuredID = draft.id
                             }
                         }
@@ -129,19 +135,25 @@ extension TaskPage {
     }
 
     private func editHeader() -> some View {
-        ZStack(alignment: .leading) {
+        let canSubmit = app.taskDraft?.item.title.nonempty != nil
+        return ZStack(alignment: .leading) {
             Text("新建待办")
                 .cx(14, .semibold).foregroundStyle(Color.muted).accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity)
             Button("取消") {
                 if app.taskDraftChanged { confirmTaskDiscard = true } else { closeTaskCard(cancel: true) }
-            }.cx(14).foregroundStyle(Color.action)
+            }.cx(14, .medium).foregroundStyle(Color.inkSecondary)
                 .hitArea().cxID("task.cancel")
             Button { closeTaskCard() } label: {
-                Text("完成").cx(14, .semibold, capped: true).foregroundStyle(Color.action)
+                Text("完成").cx(14, .semibold, capped: true)
+                    .foregroundStyle(canSubmit ? Color.btnStrongFg : Color.btnStrongDisabledFg)
+                    .padding(.horizontal, 14)
                     .frame(minWidth: 56, minHeight: 34)
-                    .toolbarGlass(in: Capsule()).chromeIdentity("fabOrb").hitArea(56)
-            }.frame(maxWidth: .infinity, alignment: .trailing).cxID("task.submit")
+                    .background(canSubmit ? Color.btnStrongBg : Color.btnStrongDisabledBg, in: Capsule())
+                    .chromeIdentity("fabOrb").hitArea(56)
+            }
+            .disabled(!canSubmit)
+            .frame(maxWidth: .infinity, alignment: .trailing).cxID("task.submit")
         }.padding(.horizontal, 10).frame(height: TaskCardLayout.toolbar)
     }
 
@@ -188,14 +200,14 @@ extension TaskPage {
                 Button {
                     panel = .bulkTime
                 } label: {
-                    bubbleButton("date", "时间")
+                    bubbleButton("date", "时间", enabled: allowed)
                 }
                 .cxID("selection.time")
             }
             Button {
                 panel = bulk ? .bulkMove : .owner
             } label: {
-                bubbleButton("arrow13", "移动")
+                bubbleButton("arrow13", "移动", enabled: allowed)
             }.cxID("selection.move")
             Button {
                 let ids = bulk ? app.selection : Set([app.taskDraft?.id].compactMap { $0 })
@@ -213,24 +225,24 @@ extension TaskPage {
                 }
             } label: {
                 if bulk {
-                    bubbleButton("trash13", "删除", tint: .danger)
+                    bubbleButton("trash13", "删除", tint: .danger, enabled: allowed)
                 } else {
-                    Mark("trash13", 19, .danger).hitArea()
+                    Mark("trash13", 19, allowed ? .danger : .disabledInk).hitArea()
                 }
             }.accessibilityLabel("删除").cxID("selection.delete")
-            IconTap("more", "更多操作", size: 19, color: .action) { panel = bulk ? .bulkMore : .more }.cxID(
+            IconTap("more", "更多操作", size: 19, color: allowed ? .action : .disabledInk) { panel = bulk ? .bulkMore : .more }.cxID(
                 "selection.more")
-        }.disabled(!allowed).opacity(allowed ? 1 : 0.42)
+        }.disabled(!allowed)
             .padding(.horizontal, 9).padding(.vertical, 2).glassBar()
             .chromeIdentity(bulk ? "bottomChrome" : "editControls")
             .padding(.bottom, inline ? 4 : bottom + 4)
             .opacity(panel != nil && panel != .more && panel != .bulkMore ? 0 : 1)
             .frame(maxWidth: .infinity)
     }
-    func bubbleButton(_ icon: String, _ text: String, tint: Color = .deep) -> some View {
+    func bubbleButton(_ icon: String, _ text: String, tint: Color = .deep, enabled: Bool = true) -> some View {
         HStack(spacing: 5) {
-            Mark(icon, 19, tint == .danger ? .danger : .action)
-            Text(text).cx(14, .medium).foregroundStyle(tint).lineLimit(1)
+            Mark(icon, 19, !enabled ? .disabledInk : tint == .danger ? .danger : .action)
+            Text(text).cx(14, .medium).foregroundStyle(enabled ? tint : .disabledInk).lineLimit(1)
         }.padding(.horizontal, 10).frame(minHeight: 44).contentShape(Capsule())
     }
 }
@@ -338,7 +350,7 @@ struct TaskCard: View {
                 if let assistantActions { assistantActions }
             }.padding(.trailing, 16)
             TextField(inputHint: "备注", text: noteTextBinding, axis: .vertical)
-                .cx(14).foregroundStyle(Color.muted).lineSpacing(4).focused(focus, equals: .notes)
+                .cx(14).foregroundStyle(Color.inkSecondary).lineSpacing(4).focused(focus, equals: .notes)
                 .frame(minHeight: 44, alignment: .top)
                 .padding(.leading, TaskCardLayout.titleInset).padding(.trailing, 16)
                 .padding(.top, 2)

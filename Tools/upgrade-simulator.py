@@ -35,7 +35,7 @@ def launch(stage):
     sim('terminate',bundle)
     print('PASS   Upgrade simulator '+stage,flush=True)
 
-for build,source,stage in [('48',root/'Build/Previous','seed'),('49',root,'upgrade')]:
+for build,source,stage in [('49',root/'Build/Previous','seed'),('50',root,'upgrade')]:
     copy=out/('migration-'+build)
     copy.mkdir()
     for d in ['Core','App','Resources','ChaoXi.xcodeproj','Share']:
@@ -60,4 +60,4 @@ for build,source,stage in [('48',root/'Build/Previous','seed'),('49',root,'upgra
     sim('install',str(app))
     launch(stage)
 launch('reopen')
-print('PASS   Upgrade 48 to 49 without uninstall: tasks, positions, records, cached image, drafts, outbox, paired keychain, recovery archives, legacy theme and dark mode')
+print('PASS   Upgrade 49 to 50 without uninstall: tasks, positions, records, cached image, drafts, outbox, paired keychain, recovery archives, soft_monolith theme, legacy dusk migration and dark mode')

@@ -7,19 +7,24 @@ import CryptoKit
     let parent = archive.file.deletingLastPathComponent()
     let stage = ProcessInfo.processInfo.environment["UPGRADE_STAGE"]!
     let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
-    precondition(build == (stage == "seed" ? "48" : "49"))
+    precondition(build == (stage == "seed" ? "49" : "50"))
     precondition(archive.file.lastPathComponent.hasPrefix("ui-") && sample.source == "preview-only")
     let defaults = UserDefaults.standard
     let presetKey = "layolink.local.theme"
+    let legacyKey = "layolink.local.theme.legacy-probe"
     let appearanceKey = "layolink.assistant.appearance"
     if stage == "seed" {
-        defaults.set("dusk", forKey: presetKey)
+        defaults.set("soft_monolith", forKey: presetKey)
+        defaults.set("dusk", forKey: legacyKey)
         defaults.set("深色", forKey: appearanceKey)
-        precondition(Appearance(defaults: defaults, key: presetKey).theme.rawValue == "dusk")
+        precondition(Appearance(defaults: defaults, key: presetKey).theme.rawValue == "soft_monolith")
     } else {
-        let migrated = Appearance(defaults: defaults, key: presetKey)
+        let preserved = Appearance(defaults: defaults, key: presetKey)
+        precondition(preserved.theme.rawValue == "soft_monolith")
+        precondition(defaults.string(forKey: presetKey) == "soft_monolith")
+        let migrated = Appearance(defaults: defaults, key: legacyKey)
         precondition(migrated.theme.rawValue == "air_glass")
-        precondition(defaults.string(forKey: presetKey) == "air_glass")
+        precondition(defaults.string(forKey: legacyKey) == "air_glass")
         precondition(defaults.string(forKey: appearanceKey) == "深色")
     }
     let day = DayBoundary(now)

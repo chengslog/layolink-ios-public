@@ -168,7 +168,7 @@ struct SettingsSegment<Option: Hashable>: View {
     var key: String? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         layout {
             ForEach(Array(options.enumerated()), id: \.offset) { index, item in
@@ -182,10 +182,10 @@ struct SettingsSegment<Option: Hashable>: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
-                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: dynamicSize.isAccessibilitySize ? nil : 32)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(Color.selectedSurface)
                                     .shadow(color: Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
@@ -199,7 +199,13 @@ struct SettingsSegment<Option: Hashable>: View {
             }
         }
         .padding(.horizontal, 3)
-        .background { shape.fill(Color.surfaceControl).padding(.vertical, dynamicSize.isAccessibilitySize ? 0 : 4) }
+        .background {
+            if dynamicSize.isAccessibilitySize {
+                shape.fill(Color.surfaceControl)
+            } else {
+                shape.fill(Color.surfaceControl).frame(height: 38)
+            }
+        }
     }
 }
 
@@ -216,77 +222,10 @@ struct SettingsDivider: View {
     }
 }
 
-struct SettingsNavBar<Trailing: View>: View {
-    @Environment(AppStore.self) private var app
-    @Environment(\.cxActivePage) private var active
-    let title: String
-    let backTitle: String?
-    let onBack: (() -> Void)?
-    let trailing: Trailing
-
-    init(
-        _ title: String,
-        backTitle: String? = nil,
-        onBack: (() -> Void)? = nil,
-        @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.title = title
-        self.backTitle = backTitle
-        self.onBack = onBack
-        self.trailing = trailing()
-    }
-
-    private var resolvedBackTitle: String {
-        if let backTitle { return backTitle }
-        if onBack != nil { return "对话" }
-        return app.path.count <= 1 ? app.tab.rawValue : "设置"
-    }
-
-    var body: some View {
-        ZStack {
-            Text(title)
-                .cx(16, .medium, capped: true)
-                .foregroundStyle(Color.ink)
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .padding(.horizontal, 88)
-                .accessibilityAddTraits(.isHeader)
-
-            HStack(spacing: 8) {
-                Button {
-                    if let onBack { onBack() } else { app.back() }
-                } label: {
-                    HStack(spacing: 3) {
-                        Mark("left", 15, .action)
-                        Text(resolvedBackTitle)
-                            .cx(13, .medium, capped: true)
-                            .foregroundStyle(Color.action)
-                            .lineLimit(1)
-                    }
-                    .padding(.leading, 8).padding(.trailing, 11)
-                    .frame(minHeight: 32)
-                    .toolbarGlass(in: Capsule())
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(onBack != nil ? "返回对话" : "返回")
-                .cxID(onBack != nil ? "assistant.service.back" : (active ? "back" : "back.inactive"))
-                .accessibilityHidden(onBack == nil && !active)
-
-                Spacer(minLength: 4)
-                trailing
-            }
-            .padding(.horizontal, 14)
-        }
-        .frame(minHeight: 48)
-        .fixedTopBar()
-    }
-}
-
 struct SettingsShell<Trailing: View, Content: View>: View {
     var title: String
     let content: Content
     let empty: NoRows?
-    private let backTitle: String?
     private let onBack: (() -> Void)?
     private let trailing: Trailing
 
@@ -300,20 +239,23 @@ struct SettingsShell<Trailing: View, Content: View>: View {
     ) {
         self.title = title
         self.empty = empty
-        self.backTitle = backTitle
         self.onBack = onBack
         self.trailing = trailing()
         self.content = content()
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SettingsNavBar(title, backTitle: backTitle, onBack: onBack) { trailing }
-            ResultScroll(empty: empty, tail: 32, feather: false) {
-                VStack(alignment: .leading, spacing: 15) { content }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .softScrollEdge()
+        ResultScroll(empty: empty, tail: 32, feather: false, bottomSoft: false) {
+            VStack(alignment: .leading, spacing: 15) { content }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .secondaryNavigation(
+            title,
+            onBack: onBack,
+            backLabel: onBack != nil ? "返回对话" : "返回",
+            backID: onBack != nil ? "assistant.service.back" : "back"
+        ) {
+            trailing
         }
     }
 }
@@ -363,6 +305,7 @@ struct OptionGroup<Content: View>: View {
 
 struct SettingRow<Control: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicSize
+    @Environment(\.isEnabled) private var enabled
     let icon: String, tint: Color, title: String, hint: String
     var destructive: Bool = false
     let control: Control
@@ -386,7 +329,7 @@ struct SettingRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             if !icon.isEmpty {
-                Mark(icon, 18, destructive ? .danger : tint)
+                Mark(icon, 18, !enabled ? .disabledInk : destructive ? .danger : tint)
                     .frame(width: 22, height: 22)
             }
             let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
@@ -395,12 +338,12 @@ struct SettingRow<Control: View>: View {
                 VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .cx(14.5, .medium)
-                    .foregroundStyle(destructive ? Color.danger : Color.ink)
+                    .foregroundStyle(!enabled ? Color.disabledInk : destructive ? Color.danger : Color.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if !hint.isEmpty {
                     Text(hint)
                         .cx(13)
-                        .foregroundStyle(Color.muted)
+                        .foregroundStyle(!enabled ? Color.disabledHint : Color.muted)
                         .lineSpacing(1.5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -439,6 +382,7 @@ struct PrefToggle: View {
 }
 
 struct SettingLink<Trailing: View>: View {
+    @Environment(\.isEnabled) private var enabled
     let icon: String, tint: Color, title: String, hint: String
     let destructive: Bool
     let showChevron: Bool
@@ -473,7 +417,7 @@ struct SettingLink<Trailing: View>: View {
             SettingRow(icon, tint, title, hint, destructive: destructive) {
                 HStack(spacing: 6) {
                     trailing
-                    if showChevron && !destructive {
+                    if showChevron && !destructive && enabled {
                         Mark("ChevronRight", CXIcon.chevron, .fog)
                     }
                 }
@@ -547,20 +491,6 @@ extension AppStore {
     }
 }
 
-private struct ThemeBadge: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(Color.action).frame(width: 6, height: 6)
-            Text(Appearance.shared.theme.shortName + (scheme == .dark ? " · 深" : " · 浅"))
-                .cx(11, .medium, capped: true).foregroundStyle(Color.inkSecondary)
-        }
-        .padding(.horizontal, 9).frame(height: 32)
-        .toolbarGlass(in: Capsule())
-        .accessibilityHidden(true)
-    }
-}
-
 private struct AppearancePicker: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicSize
@@ -581,7 +511,7 @@ private struct AppearancePicker: View {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(Color(cx: swatch.bgHeroEffective)).frame(height: 19)
                             HStack(spacing: 4) {
-                                Capsule().fill(Color(cx: swatch.bgHeroEffective)).frame(height: 8)
+                                Capsule().fill(Color(cx: swatch.dockBgEffective)).frame(height: 8)
                                     .frame(maxWidth: 74)
                                 Spacer(minLength: 0)
                                 Circle().fill(Color(cx: swatch.dockBgEffective)).frame(width: 8, height: 8)
@@ -632,21 +562,21 @@ struct AppearanceSettingsView: View {
     }
 
     var body: some View {
-        SettingsShell("外观与显示", trailing: { ThemeBadge() }) {
+        SettingsShell("外观与显示") {
             OptionGroup("外观与主题", footer: "明暗模式应用于所有页面、弹层与输入框。旧版的五种风景主题已迁移到晨雾玻璃，原有明暗偏好保持不变。") {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("风格预设").cx(14.5, .medium)
                     AppearancePicker()
                 }.padding(.vertical, 12)
                 SettingsDivider(inset: false)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("外观模式").cx(14.5, .medium)
                     SettingsSegment(options: AssistantAppearance.allCases.map { ($0, $0.rawValue) },
                                     selection: $mode, key: "appearance.mode")
                 }.padding(.top, 12).padding(.bottom, 8)
             }
             OptionGroup("文字与布局", footer: "文字和金额会随系统字号缩放。选择左手后，底部导航和两个操作按钮会一起换边。") {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("文字大小").cx(14.5, .medium)
                         Spacer()
@@ -657,7 +587,7 @@ struct AppearanceSettingsView: View {
                                     selection: size, key: "appearance.size")
                 }.padding(.top, 12).padding(.bottom, 8)
                 SettingsDivider(inset: false)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("底部操作球位置").cx(14.5, .medium)
                     SettingsSegment(options: [(false, "右手"), (true, "左手")],
                                     selection: handedness, key: "appearance.hand")
@@ -728,7 +658,7 @@ struct PreferenceView: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            SettingsShell("设置", trailing: { ThemeBadge() }) {
+            SettingsShell("设置") {
                 coreServicesSection
                 appearanceSection
                 tasksSection

@@ -86,6 +86,8 @@ extension Color {
     static var inkSecondary: Color { adaptive(palette.inkSecondary, dark: darkPalette.inkSecondary) }
     static var muted: Color { adaptive(palette.inkMuted, dark: darkPalette.inkMuted) }
     static var placeholderInk: Color { adaptive(palette.inkPlaceholder, dark: darkPalette.inkPlaceholder) }
+    static var disabledInk: Color { adaptive(0x68707E, dark: 0x8C97AB) }
+    static var disabledHint: Color { adaptive(0x767E8C, dark: 0x7B8598) }
     static var fog: Color { muted }
     static var faint: Color { muted }
     static var sectionHeader: Color { muted }
@@ -453,12 +455,9 @@ private struct ChromeGlass<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var still
     let shape: S
     var prominent = false
-    var smoked = false
     var clear = false
 
     @ViewBuilder func body(content: Content) -> some View {
-        let tinted = smoked && scheme == .light && Appearance.shared.theme == .softMonolith
-        let p = scheme == .dark ? Appearance.shared.theme.darkPalette : Appearance.shared.theme.palette
         if opaque {
             content.background(prominent ? Color.btnStrongBg : Color.surfaceCardSolid, in: shape)
                 .overlay { shape.stroke(Color.borderInput, lineWidth: 1).allowsHitTesting(false) }
@@ -466,22 +465,21 @@ private struct ChromeGlass<S: Shape>: ViewModifier {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
                 let glass = clear ? Glass.clear : Glass.regular
-                let tint: Color? = prominent ? .btnStrongBg : tinted ? Color(cx: p.dockBgTint, alpha: p.dockBgAlpha) : nil
+                let tint: Color? = prominent ? .btnStrongBg : nil
                 content.glassEffect(glass.tint(tint).interactive(!still), in: shape)
             } else {
-                fallback(content, smoked: tinted, palette: p)
+                fallback(content)
             }
             #else
-            fallback(content, smoked: tinted, palette: p)
+            fallback(content)
             #endif
         }
     }
 
-    private func fallback(_ content: Content, smoked: Bool, palette: AppTheme.Palette) -> some View {
+    private func fallback(_ content: Content) -> some View {
         content.background {
             shape.fill(.thinMaterial)
-                .overlay { shape.fill(prominent ? Color.btnStrongBg : smoked ?
-                    Color(cx: palette.dockBgTint, alpha: palette.dockBgAlpha) : Color.clear) }
+                .overlay { shape.fill(prominent ? Color.btnStrongBg : Color.clear) }
                 .overlay { shape.stroke(Color.borderHighlight, lineWidth: 0.85) }
                 .shadow(color: scheme == .light ? Color.shadowCool.opacity(0.08) : .clear, radius: 10, y: 4)
                 .allowsHitTesting(false)
@@ -553,16 +551,25 @@ private struct NativeFloatingAction: ViewModifier {
 }
 
 // Keep the original field label for VoiceOver and keyboard focus. Supplying the
-// prompt separately avoids the system's translucent default on tinted surfaces.
+// prompt separately ensures regular weight and contrast-tested ink on tinted surfaces.
 extension TextField where Label == Text {
     init(inputHint title: String, text: Binding<String>, axis: Axis = .horizontal) {
-        self.init(title, text: text, prompt: Text(verbatim: title).foregroundStyle(Color.placeholderInk), axis: axis)
+        self.init(
+            title,
+            text: text,
+            prompt: Text(verbatim: title).fontWeight(.regular).foregroundStyle(Color.placeholderInk),
+            axis: axis
+        )
     }
 }
 
 extension SecureField where Label == Text {
     init(inputHint title: String, text: Binding<String>) {
-        self.init(title, text: text, prompt: Text(verbatim: title).foregroundStyle(Color.placeholderInk))
+        self.init(
+            title,
+            text: text,
+            prompt: Text(verbatim: title).fontWeight(.regular).foregroundStyle(Color.placeholderInk)
+        )
     }
 }
 
@@ -590,7 +597,7 @@ extension View {
             .overlay { FieldOutline(shape: shape) }
     }
     func dockGlass<S: Shape>(in shape: S, prominent: Bool = false) -> some View {
-        modifier(ChromeGlass(shape: shape, prominent: prominent, smoked: true))
+        modifier(ChromeGlass(shape: shape, prominent: prominent))
     }
     func glassBar() -> some View {
         toolbarGlass(in: Capsule())
@@ -614,10 +621,15 @@ extension View {
             }
         }
     }
-    @ViewBuilder func softScrollEdge() -> some View {
+    @ViewBuilder func softScrollEdge(bottomSoft: Bool = true) -> some View {
         #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                self.scrollEdgeEffectStyle(.soft, for: .all)
+                if bottomSoft {
+                    self.scrollEdgeEffectStyle(.automatic, for: .top)
+                        .scrollEdgeEffectStyle(.soft, for: .bottom)
+                } else {
+                    self.scrollEdgeEffectStyle(.automatic, for: .top)
+                }
             } else {
                 self
             }
@@ -733,16 +745,22 @@ struct Ring: View {
     var size: CGFloat = 30
     var label = false
     var body: some View {
+        let complete = ratio >= 1 && !label
         ZStack {
-            Circle().stroke(Color.ringTrack, lineWidth: max(1.8, size * 0.105))
-            Circle().trim(from: 0, to: CGFloat(min(1, max(0, ratio))))
-                .stroke(Color.action, style: StrokeStyle(lineWidth: max(1.8, size * 0.105), lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if label {
-                Text("\(Int((ratio * 100).rounded()))%").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Color.action).minimumScaleFactor(0.7)
-            } else if ratio >= 1 {
-                Mark("check", size * 0.72, .action)
+            if complete {
+                Circle().fill(Color.action)
+                Image(systemName: "checkmark")
+                    .font(.system(size: max(10, size * 0.48), weight: .bold))
+                    .foregroundStyle(Color.btnStrongFg)
+            } else {
+                Circle().stroke(Color.ringTrack, lineWidth: max(1.8, size * 0.105))
+                Circle().trim(from: 0, to: CGFloat(min(1, max(0, ratio))))
+                    .stroke(Color.action, style: StrokeStyle(lineWidth: max(1.8, size * 0.105), lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                if label {
+                    Text("\(Int((ratio * 100).rounded()))%").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(Color.action).minimumScaleFactor(0.7)
+                }
             }
         }
         .frame(width: size * 0.89, height: size * 0.89)
@@ -791,6 +809,7 @@ struct AirHeroCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
+        .environment(\.colorScheme, isObsidian ? .dark : scheme)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background {
@@ -829,17 +848,49 @@ private struct HomeTitle: View {
     }
 }
 
+// 44x44pt lifted native Liquid Glass button housing the official 22pt net-height network-L mark.
 private struct HomeSettings: View {
     @Environment(AppStore.self) private var app
-    let height: CGFloat
+    @Environment(\.cxReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         Button { app.go(.settings) } label: {
-            LayoBrandMark(height: height).frame(width: 44, height: 44).contentShape(Rectangle())
+            LayoBrandMark(height: 22)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .frame(width: 44, height: 44)
+        .modifier(HomeSettingsGlass(opaque: opaque, still: still))
         .accessibilityLabel("设置").accessibilityHint("打开设置")
         .accessibilityShowsLargeContentViewer { Label("设置", systemImage: "slider.horizontal.3") }
         .cxID("settings")
+    }
+}
+
+private struct HomeSettingsGlass: ViewModifier {
+    let opaque: Bool
+    let still: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque {
+            content
+                .background(Color.surfaceCardSolid, in: Circle())
+                .overlay { Circle().stroke(Color.borderInput, lineWidth: 1).allowsHitTesting(false) }
+        } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                content.glassEffect(.regular.interactive(!still), in: .circle)
+            } else {
+                content.background(.thinMaterial, in: Circle())
+                    .shadow(color: scheme == .light ? Color.shadowCool.opacity(0.08) : .clear, radius: 8, y: 3)
+            }
+            #else
+            content.background(.thinMaterial, in: Circle())
+                .shadow(color: scheme == .light ? Color.shadowCool.opacity(0.08) : .clear, radius: 8, y: 3)
+            #endif
+        }
     }
 }
 
@@ -896,27 +947,21 @@ private struct CompactSync: View {
     }
 }
 
-// Track only the travel between the native large and compact title baselines.
-// Binding reads stay inside the chrome so a pixel of scroll never rebuilds the feed.
-private struct HomeChrome: View {
-    @Binding var travel: CGFloat
-    let compact: Bool
-    let layout: PageSpacing.HomeHeading
+private struct IsolatedToolbarItem<Content: View>: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    @ViewBuilder let content: () -> Content
 
-    var body: some View {
-        HStack(spacing: 8) {
-            if compact { CompactSync() }
-            Spacer(minLength: 0)
-            HomeSettings(height: compact ? 26 : layout.markHeight)
-                .offset(y: 56 - travel)
+    var body: some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: placement) { content() }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: placement) { content() }
         }
-        .pageMargins().frame(height: 44)
-        .overlay(alignment: .bottom) {
-            if compact {
-                TopBarFade(compact: true)
-                    .opacity(Double(min(1, max(0, (travel - 44) / 10))))
-            }
-        }
+        #else
+        ToolbarItem(placement: placement) { content() }
+        #endif
     }
 }
 
@@ -929,7 +974,6 @@ struct HomeFeed<Content: View>: View {
     var hint: String? = nil
     var trackHeaderAnchor = false
     @State private var compact = false
-    @State private var titleTravel: CGFloat = 0
     @ViewBuilder var content: (CGSize) -> Content
 
     var body: some View {
@@ -938,51 +982,25 @@ struct HomeFeed<Content: View>: View {
             let layout = PageSpacing.HomeHeading(viewport: size, largeText: typeSize.isAccessibilitySize)
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                // A narrow embedded column can already be beyond the window's
-                // layout margins. In that case UIKit gives its large title no
-                // leading inset. Inset the stack itself (leaving 1pt inside the
-                // scroll view for card strokes) and align both canvas layers to
-                // the full column width so there is no edge seam.
-                let side = PageSpacing.sideMargin(width: size.width)
-                let inset = size.width <= 360 && proxy.frame(in: .global).minX >= 12
-                    ? max(0, side - 1) : 0
-                NavigationStack {
-                    feed(size, layout: layout, customHeader: false, margin: inset > 0 ? side - inset : nil)
-                        .onScrollGeometryChange(for: CGFloat.self) { position in
-                            min(56, max(0, position.contentOffset.y + position.contentInsets.top))
-                        } action: { _, value in
-                            titleTravel = value
-                            let collapsed = value > 40
-                            if compact != collapsed { compact = collapsed }
-                        }
-                        .background {
-                            Horizon(tab: app.tab)
-                                .padding(.horizontal, -inset)
-                        }
-                        .navigationTitle(title)
-                        .navigationBarTitleDisplayMode(.large)
-                        .toolbarBackground(Color.canvasEdge, for: .navigationBar)
-                        // A custom .largeTitle on an opaque iOS 26 bar can be occluded at rest.
-                        // Leave title placement and its collapse entirely to UINavigationBar.
-                        .toolbarBackground(compact ? .visible : .hidden, for: .navigationBar)
-                }
-                .padding(.horizontal, inset)
-                .overlay(alignment: .top) {
-                    HomeChrome(travel: $titleTravel, compact: compact, layout: layout)
-                }
-                .background {
-                    if inset > 0 {
-                        Horizon(tab: app.tab)
-                        if compact {
-                            VStack(spacing: 0) {
-                                TopBarSurface().frame(height: 44)
-                                Spacer(minLength: 0)
+                feed(size, layout: layout, customHeader: false)
+                    .onScrollGeometryChange(for: Bool.self) { position in
+                        (position.contentOffset.y + position.contentInsets.top) > 36
+                    } action: { _, collapsed in
+                        if compact != collapsed { compact = collapsed }
+                    }
+                    .background { Horizon(tab: app.tab) }
+                    .navigationTitle(title)
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar {
+                        if compact && app.homeSyncStatus() != nil {
+                            ToolbarItem(placement: .topBarLeading) {
+                                CompactSync()
                             }
                         }
-                    } else {
-                        TopBarSurface()
+                        IsolatedToolbarItem(placement: .topBarTrailing) {
+                            HomeSettings()
+                        }
                     }
-                }
             } else {
                 classicFeed(size, layout: layout)
             }
@@ -1004,7 +1022,7 @@ struct HomeFeed<Content: View>: View {
                             HomeMetadata(hint: hint)
                         }
                         Spacer(minLength: 4)
-                        if !compact { HomeSettings(height: layout.markHeight) }
+                        if !compact { HomeSettings() }
                     }
                     .frame(minHeight: layout.minimumHeight)
                     .padding(.top, layout.topInset)
@@ -1025,7 +1043,7 @@ struct HomeFeed<Content: View>: View {
         }
         .coordinateSpace(name: "root-feed")
         .scrollIndicators(.hidden)
-        .softScrollEdge()
+        .softScrollEdge(bottomSoft: true)
     }
 
     private func classicFeed(_ size: CGSize, layout: PageSpacing.HomeHeading) -> some View {
@@ -1037,7 +1055,7 @@ struct HomeFeed<Content: View>: View {
                         HStack {
                             CompactSync()
                             Spacer()
-                            HomeSettings(height: 26)
+                            HomeSettings()
                         }.pageMargins()
                     }
                     .frame(height: 44)
@@ -1047,6 +1065,7 @@ struct HomeFeed<Content: View>: View {
                 }
             }
             .animation(reduced ? LayoMotion.reducedFade : LayoMotion.microTap, value: compact)
+            .toolbar(.hidden, for: .navigationBar)
     }
 }
 
@@ -1066,52 +1085,98 @@ struct HomeGroup<Content: View>: View {
     }
 }
 
-struct Back: View {
-    @Environment(AppStore.self) var app
+// Native Liquid Glass toolbar back button unified across all secondary & deep pages.
+struct NativeBackButton: View {
+    @Environment(AppStore.self) private var app
     @Environment(\.cxActivePage) private var active
-    var body: some View {
-        IconTap("left", "返回", size: 17) { app.back() }
-            .toolbarGlass(in: Circle())
-            .cxID(active ? "back" : "back.inactive").accessibilityHidden(!active)
-    }
-}
-
-struct Heading<Actions: View>: View {
-    let title: String
-    var icon: String?
-    let actions: Actions
-
-    init(_ title: String, icon: String? = nil, @ViewBuilder actions: () -> Actions) {
-        self.title = title
-        self.icon = icon
-        self.actions = actions()
-    }
+    var label: String = "返回"
+    var id: String = "back"
+    var action: (() -> Void)? = nil
 
     var body: some View {
-        DockGlassGroup {
-        HStack(spacing: 4) {
-            Back()
-            if let icon { Mark(icon, 20, icon == "star13" ? .solar : .action) }
-            Text(title)
-                .cx(20, .semibold, capped: true)
-                .tracking(-0.35)
+        Button {
+            if let action { action() } else { app.back() }
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Color.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
-            actions
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 14)
-        .frame(minHeight: 46)
-        }
-        .fixedTopBar()
+        .accessibilityLabel(label)
+        .cxID(action != nil ? id : (active ? id : id + ".inactive"))
+        .accessibilityHidden(action == nil && !active)
     }
 }
 
-extension Heading where Actions == EmptyView {
-    init(_ title: String, icon: String? = nil) { self.init(title, icon: icon) { EmptyView() } }
+struct NativeSecondaryBar<Trailing: View>: ViewModifier {
+    let title: String
+    var icon: String? = nil
+    var onBack: (() -> Void)? = nil
+    var backLabel: String = "返回"
+    var backID: String = "back"
+    var hideBack: Bool = false
+    @ViewBuilder let trailing: () -> Trailing
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                if !hideBack {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NativeBackButton(label: backLabel, id: backID, action: onBack)
+                    }
+                }
+                if let icon {
+                    ToolbarItem(placement: .principal) {
+                        HStack(spacing: 5) {
+                            Mark(icon, 16, icon == "star13" ? .solar : .action)
+                            Text(title)
+                                .cx(17, .semibold, capped: true)
+                                .foregroundStyle(Color.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
+                    }
+                }
+                if Trailing.self != EmptyView.self {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        trailing()
+                    }
+                }
+            }
+    }
+}
+
+extension View {
+    func secondaryNavigation<Trailing: View>(
+        _ title: String,
+        icon: String? = nil,
+        onBack: (() -> Void)? = nil,
+        backLabel: String = "返回",
+        backID: String = "back",
+        hideBack: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) -> some View {
+        modifier(NativeSecondaryBar(
+            title: title, icon: icon, onBack: onBack, backLabel: backLabel, backID: backID, hideBack: hideBack, trailing: trailing
+        ))
+    }
+
+    func secondaryNavigation(
+        _ title: String,
+        icon: String? = nil,
+        onBack: (() -> Void)? = nil,
+        backLabel: String = "返回",
+        backID: String = "back",
+        hideBack: Bool = false
+    ) -> some View {
+        modifier(NativeSecondaryBar(
+            title: title, icon: icon, onBack: onBack, backLabel: backLabel, backID: backID, hideBack: hideBack, trailing: { EmptyView() }
+        ))
+    }
 }
 
 struct SwitchBar: View {
@@ -1127,16 +1192,16 @@ struct SwitchBar: View {
                     withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) { index = i }
                 } label: {
                     Text(titles[i])
-                        .cx(compact ? 12.5 : 13.5, index == i ? .semibold : .medium)
-                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .cx(compact ? 13 : 13.5, index == i ? .semibold : .medium)
+                        .lineLimit(1).minimumScaleFactor(0.76)
                         .padding(.horizontal, compact ? 10 : 8)
                         .foregroundStyle(index == i ? Color.ink : Color.muted)
-                        .frame(maxWidth: .infinity, minHeight: compact ? 30 : 38)
+                        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
                         .background {
                             if index == i {
                                 Capsule()
                                     .fill(Color.surfaceCardSolid)
-                                    .shadow(color: Color.shadowCool.opacity(0.08), radius: 4, y: 1.5)
+                                    .shadow(color: Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }
                         .frame(minWidth: 44, minHeight: 44)
@@ -1147,10 +1212,14 @@ struct SwitchBar: View {
                 .accessibilityAddTraits(index == i ? .isSelected : [])
             }
         }
-        .padding(3)
-        .background(Color.surfaceControl, in: Capsule())
-        .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
-        .frame(minHeight: compact ? 44 : 48)
+        .padding(.horizontal, 3)
+        .background {
+            Capsule()
+                .fill(Color.surfaceControl)
+                .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
+                .frame(height: 38)
+        }
+        .frame(minHeight: 44)
     }
 }
 
@@ -1221,7 +1290,8 @@ struct ResultScroll<Content: View>: View {
     @Environment(\.cxScrollTail) private var minimum
     let empty: NoRows?
     let tail: CGFloat
-    var feather = true
+    var feather = false
+    var bottomSoft = true
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -1238,7 +1308,7 @@ struct ResultScroll<Content: View>: View {
                 }.padding(.bottom, margin)
             }
             .scrollIndicators(.hidden)
-            .softScrollEdge()
+            .softScrollEdge(bottomSoft: bottomSoft)
             .scrollTopFeather(feather)
         }
     }

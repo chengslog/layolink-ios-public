@@ -143,6 +143,7 @@ struct TonightHeading: View {
             ).monospacedDigit()
         }
         .frame(minHeight: 32).accessibilityElement(children: .combine).cxID("today.evening")
+        .geometryGroup()
     }
 }
 
@@ -293,7 +294,9 @@ struct TodayView: View {
                             Text(entry.shortDate).cx(12).monospacedDigit().foregroundStyle(Color.muted).lineLimit(1)
                         }
                         let name = entry.stockId.flatMap { book.company($0)?.visibleName }
-                        let line = (app.isLocked && entry.isReportReview ? nil : entry.body)?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                        let line = app.isLocked && entry.isReportReview
+                            ? "报告内容已隐藏"
+                            : entry.body?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if let name {
                                 Text(name).cx(11, .semibold).foregroundStyle(Color.inkSecondary)
@@ -318,6 +321,7 @@ struct TaskDirectoryView: View {
     @Environment(AppStore.self) var app
     @State private var folded = Set<Directory>()
     private var book: Workspace { app.workspace }
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.cxReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -357,7 +361,8 @@ struct TaskDirectoryView: View {
     }
 
     private func progressHero(_ totals: (done: Int, total: Int, ratio: Double)) -> some View {
-        let ink = HeroInk(solid: opaque)
+        let isObsidian = !opaque && scheme == .light && Appearance.shared.theme == .softMonolith
+        let ink = HeroInk(solid: opaque, obsidian: isObsidian)
         let rows = app.pageBuckets(.list(.today), filter: nil, adding: nil)
         let evening = rows.first { $0.id == "evening" }?.rows.count ?? 0
         let overdue = rows.flatMap(\.rows).filter { TaskDeadline($0.deadline, day: app.day, now: app.now)?.overdue == true }.count
@@ -372,10 +377,10 @@ struct TaskDirectoryView: View {
             Text("\(percent)%").cx(30, .light).tracking(-0.9).financialDigits()
                 .foregroundStyle(ink.primary).padding(.vertical, 4)
             ProgressLine(completed: totals.done, total: totals.total, track: ink.separator,
-                         fill: !opaque && Appearance.shared.theme == .softMonolith ? ink.primary : .action)
+                         fill: isObsidian ? ink.primary : .action)
             let remaining = Text("剩余 \(totals.total - totals.done) 项  ·  今晚 \(evening) 项")
                 .cx(12).foregroundStyle(ink.secondary)
-            let flag = StatusTag(text: "逾期 \(overdue) 项", tint: .danger, background: .surfaceDanger)
+            let flag = StatusTag(text: "逾期 \(overdue) 项", tint: ink.alertFg, background: ink.alertBg)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     remaining.fixedSize()
@@ -420,8 +425,13 @@ struct TaskDirectoryView: View {
                         Button {
                             app.openList(.directory(kind, group.id))
                         } label: {
+                            let progress = app.taskProgress(.directory(kind, group.id))
                             HStack(spacing: 12) {
-                                FolderIcon(kind: kind, item: group)
+                                if kind == .projects && group.assistantGlyph?.nonempty == nil {
+                                    Ring(ratio: progress.ratio, size: 22)
+                                } else {
+                                    FolderIcon(kind: kind, item: group)
+                                }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(app.directoryLabel(kind, group)).cx(15.5, .medium).foregroundStyle(Color.ink)
                                         .lineLimit(2).multilineTextAlignment(.leading)
@@ -431,10 +441,6 @@ struct TaskDirectoryView: View {
                                     }
                                 }.padding(.vertical, 7)
                                 Spacer()
-                                let progress = app.taskProgress(.directory(kind,group.id))
-                                if kind == .projects {
-                                    Ring(ratio: progress.ratio, size: 17)
-                                }
                                 if progress.done < progress.total {
                                     Text("\(progress.total-progress.done)").cx(13).monospacedDigit().foregroundStyle(Color.muted)
                                 }
@@ -608,5 +614,6 @@ struct TaskLine: View {
                 if let onSchedule { Button("选择时间", action: onSchedule) }
                 if let onSelect { Button("多选", action: onSelect) }
             }
+            .geometryGroup()
     }
 }

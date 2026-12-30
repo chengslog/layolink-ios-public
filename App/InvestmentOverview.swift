@@ -4,9 +4,14 @@ import SwiftUI
 // hero becomes a regular solid card, so every label and chart follows the card ink.
 struct HeroInk {
     let solid: Bool
+    var obsidian: Bool = false
     var primary: Color { solid ? .ink : .heroInkPrimary }
     var secondary: Color { solid ? .inkSecondary : .heroInkSecondary }
-    var control: Color { solid ? .surfaceSoft : primary.opacity(0.065) }
+    var control: Color { solid ? .surfaceSoft : primary.opacity(0.08) }
+    var selectedPillBg: Color { solid ? .surfaceCardSolid : obsidian ? Color(cx: 0x2D323E) : .selectedSurface }
+    var selectedPillFg: Color { solid ? .ink : obsidian ? .heroInkPrimary : .ink }
+    var alertFg: Color { solid ? .danger : obsidian ? .heroMarketUpFg : .danger }
+    var alertBg: Color { solid ? .surfaceDanger : obsidian ? .heroMarketUpBg : .surfaceDanger }
     var separator: Color { solid ? .hair : primary.opacity(0.11) }
     func tint(_ change: Double?) -> Color { solid ? .market(change) : .heroMarket(change) }
     func tag(_ change: Double?) -> Color { solid ? .marketBackground(change) : .heroMarketBackground(change) }
@@ -19,11 +24,14 @@ struct HeroInk {
 
 struct InvestmentOverview: View {
     @Environment(AppStore.self) private var app
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.cxReduceTransparency) private var solid
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var type
+    @State private var showExplanation = false
     let home: Bool
-    private var ink: HeroInk { HeroInk(solid: solid) }
+    private var isObsidian: Bool { !solid && scheme == .light && Appearance.shared.theme == .softMonolith }
+    private var ink: HeroInk { HeroInk(solid: solid, obsidian: isObsidian) }
     private var window: ReturnWindow { home ? .month : app.period }
     private var book: Workspace { app.workspace }
     private var privatePage: Bool { app.prefs.useBiometrics && app.isLocked }
@@ -45,10 +53,8 @@ struct InvestmentOverview: View {
                     VStack(alignment: .leading, spacing: 7) {
                         value(series, day: nil)
                         plot(series, day: nil)
-                        if !app.isLocked {
-                            separator
-                            homeMetrics(day, gain: gain)
-                        }
+                        separator
+                        homeMetrics(day, gain: gain)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).cxID("today.return")
             } else {
@@ -56,7 +62,7 @@ struct InvestmentOverview: View {
                 plot(series, day: day).padding(.vertical, 6)
                 separator
                 prices(gain: gain)
-                if !app.isLocked && !app.isPreview { explanation(series) }
+                if !app.isPreview { explanation(series) }
             }
         }.accessibilityElement(children: .contain).cxID(home ? "today.investment" : "market.chart")
     }
@@ -124,22 +130,24 @@ struct InvestmentOverview: View {
                     withAnimation(reduced ? nil : LayoMotion.tabLens) { app.period = option }
                 } label: {
                     Text(option.rawValue).cx(13, selected ? .semibold : .regular, capped: true)
-                        .foregroundStyle(selected ? Color.ink : ink.secondary)
+                        .foregroundStyle(selected ? ink.selectedPillFg : ink.secondary)
                         .lineLimit(1).minimumScaleFactor(0.86)
-                        .frame(maxWidth: .infinity, minHeight: 27)
+                        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.surfaceCardSolid)
-                                    .shadow(color: solid ? .clear : Color.shadowCool.opacity(0.08), radius: 3, y: 1)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ink.selectedPillBg)
+                                    .shadow(color: solid || isObsidian ? .clear : Color.shadowCool.opacity(0.08), radius: 3, y: 1)
                             }
                         }
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.accessibilityLabel(option.rawValue).accessibilityAddTraits(selected ? .isSelected : [])
                     .cxID("period." + option.id)
             }
-        }.padding(.horizontal, 3)
-            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ink.control).frame(height: 33) }
-            .accessibilityElement(children: .contain).cxID("period.windows")
+        }
+        .padding(.horizontal, 3)
+        .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(ink.control).frame(height: 38) }
+        .padding(.top, 2).padding(.bottom, 6)
+        .accessibilityElement(children: .contain).cxID("period.windows")
     }
 
     private func value(_ series: PeriodSeries?, day: DailyProfit?) -> some View {
@@ -171,7 +179,9 @@ struct InvestmentOverview: View {
     @ViewBuilder private func plot(_ series: PeriodSeries?, day: DailyProfit?) -> some View {
         if app.isLocked {
             Label(privatePage ? "验证身份查看投资手记" : "收益与走势已隐藏", systemImage: "lock")
-                .cx(13).foregroundStyle(ink.secondary).frame(minHeight: 56)
+                .cx(13).foregroundStyle(ink.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: home ? 60 : 74)
         } else if let day {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -181,7 +191,7 @@ struct InvestmentOverview: View {
                     Text(day.date).cx(12).monospacedDigit().foregroundStyle(ink.secondary).cxID("period.date")
                 }
                 Text(day.note).cx(12).foregroundStyle(ink.secondary).fixedSize(horizontal: false, vertical: true)
-            }.frame(minHeight: 64)
+            }.frame(minHeight: home ? 60 : 74, alignment: .leading)
         } else if let series, series.data.count >= 2 {
             TrendPlot(values: series.data, tint: ink.line(series.rate), demo: series.illustration, mini: home)
                 .frame(height: home ? 60 : 74).padding(.horizontal, 2)
@@ -191,7 +201,7 @@ struct InvestmentOverview: View {
                 if let note = series?.note {
                     Text(note).cx(12).foregroundStyle(ink.secondary).multilineTextAlignment(.leading)
                 }
-            }.frame(minHeight: 54).cxID("period.missing")
+            }.frame(minHeight: home ? 60 : 74, alignment: .leading).cxID("period.missing")
         }
     }
 
@@ -205,10 +215,12 @@ struct InvestmentOverview: View {
     }
 
     private func metric(_ title: String, amount: Double?, tinted: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let raw = app.isLocked ? "••••" : Figures.cash(amount, signed: true)
+        return VStack(alignment: .leading, spacing: 4) {
             Text(title).cx(11).foregroundStyle(ink.secondary)
-            Text(Figures.cash(amount, signed: true)).cx(15, .medium).financialDigits()
-                .foregroundStyle(tinted ? ink.line(amount) : ink.primary).multilineTextAlignment(.leading)
+            CurrencyText(raw, size: 15, weight: .medium)
+                .foregroundStyle(app.isLocked ? ink.secondary : (tinted ? ink.line(amount) : ink.primary))
+                .multilineTextAlignment(.leading)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private var separator: some View { Rectangle().fill(ink.separator).frame(height: 0.5) }
@@ -222,8 +234,8 @@ struct InvestmentOverview: View {
         return HStack(spacing: 6) {
             Button { app.editor = .quoteSource } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("累计已落袋 " + app.figure(Figures.cash(gain, signed: true))).cx(13, .medium)
-                        .financialDigits().foregroundStyle(ink.primary)
+                    CurrencyText("累计已落袋 " + app.figure(Figures.cash(gain, signed: true)), size: 13, weight: .medium)
+                        .foregroundStyle(ink.primary)
                     Text(label).cx(11).foregroundStyle(ink.secondary)
                 }.multilineTextAlignment(.leading).frame(minHeight: 44)
             }.cxID("portfolio.prices")
@@ -249,11 +261,27 @@ struct InvestmentOverview: View {
         if let issue = app.serviceIssue, app.prefs.hasPriceService {
             Text(issue).cx(11).foregroundStyle(ink.secondary)
         }
-        if let series {
-            DisclosureGroup("计算说明") {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) {
+                    showExplanation.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("计算说明").cx(12, .medium).foregroundStyle(ink.secondary)
+                    Spacer(minLength: 4)
+                    Mark(showExplanation ? "ChevronDown" : "ChevronRight", CXIcon.chevron, ink.secondary)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showExplanation ? "已展开" : "已收起")
+            .cxID("portfolio.explanation")
+            if showExplanation {
                 VStack(alignment: .leading, spacing: 5) {
-                    if !series.supplied { Text(InvestmentReturn.explanation) }
-                    if series.data.count >= 2, let note = series.note { Text(note) }
+                    if series?.supplied != true { Text(InvestmentReturn.explanation) }
+                    if let series, series.data.count >= 2, let note = series.note { Text(note) }
                     let stocks = book.companies(.holding)
                     if stocks.contains(where: { $0.currency != "CNY" }) {
                         Text("参考汇率 · " + (app.prefs.rateDate ?? "暂无日期"))
@@ -261,8 +289,11 @@ struct InvestmentOverview: View {
                             Text("港股按沪深港股通结算买入价折算，未标渠道按沪市")
                         }
                     }
-                }.lineSpacing(3).fixedSize(horizontal: false, vertical: true).flexStart()
-            }.cx(12, .medium).tint(ink.secondary).foregroundStyle(ink.secondary).frame(minHeight: 44)
+                }
+                .cx(12).foregroundStyle(ink.secondary)
+                .lineSpacing(3).fixedSize(horizontal: false, vertical: true).flexStart()
+                .padding(.bottom, 6)
+            }
         }
     }
 }

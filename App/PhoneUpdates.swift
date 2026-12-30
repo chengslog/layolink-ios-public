@@ -87,35 +87,13 @@ struct UpdateSheet: View {
     @State private var copied = false
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color.canvasEdge, Color.canvasCenter, Color.canvasEdge],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                ZStack {
-                    Text("叠应 \(item.version)（\(item.build)）")
-                        .cx(16, .semibold)
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, 78)
-                        .accessibilityAddTraits(.isHeader)
-
-                    HStack {
-                        Button { dismiss() } label: {
-                            Text("稍后").cx(13.5, .medium).frame(minWidth: 44, minHeight: 32)
-                        }
-                        .floatingButton(prominent: false)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .cxID("updates.later")
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                }
-                .frame(minHeight: 52)
-                .fixedTopBar()
+        NavigationStack {
+            ZStack {
+                LinearGradient(
+                    colors: [Color.canvasEdge, Color.canvasCenter, Color.canvasEdge],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -175,7 +153,17 @@ struct UpdateSheet: View {
                     .pageMargins()
                     .padding(.vertical, 16)
                 }
-                .scrollIndicators(.hidden).softScrollEdge()
+                .scrollIndicators(.hidden).softScrollEdge(bottomSoft: false)
+            }
+            .navigationTitle("叠应 \(item.version)（\(item.build)）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("稍后") { dismiss() }
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.ink)
+                        .cxID("updates.later")
+                }
             }
         }
         .buttonStyle(.plain)

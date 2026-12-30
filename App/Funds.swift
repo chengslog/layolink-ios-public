@@ -6,46 +6,44 @@ struct FundsView: View {
     @State private var expanded = false
     @State private var busy = false
     var body: some View {
-        VStack(spacing: 0) {
-            Heading("资金总览")
-            let summary = app.fundsUnlocked ? (try? app.workspace.summary()) : nil
-            let empty = app.fundsUnlocked && summary == nil ? NoRows(
-                title: "部分交易未能核算", caption: "请先检查交易的数量、日期和币种。", icon: "cash") : nil
-            ResultScroll(empty: empty, tail: 16) {
-                Group {
-                    if !app.fundsUnlocked {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 12) {
-                                Mark("lock", 20, .sky)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.surfaceTint, in: Circle())
-                                    .overlay { Circle().stroke(Color.borderAccent, lineWidth: 0.8) }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("资金总览已受保护").cx(17, .bold).foregroundStyle(Color.ink)
-                                    Text(app.isPreview ? "模拟隐私锁 · 请勿输入真实密码" : "验证本机身份后查看现金、持仓与流水。")
-                                        .cx(13).foregroundStyle(Color.muted)
-                                }.flexStart()
+        let summary = app.fundsUnlocked ? (try? app.workspace.summary()) : nil
+        let empty = app.fundsUnlocked && summary == nil ? NoRows(
+            title: "部分交易未能核算", caption: "请先检查交易的数量、日期和币种。", icon: "cash") : nil
+        ResultScroll(empty: empty, tail: 16) {
+            Group {
+                if !app.fundsUnlocked {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 12) {
+                            Mark("lock", 20, .sky)
+                                .frame(width: 44, height: 44)
+                                .background(Color.surfaceTint, in: Circle())
+                                .overlay { Circle().stroke(Color.borderAccent, lineWidth: 0.8) }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("资金总览已受保护").cx(17, .bold).foregroundStyle(Color.ink)
+                                Text(app.isPreview ? "模拟隐私锁 · 请勿输入真实密码" : "验证本机身份后查看现金、持仓与流水。")
+                                    .cx(13).foregroundStyle(Color.muted)
+                            }.flexStart()
+                        }
+                        PanelButton(app.isPreview && !app.prefs.useBiometrics ? "使用示例身份查看" : "验证并查看") {
+                            guard !busy else { return }
+                            if app.isPreview && !app.prefs.useBiometrics {
+                                app.openPreviewFunds()
+                                return
                             }
-                            PanelButton(app.isPreview && !app.prefs.useBiometrics ? "使用示例身份查看" : "验证并查看") {
-                                guard !busy else { return }
-                                if app.isPreview && !app.prefs.useBiometrics {
-                                    app.openPreviewFunds()
-                                    return
-                                }
-                                guard let request = app.beginAuthentication() else { return }
-                                busy = true
-                                Task {
-                                    _ = await app.authorizeFunds(request)
-                                    busy = false
-                                }
-                            }.disabled(busy).cxID("funds.unlock")
-                        }.padding(18).plate()
-                    } else if let summary {
-                        report(summary)
-                    }
+                            guard let request = app.beginAuthentication() else { return }
+                            busy = true
+                            Task {
+                                _ = await app.authorizeFunds(request)
+                                busy = false
+                            }
+                        }.disabled(busy).cxID("funds.unlock")
+                    }.padding(18).plate()
+                } else if let summary {
+                    report(summary)
                 }
             }
         }
+        .secondaryNavigation("资金总览")
     }
     @ViewBuilder func report(_ state: PortfolioSummary) -> some View {
         let rows = state.details.filter { history == 0 ? $0.1.quantity > 0 : $0.1.quantity <= 0 }
@@ -96,7 +94,7 @@ struct FundsView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 SwitchBar(titles: ["现有持仓", "历史持仓"], index: $history, key: "holdings")
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 14)
                 if rows.isEmpty {
                     Text("暂无对应记录").cx(14).foregroundStyle(Color.muted).frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
@@ -115,8 +113,7 @@ struct FundsView: View {
                         if position.pending > 0 {
                             StatusTag(text: "待结算", tint: .warn, background: .surfaceWarn)
                         } else {
-                            Text(Figures.cash(gain, signed: true))
-                                .cx(15, .semibold).financialDigits()
+                            CurrencyText(Figures.cash(gain, signed: true), size: 15, weight: .semibold)
                                 .foregroundStyle(Color.market(gain))
                         }
                     }.padding(.vertical, 10).frame(minHeight: 54).overlay(alignment: .top) {
@@ -183,7 +180,7 @@ struct FundsView: View {
         FinancialRow {
             Text(label).cx(13).foregroundStyle(Color.muted)
         } value: {
-            Text(number).cx(15).financialDigits()
+            CurrencyText(number, size: 15, weight: .regular)
         }.frame(minHeight: 41)
     }
 }

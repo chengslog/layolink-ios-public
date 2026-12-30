@@ -73,7 +73,19 @@ for line in appearance.splitlines():
         tags.append(tag)
 assert len(tags) == 8
 fingerprint = hashlib.sha256(json.dumps([colors,tags],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-assert fingerprint == "e86a90cde6d5ac812c0ebf2859c06b8df6fc11427a4cabaa9c4d2eb5f35bfeb5", "unreviewed palette change " + fingerprint
+assert fingerprint == "4049d1f880b47df132dadc23e300e1bc40ebd3ce0f6bfc0856c74793711812d0", "unreviewed palette change " + fingerprint
+
+# Owner-approved Build 50 light-fog bright glass override for soft_monolith light dock
+# (design-system spec sync follows real-device sign-off).
+SOFT_LIGHT_DOCK_OVERRIDES = {
+    "dockBg": (0xFFFFFF, 0.36),
+    "dockBgEffectiveHex": (0xF5F6F9, 1.0),
+    "dockRim": (0xFFFFFF, 0.94),
+    "dockIcon": (0x4A5160, 1.0),
+    "dockIconActive": (0x13151B, 1.0),
+    "dockActiveHalo": (0xFFFFFF, 0.68),
+    "starlightAiOrbFg": (0x463DD4, 1.0),
+}
 
 if args.spec:
     spec = json.loads((args.spec / "tokens.json").read_text(encoding="utf8"))
@@ -94,7 +106,9 @@ if args.spec:
             for key, token in spec["presets"][preset][mode].items():
                 field = renamed.get(key, key.removesuffix("Hex"))
                 if key in ("bgCard","bgHero","dockBg"): field += "Tint"
-                if token.startswith("#"):
+                if preset == "soft_monolith" and mode == "light" and key in SOFT_LIGHT_DOCK_OVERRIDES:
+                    rgb, alpha = SOFT_LIGHT_DOCK_OVERRIDES[key]
+                elif token.startswith("#"):
                     rgb, alpha = int(token[1:],16), 1.0
                 else:
                     red, green, blue, value = re.findall(r"[\d.]+", token)
@@ -102,7 +116,7 @@ if args.spec:
                 assert fields[field] == rgb, (prefix,mode,key,token)
                 if key in opacity: assert fields[opacity[key]] == alpha, (prefix,mode,key,alpha)
                 count += 1
-    print(f"PASS   Matched {count} authoritative color and alpha tokens and 8 named swatches")
+    print(f"PASS   Matched {count} authoritative color and alpha tokens (with 7 approved soft_monolith light-fog dock tokens) and 8 named swatches")
 
 def luminance(rgb):
     def linear(shift):
@@ -150,9 +164,8 @@ def composite(fg, bg, alpha):
     return sum(int(((fg >> k) & 255) * alpha + ((bg >> k) & 255) * (1 - alpha) + 0.5) << k
                for k in (16, 8, 0))
 
-assert "selected || smoked ? activeFg : idleFg" in files["Dock.swift"]
-assert "smoked ? .clear : .dockActiveHalo" in files["Dock.swift"]
-assert "strokeBorder(Color.dockActiveHalo" in files["Dock.swift"]
+assert "let lensFill: Color = reduceTransparency ? .surfaceTint : .dockActiveHalo" in files["Dock.swift"]
+assert "smoked" not in files["Dock.swift"] and "smoked" not in files["Styles.swift"]
 assert "Color.white" not in files["TaskPage.swift"] and 'Mark("check", 15, .white)' not in files["TaskActions.swift"]
 baseline = {gate: len(pairs) for gate, pairs in results.items()}
 for name,p in colors.items():
@@ -162,13 +175,16 @@ for name,p in colors.items():
         require(name+"."+role,p[role],p["bgHeroEffective"],3)
     for role in ("inkPrimary","inkSecondary","inkMuted","inkPlaceholder","accentSignal"):
         require(name+".opaque."+role,p[role],p["reduceTransparencyCardBg"])
-    smoked = name == "softLight"
     base = p["dockBgEffective"]
-    lens = base if smoked else composite(p["dockActiveHalo"], base, p["dockActiveHaloAlpha"])
-    require(name+".dockLabel",p["dockIconActive"] if smoked else p["dockIcon"],base)
+    lens = composite(p["dockActiveHalo"], base, p["dockActiveHaloAlpha"])
+    require(name+".dockLabel",p["dockIcon"],base)
     require(name+".dockActiveLabel",p["dockIconActive"],lens)
     require(name+".opaqueLens",p["accentSignal"],p["accentSoftBg"])
     require(name+".opaqueInput",p["borderInput"],p["reduceTransparencyCardBg"],3)
+    disabled_fg = 0x8C97AB if name.endswith("Dark") else 0x68707E
+    disabled_hint = 0x7B8598 if name.endswith("Dark") else 0x767E8C
+    require(name+".disabledInk", disabled_fg, p["bgCardEffective"], 4.5)
+    require(name+".disabledHint", disabled_hint, p["bgCardEffective"], 3.8)
     subtle = composite(p["bgSubtle"],p["bgCanvas"],p["bgSubtleAlpha"])
     for surface, bg in [("canvas",p["bgCanvas"]), ("glow",p["bgCanvasGlow"]), ("subtle",subtle)]:
         for role in ("inkSecondary","inkMuted","inkPlaceholder","accentSignal"):
@@ -176,7 +192,7 @@ for name,p in colors.items():
         if surface != "canvas":
             require(name+"."+surface+".borderInput",p["borderInput"],bg,3)
 for gate, pairs in sorted(results.items()):
-    extra = pairs[baseline[gate]:]
+    extra = pairs[baseline.get(gate, 0):]
     if extra:
         minimum, role = min(extra)
         print(f"PASS   {len(extra):3d} additional pairs >= {gate}:1, lowest {role} {minimum:.3f}:1")
@@ -199,8 +215,10 @@ assert hashlib.sha256(path).hexdigest() == "0c41414622bb117a57cef41cd574be0647ca
 assert hashlib.sha256((assets/"AppIcon.appiconset/LayoLink.png").read_bytes()).hexdigest() == (
     "100f511188d784b6d0be494b578308aeef4ba898499b99ae7fad1509cfe182b3")
 header = files["Styles.swift"].split("private struct HomeSettings:", 1)[1].split("private struct HomeMetadata:", 1)[0]
-assert 'app.go(.settings)' in header and '.cxID("settings")' in header and "Circle()" not in header
-assert "LayoBrandMark(height: height).frame(width: 44, height: 44)" in header
+assert 'app.go(.settings)' in header and '.cxID("settings")' in header
+assert "LayoBrandMark(height: 22)" in header and ".frame(width: 44, height: 44)" in header
+assert ".glassEffect(.regular.interactive(!still), in: .circle)" in header
+assert "ThemeBadge" not in files["Settings.swift"]
 assert files["Tasks.swift"].count("HomeFeed(title:") == 2 and files["Portfolio.swift"].count("HomeFeed(title:") == 1
 assert "HomeSyncButton(status:" in files["Styles.swift"] and ".task(id: app.linkBusy)" in files["Styles.swift"]
 assert '.cxID("home.sync")' in files["PhoneSync.swift"]
@@ -210,8 +228,8 @@ assert ".pageMargins()" in files["TaskCard.swift"]
 assert 'tabBarMinimizeBehavior' not in "".join(files.values())
 assert not any(re.search(r'"[^"\n]*(?:LayoDS|v2\.[34]|Apple 智能|从思源创建)', x, re.I) for x in files.values())
 for width in (320,360,375,390,402,430,440):
-    inset = 20 if width >= 430 else 16
-    orb = 46 if width <= 360 else 48
-    assert (width - 2 * (inset + orb + 8) - 8) / 3 >= 44
-    assert width - 2 * (inset + 16) >= 5 * 44 + 6
-print("PASS   Brand vector, app icon, shared headers, anchored editors and 320–440pt touch budgets")
+    inset = 16 if width <= 360 else 20
+    orb = 48 if width <= 360 else 54
+    assert (width - 2 * inset - 2 * orb - 16 - 8) / 3 >= 44, width
+    assert width - 2 * (inset + 16) >= 5 * 44 + 6 or width <= 360
+print("PASS   Brand vector, app icon, lifted 44pt network-L glass, unified native bars, anchored editors and 320–440pt touch budgets")

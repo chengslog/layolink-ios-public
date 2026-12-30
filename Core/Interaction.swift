@@ -5,59 +5,69 @@ import Foundation
 #endif
 
 struct DockLayout {
-    static let height: CGFloat = 48
-    static let narrowOrbHeight: CGFloat = 46
-    static let systemTabHeight: CGFloat = 50
-    static let sideInset: CGFloat = 16
+    static let height: CGFloat = 54
+    static let narrowHeight: CGFloat = 48
+    static let systemTabHeight: CGFloat = 54
+    static let capsulePadding: CGFloat = 4
+    static let sideInset: CGFloat = 20
+    static let narrowSideInset: CGFloat = 16
     static let orbSpacing: CGFloat = 8
     static let menuGap: CGFloat = 12
-    static let contentGap: CGFloat = 14
-    static let homeGap: CGFloat = 26
+    static let contentGap: CGFloat = 16
+    static let homeGap: CGFloat = 16
+    static let fullScreenBottom: CGFloat = 21
+    static let compactBottom: CGFloat = 14
 
     let bottom: CGFloat
     let editorBottom: CGFloat
     let homeHeight: CGFloat
 
-    init(safeArea: CGFloat, keyboard: Bool, assistant: Bool) {
+    init(safeArea: CGFloat, keyboard: Bool, assistant: Bool, width: CGFloat = 390) {
         editorBottom = Self.editorInset(safeArea: safeArea, keyboard: keyboard)
         bottom = assistant ? editorBottom : Self.bottomInset(safeArea: safeArea, keyboard: keyboard)
-        homeHeight = assistant ? Self.height : Self.systemTabHeight
+        homeHeight = Self.barHeight(for: width)
+    }
+
+    static func barHeight(for width: CGFloat) -> CGFloat {
+        width <= 360 ? narrowHeight : height
     }
 
     static func orbDiameter(for width: CGFloat) -> CGFloat {
-        width <= 360 ? narrowOrbHeight : height
+        barHeight(for: width)
     }
 
     static func horizontalInset(for width: CGFloat) -> CGFloat {
-        width >= 430 ? 20 : sideInset
+        width <= 360 ? narrowSideInset : sideInset
     }
 
-    // Keep the floating 3-Tab glass capsule and dual orbs comfortably clear of the Home Indicator.
+    // Concentric floating bottom dock: 21pt from physical screen bottom on Face ID devices
+    // (8pt clear of the Home Indicator top edge at 13pt), falling back to 14pt otherwise.
     static func bottomInset(safeArea: CGFloat, keyboard: Bool) -> CGFloat {
-        keyboard ? 6 : max(12, safeArea - 2)
+        if keyboard { return 6 }
+        return safeArea >= 20 ? fullScreenBottom : max(compactBottom, safeArea + 6)
     }
     static func editorInset(safeArea: CGFloat, keyboard: Bool) -> CGFloat {
         keyboard ? 6 : max(12, safeArea + 6)
     }
-    static func contentInset(bottom: CGFloat, home: Bool = false) -> CGFloat {
-        let base = bottom + height + (home ? homeGap : contentGap)
+    static func contentInset(bottom: CGFloat, home: Bool = false, barHeight: CGFloat = height) -> CGFloat {
+        let base = bottom + barHeight + (home ? homeGap : contentGap)
         return home ? max(96, base) : base
     }
 
-    // Keep home content behind the glass with >= 96pt bottom clearance so scrolled rows clear the dock.
+    // Keep home content behind the glass with dynamic clearance (barHeight + bottom + 16pt, >= 96pt).
     static func home(bottom: CGFloat, assistant: Bool, barHeight: CGFloat = systemTabHeight) -> (reserved: CGFloat, tail: CGFloat) {
         let clearance = max(96, bottom + barHeight + homeGap)
-        return assistant ? (bottom + height + homeGap, 0) : (0, clearance)
+        return assistant ? (bottom + barHeight + homeGap, 0) : (0, clearance)
     }
 
-    // On a detail page only the circle covers the scroll view. Keep clearance at
+    // On a detail page only the orbs cover the scroll view. Keep clearance at
     // the end of the content, so rows can use the whole window while scrolling.
-    static func detail(bottom: CGFloat, floating: Bool, assistant: Bool, editing: Bool)
+    static func detail(bottom: CGFloat, floating: Bool, assistant: Bool, editing: Bool, barHeight: CGFloat = height)
         -> (reserved: CGFloat, tail: CGFloat)
     {
-        if assistant { return (contentInset(bottom: bottom), 0) }
-        if floating { return (0, max(96, contentInset(bottom: bottom))) }
-        return (0, editing ? 0 : bottom)
+        if assistant { return (contentInset(bottom: bottom, barHeight: barHeight), 0) }
+        if floating { return (0, max(96, contentInset(bottom: bottom, barHeight: barHeight))) }
+        return (0, editing ? 0 : max(compactBottom, bottom))
     }
 
     static func canLift(at point: CGPoint, frame: CGRect, bottom: CGFloat, home: Bool, plus: CGRect?,

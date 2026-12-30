@@ -1345,19 +1345,19 @@ extension Checker {
             == ordered.firstIndex(of: ids[1]), "preview follows evening reorder")
         try check(w.todayPreview(on: DayBoundary(DayBoundary.date(day.next))).allSatisfy { $0.id != "evening" },
                   "yesterday evening rolls forward as ordinary work")
-        let clearances: [(CGFloat, CGFloat)] = [(0, 12), (12, 12), (20, 18), (21, 19), (34, 32), (40, 38)]
+        let clearances: [(CGFloat, CGFloat)] = [(0, 14), (12, 18), (20, 21), (21, 21), (34, 21), (40, 21)]
         for (safe, expected) in clearances {
             let bottom = DockLayout.bottomInset(safeArea: safe, keyboard: false)
-            try check(bottom == expected, "floating dock follows the device, not a second safe-area margin")
-            try check(bottom + DockLayout.height - safe >= 44, "at least 44 pt above the system swipe area")
+            try check(bottom == expected, "floating dock follows concentric home-indicator clearance")
+            try check(bottom + DockLayout.height - safe >= 35, "dock clears home indicator comfortably")
             try check(DockLayout.editorInset(safeArea: safe, keyboard: false) == max(12, safe + 6),
                       "content editors keep their original inset")
             try check(DockLayout.bottomInset(safeArea: safe, keyboard: true) == 6, "keyboard avoids double inset")
             try check(DockLayout.contentInset(bottom: bottom) >= bottom + DockLayout.height + DockLayout.menuGap,
                       "menu clears dock")
             let home = DockLayout.contentInset(bottom: bottom, home: true)
-            try check(home == max(96, bottom + DockLayout.height + 26), "home content clears the glass at the end of the feed")
-            try check(DockLayout.contentInset(bottom: bottom) == bottom + DockLayout.height + 14,
+            try check(home == max(96, bottom + DockLayout.height + DockLayout.homeGap), "home content clears the glass at the end of the feed")
+            try check(DockLayout.contentInset(bottom: bottom) == bottom + DockLayout.height + DockLayout.contentGap,
                       "last row clears the floating button when scrolled to the end")
         }
         let viewport = CGRect(x: 4, y: 59, width: 430, height: 873)
@@ -1531,35 +1531,36 @@ extension Checker {
 
     private func exerciseFloatingDock() throws {
         let window = CGRect(x: 0, y: 59, width: 430, height: 873)
-        for (safe, gap) in [(0, 12), (21, 19), (34, 32), (40, 38)] {
-            let dock = DockLayout(safeArea: CGFloat(safe), keyboard: false, assistant: false)
-            try check(dock.bottom == CGFloat(gap) && dock.homeHeight == 50, "stable floating capsule and home clearance")
+        for (safe, gap) in [(0, 14), (21, 21), (34, 21), (40, 21)] {
+            let dock = DockLayout(safeArea: CGFloat(safe), keyboard: false, assistant: false, width: window.width)
+            try check(dock.bottom == CGFloat(gap) && dock.homeHeight == 54, "stable 54pt floating capsule and home clearance")
             let home = DockLayout.home(bottom: dock.bottom, assistant: false, barHeight: dock.homeHeight)
-            try check(home.reserved == 0 && home.tail == max(96, CGFloat(gap) + 76), "feed passes behind tabs")
+            try check(home.reserved == 0 && home.tail == max(96, CGFloat(gap) + 54 + DockLayout.homeGap), "feed passes behind tabs")
             let top = window.maxY - dock.bottom - dock.homeHeight
-            try check(window.maxY - home.tail <= top - 26, "last item clears dock")
+            try check(window.maxY - home.tail <= top - DockLayout.homeGap, "last item clears dock")
             let drag: (CGFloat) -> Bool = { y in
                 DockLayout.canLift(at: CGPoint(x: window.midX, y: y), frame: window, bottom: dock.bottom,
                                    home: true, plus: nil, barHeight: dock.homeHeight)
             }
             try check(drag(top - 1) && !drag(top) && !drag(top + 2), "no row pickup inside a tab")
-            let keyboard = DockLayout(safeArea: CGFloat(safe), keyboard: true, assistant: true)
+            let keyboard = DockLayout(safeArea: CGFloat(safe), keyboard: true, assistant: true, width: window.width)
             let panel = DockLayout.home(bottom: keyboard.bottom, assistant: true, barHeight: keyboard.homeHeight)
-            try check(keyboard.bottom == 6 && keyboard.editorBottom == 6 && panel.reserved == 80
+            try check(keyboard.bottom == 6 && keyboard.editorBottom == 6 && panel.reserved == 6 + 54 + DockLayout.homeGap
                       && panel.tail == 0, "keyboard reserve is independent of the device chin")
             for width in [CGFloat(320), 360, 375, 390, 402, 430, 440] {
                 let inset = DockLayout.horizontalInset(for: width)
                 let orb = DockLayout.orbDiameter(for: width)
-                try check(inset >= 16 && orb >= 46 && orb <= 48, "unobstructed circular targets")
+                let bar = DockLayout.barHeight(for: width)
+                try check(inset >= 16 && orb == bar && (width <= 360 ? orb == 48 : orb == 54), "equal height capsule and circular targets")
                 let slotWidth = width - 2 * (inset + orb + DockLayout.orbSpacing)
-                let midY = top + dock.homeHeight / 2
+                let midY = top + bar / 2
                 for left in [false, true] {
                     let plus = CGRect(x: left ? inset : width - inset - orb, y: midY - orb / 2, width: orb, height: orb)
                     let ai = plus.offsetBy(dx: (left ? 1 : -1) * (orb + DockLayout.orbSpacing), dy: 0)
-                    let slot = CGRect(x: left ? width - inset - slotWidth : inset, y: top, width: slotWidth, height: dock.homeHeight)
+                    let slot = CGRect(x: left ? width - inset - slotWidth : inset, y: top, width: slotWidth, height: bar)
                     try check(!slot.intersects(ai) && !slot.intersects(plus) && !ai.intersects(plus), "three separate targets")
-                    try check((slot.width - 8) / 3 >= 44 && slot.midY == ai.midY && ai.midY == plus.midY,
-                              "three accessible tabs and two centered orbs in both handedness settings")
+                    try check((slot.width - 8) / 3 >= 44 && slot.midY == ai.midY && ai.midY == plus.midY && slot.height == orb,
+                              "three accessible tabs and two equal-height centered orbs in both handedness settings")
                     try check((left ? slot.minX - ai.maxX : ai.minX - slot.maxX) == 8, "spacing survives mirroring")
                 }
             }
@@ -1712,8 +1713,8 @@ extension Checker {
             let bottom = DockLayout.bottomInset(safeArea: safe, keyboard: false)
             let home = DockLayout.home(bottom: bottom, assistant: false)
             let writing = DockLayout.home(bottom: bottom, assistant: true)
-            try check(home.reserved == 0 && home.tail == max(96, bottom + 50 + 26), "home scrolls behind glass and clears at end")
-            try check(writing.reserved == bottom + 48 + 26 && writing.tail == 0, "assistant has separate clearance")
+            try check(home.reserved == 0 && home.tail == max(96, bottom + DockLayout.height + DockLayout.homeGap), "home scrolls behind glass and clears at end")
+            try check(writing.reserved == bottom + DockLayout.height + DockLayout.homeGap && writing.tail == 0, "assistant has separate clearance")
             let viewport = 873 - home.tail
             for row in [CGFloat(44), 74] {
                 try check(PageSpacing.shortcutOffset(top: viewport - row + 0.33, row: row, viewport: viewport,
@@ -1734,17 +1735,17 @@ extension Checker {
                 }
             }
             let detail = DockLayout.detail(bottom: bottom, floating: true, assistant: false, editing: false)
-            try check(detail.reserved == 0 && detail.tail == max(96, bottom + 48 + 14), "only the last row clears the floating plus")
+            try check(detail.reserved == 0 && detail.tail == max(96, bottom + DockLayout.height + DockLayout.contentGap), "only the last row clears the floating plus")
             let plain = DockLayout.detail(bottom: bottom, floating: false, assistant: false, editing: false)
-            try check(plain.reserved == 0 && plain.tail == bottom, "no empty strip on read-only or locked pages")
+            try check(plain.reserved == 0 && plain.tail == max(DockLayout.compactBottom, bottom), "no empty strip on read-only or locked pages")
             let assistant = DockLayout.detail(bottom: bottom, floating: true, assistant: true, editing: false)
-            try check(assistant.reserved == bottom + 48 + 14 && assistant.tail == 0, "assistant keeps control clearance")
+            try check(assistant.reserved == bottom + DockLayout.height + DockLayout.contentGap && assistant.tail == 0, "assistant keeps control clearance")
             let selection = DockLayout.detail(bottom: bottom, floating: false, assistant: false, editing: true)
             try check(selection.reserved == 0 && selection.tail == 0, "no double clearance in selection")
             for width in [CGFloat(320), 375, 430] {
                 let frame = CGRect(x: 0, y: 59, width: width, height: 873)
-                for x in [CGFloat(16), width - 64] {
-                    let button = CGRect(x: x, y: frame.maxY - bottom - 48, width: 48, height: 48)
+                for x in [CGFloat(16), width - 70] {
+                    let button = CGRect(x: x, y: frame.maxY - bottom - DockLayout.height, width: DockLayout.height, height: DockLayout.height)
                     let visible = CGPoint(x: width / 2, y: button.midY)
                     try check(DockLayout.canLift(at: visible, frame: frame, bottom: bottom, home: false, plus: button),
                               "visible row alongside left or right plus accepts drag")

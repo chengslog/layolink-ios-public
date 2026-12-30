@@ -17,14 +17,12 @@ struct CatalogView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Back()
-                    SwitchBar(
-                        titles: Directory.allCases.map(\.rawValue), index: selected, compact: true, key: "directory"
-                    )
-                    Button(editing ? "完成" : "编辑") { editing.toggle() }.cx(14, .medium).foregroundStyle(Color.sky)
-                        .hitArea().cxID("catalog.edit")
-                }.padding(.leading, 4).padding(.trailing, 10).frame(minHeight: 54)
+                SwitchBar(
+                    titles: Directory.allCases.map(\.rawValue), index: selected, compact: true, key: "directory"
+                )
+                .pageMargins()
+                .padding(.top, 8)
+                .padding(.bottom, 12)
                 let empty = contents.isEmpty ? NoRows(
                     title: "暂无" + kind.rawValue, caption: "轻点加号新建",
                     icon: kind == .projects ? "project13" : kind == .areas ? "area13" : "tag13") : nil
@@ -82,6 +80,12 @@ struct CatalogView: View {
                 }
             }
         }.onChange(of: app.closeRequest) { _, _ in if statusID != nil { close() } }
+        .secondaryNavigation("目录") {
+            Button(editing ? "完成" : "编辑") { editing.toggle() }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.action)
+                .cxID("catalog.edit")
+        }
     }
     private func close() {
         statusID = nil

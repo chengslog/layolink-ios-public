@@ -170,7 +170,6 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var voice = VoiceInput()
-    @State private var edgeShift: CGFloat = 0
     @State private var keyboard = false
     private var editing: Bool { app.composing || app.taskDraft != nil }
     private var displayDock: Bool {
@@ -197,7 +196,7 @@ struct RootView: View {
         @Bindable var model = app
         GeometryReader { g in
             let dock = DockLayout(safeArea: g.safeAreaInsets.bottom, keyboard: keyboard,
-                                  assistant: app.assistantReservesSpace)
+                                  assistant: app.assistantReservesSpace, width: g.size.width)
             let extra = keyboard ? CGFloat(0) : g.safeAreaInsets.bottom
             let height = g.size.height + extra
             ZStack(alignment: .bottom) {
@@ -293,8 +292,6 @@ struct RootView: View {
                 if app.voicePhase != .typing && app.assistantOpen { app.hideAssistant() }
             }
         }
-        .onChange(of: canReturn) { _, enabled in if !enabled { edgeShift = 0 } }
-        .onChange(of: app.path) { _, _ in edgeShift = 0 }
         .onChange(of: app.protectedRequest) { _, requested in
             guard requested, app.protectedRequest else { return }
             app.protectedRequest = false
@@ -310,44 +307,43 @@ struct RootView: View {
         }
     }
     @ViewBuilder func layers(width: CGFloat, height: CGFloat, dock: DockLayout) -> some View {
+        @Bindable var model = app
         let reserveEditor = app.assistantReservesSpace
         let homeLayout = DockLayout.home(bottom: dock.bottom, assistant: reserveEditor, barHeight: dock.homeHeight)
         let floating = displayDock || app.editor != nil || app.taskDraft?.existing == true || app.activePanel
         let detail = DockLayout.detail(
             bottom: floating ? dock.bottom : dock.editorBottom, floating: floating,
-            assistant: reserveEditor, editing: editing || app.isSelecting)
+            assistant: reserveEditor, editing: editing || app.isSelecting, barHeight: dock.homeHeight)
         ZStack(alignment: .topLeading) {
-            ForEach(AppTab.allCases) { tab in
-                if tab == app.tab {
-                    home(tab)
-                        .environment(\.cxScrollTail, homeLayout.tail)
-                        .frame(width: width, height: max(0, height - homeLayout.reserved), alignment: .top)
-                        .accessibilityElement(children: app.path.isEmpty ? .contain : .ignore)
-                        .opacity(app.path.isEmpty || edgeShift > 0 && app.path.count == 1 ? 1 : 0)
-                        .allowsHitTesting(app.path.isEmpty && !app.assistantOpen && !app.showMenu)
-                        .accessibilityHidden(!app.path.isEmpty || app.editor != nil || app.showMenu)
-                }
-            }
-            ForEach(Array(app.path.enumerated()), id: \.offset) { index, page in
-                let active = index == app.path.count - 1
-                let margin = active ? detail.reserved : 0
-                let covered = active && (app.editor != nil || app.showMenu)
-                let visible = active || (index == app.path.count - 2 && edgeShift > 0)
-                screen(page)
-                    .environment(\.cxActivePage, active)
-                    .environment(\.cxScrollTail, active ? detail.tail : DockLayout.contentInset(bottom: dock.bottom))
-                    .frame(width: width, height: max(0, height - margin), alignment: .top)
-                    .frame(width: width, height: height, alignment: .top)
-                    .background { Horizon(tab: app.tab, detail: true) }
-                    // Keep earlier screens mounted for back navigation, but never
-                    // expose their controls or text in the active screen's AX tree.
-                    .accessibilityElement(children: active && !covered ? .contain : .ignore)
-                    .opacity(visible ? 1 : 0)
-                    .allowsHitTesting(active && !app.assistantOpen && !app.showMenu)
-                    .accessibilityHidden(!active || covered)
-                    .offset(x: active ? edgeShift : 0)
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                    .id(page)
+            NavigationStack(path: $model.path) {
+                home(app.tab)
+                    .environment(\.cxScrollTail, homeLayout.tail)
+                    .padding(.bottom, homeLayout.reserved)
+                    .accessibilityElement(children: app.path.isEmpty ? .contain : .ignore)
+                    .allowsHitTesting(app.path.isEmpty && !app.assistantOpen && !app.showMenu)
+                    .accessibilityHidden(!app.path.isEmpty || app.editor != nil || app.showMenu)
+                    .background {
+                        NativeBackSwipeController(
+                            enabled: canReturn,
+                            compactWidth: width <= 360,
+                            acceptsPoint: { point in
+                                !displayDock || !["dock.plus", "dock.ai"].contains { app.hotspots[$0]?.contains(point) == true }
+                            }
+                        )
+                    }
+                    .navigationDestination(for: Screen.self) { page in
+                        let active = app.path.last == page
+                        let margin = active ? detail.reserved : 0
+                        let covered = active && (app.editor != nil || app.showMenu)
+                        screen(page)
+                            .environment(\.cxActivePage, active)
+                            .environment(\.cxScrollTail, active ? detail.tail : DockLayout.contentInset(bottom: dock.bottom, barHeight: dock.homeHeight))
+                            .padding(.bottom, margin)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .background { Horizon(tab: app.tab, detail: true) }
+                            .allowsHitTesting(active && !app.assistantOpen && !app.showMenu)
+                            .accessibilityHidden(!active || covered)
+                    }
             }
             if app.assistantOpen {
                 Color.clear.contentShape(Rectangle()).onTapGesture {
@@ -358,31 +354,24 @@ struct RootView: View {
                 }
                 .frame(width: width, height: height)
             }
-        }.frame(width: width, height: height, alignment: .topLeading)
-            .environment(\.cxCanReturn, canReturn)
-            .background {
-                // Observe a pan from behind the page so taps on checkboxes and Back
-                // still reach their buttons, including when they start near the edge.
-                TouchReader(
-                    active: canReturn,
-                    acceptsSlide: { point in
-                        !displayDock || !["dock.plus", "dock.ai"].contains { app.hotspots[$0]?.contains(point) == true }
-                    },
-                    onBack: { distance, speed, state in
-                        if state == .began || state == .changed {
-                            edgeShift = min(width, max(0, distance))
-                        } else {
-                            let leave = canReturn && state == .ended
-                                && BackSwipe.finishes(distance: distance, speed: speed, width: width)
-                            withAnimation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.gestureSettle) {
-                                if leave { app.back() }
-                                edgeShift = 0
-                            }
-                        }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .environment(\.cxCanReturn, canReturn)
+        .background {
+            // Preserve the extended 56pt back-swipe zone (e.g. empty lists) without competing
+            // with UIKit's native 0..30pt interactive pop gesture.
+            TouchReader(
+                active: canReturn,
+                acceptsSlide: { point in
+                    point.x > 28 && (!displayDock || !["dock.plus", "dock.ai"].contains { app.hotspots[$0]?.contains(point) == true })
+                },
+                onBack: { distance, speed, state in
+                    if state == .ended, canReturn, BackSwipe.finishes(distance: distance, speed: speed, width: width) {
+                        app.back()
                     }
-                ).allowsHitTesting(false).accessibilityHidden(true)
-            }
-            .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.gestureSettle, value: app.path.count)
+                }
+            ).allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
     @ViewBuilder private func home(_ tab: AppTab) -> some View {
         switch tab {
@@ -409,6 +398,73 @@ struct RootView: View {
         case .studies: StudiesView()
         case .recycle: RecycleView()
         case .privacy: PrivacyView()
+        }
+    }
+}
+
+private struct NativeBackSwipeController: UIViewControllerRepresentable {
+    let enabled: Bool
+    let compactWidth: Bool
+    let acceptsPoint: (CGPoint) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> HostController {
+        let controller = HostController()
+        controller.onAttach = { [weak coordinator = context.coordinator] nav in
+            coordinator?.configure(nav: nav)
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: HostController, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.enabled = enabled
+        coordinator.compactWidth = compactWidth
+        coordinator.acceptsPoint = acceptsPoint
+        coordinator.configure(nav: uiViewController.navigationController)
+    }
+
+    final class HostController: UIViewController {
+        var onAttach: ((UINavigationController?) -> Void)?
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            onAttach?(navigationController)
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            onAttach?(navigationController)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled = false
+        var compactWidth = false
+        var acceptsPoint: (CGPoint) -> Bool = { _ in true }
+        private weak var navigationController: UINavigationController?
+
+        func configure(nav: UINavigationController?) {
+            guard let nav else { return }
+            navigationController = nav
+            nav.interactivePopGestureRecognizer?.isEnabled = enabled
+            nav.interactivePopGestureRecognizer?.delegate = self
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                nav.interactiveContentPopGestureRecognizer?.isEnabled = false
+            }
+            #endif
+            if compactWidth {
+                nav.viewRespectsSystemMinimumLayoutMargins = false
+                nav.navigationBar.directionalLayoutMargins = NSDirectionalEdgeInsets(
+                    top: 0, leading: 12, bottom: 0, trailing: 12
+                )
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard enabled, let nav = navigationController, nav.viewControllers.count > 1 else { return false }
+            let point = gestureRecognizer.location(in: nil)
+            return acceptsPoint(point)
         }
     }
 }

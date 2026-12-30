@@ -143,8 +143,8 @@ struct TaskPage: View {
                 .allowsHitTesting(!editing && panel == nil)
                 .accessibilityHidden(editing || panel != nil)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-                // Let the first-level bar extend under the status area. Clip only the lower editor edge.
-                .padding(.top, embeddedHome ? 96 : 0).clipped().padding(.top, embeddedHome ? -96 : 0)
+                // Let scroll content flow behind the native navigation bar for automatic scroll edge effect.
+                .padding(.top, 120).clipped().padding(.top, -120)
                 .onChange(of: eveningTarget) { _, target in
                     guard let target, active else { return }
                     eveningTarget = nil
@@ -183,7 +183,11 @@ struct TaskPage: View {
             panel = .heading(nil)
         }
         .onChange(of: app.composing, initial: true) { _, on in
-            if active && on && app.taskDraft == nil { app.startTask(in: scope) }
+            if active && on && app.taskDraft == nil {
+                withAnimation(reduceCardMotion ? nil : LayoMotion.containerLayout) {
+                    app.startTask(in: scope)
+                }
+            }
         }
         .onChange(of: app.taskDraft?.id, initial: true) { _, id in
             guard active else { return }
@@ -232,12 +236,27 @@ struct TaskPage: View {
         .animation(.easeOut(duration: 0.18), value: pick)
     }
     private func listPage(_ reader: ScrollViewProxy) -> some View {
-        VStack(spacing: 0) {
-            header.taskAnchor(.header)
-            GeometryReader { space in
-                listBody(reader, height: space.size.height)
+        GeometryReader { space in
+            listBody(reader, height: space.size.height)
+        }
+        .accessibilityElement(children: .contain)
+        .cxID("page." + scope.key)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            if !pick {
+                ToolbarItem(placement: .topBarLeading) {
+                    NativeBackButton()
+                }
             }
-        }.accessibilityElement(children: .contain).cxID("page." + scope.key)
+            ToolbarItem(placement: .principal) {
+                principalHeader
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                trailingHeader
+            }
+        }
     }
 
     // Logbook sections can span years. Their rows cannot be reordered, so measuring
@@ -317,67 +336,84 @@ struct TaskPage: View {
             .padding(.top, 58).id("task.entry.reveal").padding(.top, -58)
             .accessibilityHidden(true)
     }
-    @ViewBuilder private var header: some View {
+    @ViewBuilder private var principalHeader: some View {
         if pick {
-            HStack {
-                if let icon = layoutIcon { Mark(icon, 22, selectedToday ? .solar : .sky) }
-                Text(title).cx(21, .bold).lineLimit(1)
-                Text("已选 \(app.selection.count)").cx(12).foregroundStyle(Color.muted)
-                Spacer()
-                Button { finishBatch() } label: {
-                    Text("完成").cx(14, .semibold).padding(.horizontal, 17).frame(height: 37)
-                }.buttonStyle(CapsuleActionStyle()).cxID("selection.done")
-            }.padding(.horizontal, 17).frame(minHeight: 55)
-        } else if let folder, let kind {
-            HStack(spacing: 10) {
-                Back().padding(.trailing, -5)
-                let value = app.taskProgress(scope)
-                if isProject {
-                    Ring(ratio: value.ratio, size: 39, label: true)
-                } else {
-                    FolderBadge(kind: kind, item: folder)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(folder.name).cx(21, .bold).lineLimit(1).minimumScaleFactor(0.73)
-                        .accessibilityAddTraits(.isHeader).cxID("folder.title")
-                    if isProject {
-                        let overdue = (folder.deadline ?? Int64.max) < app.day.next && (folder.status ?? "active") == "active"
-                        ProjectHintLine(
-                            area: book.projectArea(folder),
-                            deadline: book.projectDeadline(folder, day: app.day),
-                            overdue: overdue)
-                    } else {
-                        Text(kind.rawValue + " · \(value.total-value.done) 待办").cx(12).monospacedDigit()
-                            .foregroundStyle(Color.muted).lineLimit(1)
-                    }
-                }.flexStart()
-                Button {
-                    panel = .project
-                } label: {
-                    Mark("more", 19, .action).circleButton(39)
-                }
-                .accessibilityLabel(kind.rawValue + "操作").cxID("folder.menu")
-            }.padding(.leading, 4).padding(.trailing, 13).frame(minHeight: 56)
-        } else {
-            Heading(title, icon: layoutIcon) {
-                filterButton
+            HStack(spacing: 5) {
+                if let icon = layoutIcon { Mark(icon, 16, selectedToday ? .solar : .action) }
+                Text(title).cx(16, .semibold, capped: true).foregroundStyle(Color.ink).lineLimit(1)
+                Text("已选 \(app.selection.count)").cx(12).monospacedDigit().foregroundStyle(Color.muted)
             }
+        } else if let folder, let kind {
+            let value = app.taskProgress(scope)
+            VStack(spacing: 1) {
+                HStack(spacing: 5) {
+                    if isProject {
+                        Ring(ratio: value.ratio, size: 18)
+                    } else {
+                        Mark(folder.icon(kind), 15, folder.directoryTint)
+                    }
+                    Text(folder.name).cx(16, .semibold, capped: true).foregroundStyle(Color.ink)
+                        .lineLimit(1).minimumScaleFactor(0.76)
+                        .accessibilityAddTraits(.isHeader).cxID("folder.title")
+                }
+                if isProject {
+                    let overdue = (folder.deadline ?? Int64.max) < app.day.next && (folder.status ?? "active") == "active"
+                    ProjectHintLine(
+                        area: book.projectArea(folder),
+                        deadline: book.projectDeadline(folder, day: app.day),
+                        overdue: overdue)
+                } else {
+                    Text(kind.rawValue + " · \(value.total-value.done) 待办").cx(11, capped: true).monospacedDigit()
+                        .foregroundStyle(Color.muted).lineLimit(1)
+                }
+            }
+        } else {
+            HStack(spacing: 5) {
+                if let icon = layoutIcon { Mark(icon, 16, selectedToday ? .solar : .action) }
+                Text(title).cx(17, .semibold, capped: true).foregroundStyle(Color.ink)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
     }
+
+    @ViewBuilder private var trailingHeader: some View {
+        if pick {
+            Button("完成") { finishBatch() }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.action)
+                .cxID("selection.done")
+        } else if let kind, folder != nil {
+            Button {
+                panel = .project
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.ink)
+            }
+            .accessibilityLabel(kind.rawValue + "操作")
+            .cxID("folder.menu")
+        } else {
+            filterButton
+        }
+    }
+
     private var filterButton: some View {
         let activeFilter = filter != nil
         return Button { panel = .filter } label: {
-            HStack(spacing: 5) {
-                Text(filterName).cx(13, activeFilter ? .semibold : .regular)
-                    .foregroundStyle(activeFilter ? Color.sky : Color.muted)
+            HStack(spacing: 4) {
+                Text(filterName)
+                    .cx(13.5, activeFilter ? .semibold : .medium, capped: true)
+                    .foregroundStyle(activeFilter ? Color.action : Color.ink)
                     .lineLimit(1).truncationMode(.middle)
-                Mark("ChevronDown", 11, activeFilter ? .sky : .muted)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(activeFilter ? Color.action : Color.inkSecondary)
             }
-            .padding(.horizontal, activeFilter ? 10 : 0)
-            .frame(minHeight: 30)
-            .background(activeFilter ? Color.surfaceTint : Color.clear, in: Capsule())
-            .frame(maxWidth: 148, alignment: .trailing).hitArea()
-        }.accessibilityLabel("筛选").accessibilityValue(filterName).cxID("filter")
+            .frame(maxWidth: 132)
+        }
+        .accessibilityLabel("筛选").accessibilityValue(filterName).cxID("filter")
     }
     private func folded(_ group: TaskBucket) -> Bool {
         let closed = group.isFolded(project: isProject, inserting: app.drag?.source == .insert,
@@ -546,6 +582,7 @@ struct TaskPage: View {
                     .vertical, 7).makesRoom(for: .heading(group.id))
             }
         }
+        .geometryGroup()
     }
     func showsCompleted(for group: TaskBucket) -> Bool {
         isProject && !group.doneRows.isEmpty && (showProjectCompleted != completedOverrides.contains(group.id))
@@ -611,6 +648,7 @@ struct TaskPage: View {
                 }
             }
             .padding(.bottom, isProject ? 12 : 8)
+            .geometryGroup()
     }
     private func planHeading(_ group: TaskBucket, period: PlanPeriod) -> some View {
         let anchor = RowAnchor.heading(group.id)
@@ -640,6 +678,7 @@ struct TaskPage: View {
         .accessibilityElement(children: .ignore).accessibilityLabel(name)
         .accessibilityAddTraits(.isHeader).cxID("task.group." + group.id)
         .makesRoom(for: anchor).targetFrame(active && !pick ? anchor.key : "unused")
+        .geometryGroup()
     }
     func stage(for key: String) -> GroupItem.Stage? {
         folder?.goal?.stages.first { $0.id == key || $0.headingId == key }
@@ -701,6 +740,7 @@ struct TaskPage: View {
                 .cxID("stage.menu." + group.id)
             }
         }
+        .geometryGroup()
         .lifted(.heading(group.id), group.title, enabled: active)
     }
     private func fold(_ group: TaskBucket) {

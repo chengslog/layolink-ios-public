@@ -516,7 +516,6 @@ private struct ReceiptTransfer: View {
                         } catch { app.message = error.localizedDescription }
                     }
                     .disabled(key.isEmpty || key != generated)
-                    .opacity(key.isEmpty || key != generated ? 0.48 : 1)
 
                     SettingsDivider()
 
@@ -524,7 +523,6 @@ private struct ReceiptTransfer: View {
                         importing = true
                     }
                     .disabled(key.isEmpty)
-                    .opacity(key.isEmpty ? 0.48 : 1)
                 }
 
                 SettingsDivider()

@@ -58,32 +58,27 @@ struct CompanyView: View {
     var stockID: String
     var current: Bool { app.path.last == .company(stockID) }
     var canTurn: Bool { current && app.editor == nil && !app.activePanel && !app.assistantOpen && !app.showMenu }
-    @State private var visited = Set<JournalSection>()
     var body: some View {
         @Bindable var model = app
         if let stock = app.workspace.company(stockID), stock.hidden != true {
             let options = JournalSection.options(for: stock)
             VStack(spacing: 0) {
-                Heading(stock.name)
                 JournalBar(options: options, selection: $model.journalSection)
-                ZStack(alignment: .top) {
-                    ForEach(options.filter { visited.contains($0) || app.journalSection == $0 }) { kind in
-                        content(stock, kind)
-                            .opacity(kind == app.journalSection ? 1 : 0)
-                            .allowsHitTesting(kind == app.journalSection)
-                            .accessibilityHidden(kind != app.journalSection)
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }.contentShape(Rectangle()).swipePage(canTurn) { delta in
+                content(stock, app.journalSection)
+                    .id(app.journalSection)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .contentShape(Rectangle())
+            .swipePage(canTurn) { delta in
                 guard let index = options.firstIndex(of: app.journalSection),
                     options.indices.contains(index + delta)
                 else { return }
                 withAnimation(.easeOut(duration: 0.18)) { app.journalSection = options[index + delta] }
-            }.onChange(of: app.journalSection, initial: true) { _, k in
-                if current { visited.insert(k) }
-            }.onChange(of: stock.isETF) { _, isETF in
+            }
+            .onChange(of: stock.isETF) { _, isETF in
                 if !isETF && app.journalSection == .index { app.journalSection = .overview }
             }
+            .secondaryNavigation(stock.name)
             .accessibilityElement(children: .contain).cxID("company." + stockID)
         }
     }

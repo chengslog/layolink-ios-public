@@ -23,21 +23,20 @@ struct ShortcutReviewLink: View {
 struct ProposalList: View {
     @Environment(AppStore.self) var app
     var body: some View {
-        VStack(spacing: 0) {
-            Heading("待办草稿")
-            let empty = app.workspace.pending.isEmpty ? NoRows(
-                title: "没有待确认的草稿", caption: "待确认的草稿会显示在这里。", icon: "layers13") : nil
-            ResultScroll(empty: empty, tail: 13) {
-                LazyVStack(alignment: .leading, spacing: 19) {
-                    if empty == nil {
-                        Text("外部草稿 · 仅确认后加入待办").cx(13).foregroundStyle(Color.muted).frame(height: 32)
-                    }
-                    ForEach(app.workspace.pending) { p in
-                        ProposalForm(input: p, embedded: true).id(p.id)
-                    }
+        let empty = app.workspace.pending.isEmpty ? NoRows(
+            title: "没有待确认的草稿", caption: "待确认的草稿会显示在这里。", icon: "layers13") : nil
+        ResultScroll(empty: empty, tail: 13) {
+            LazyVStack(alignment: .leading, spacing: 19) {
+                if empty == nil {
+                    Text("外部草稿 · 仅确认后加入待办").cx(13).foregroundStyle(Color.muted).frame(height: 32)
+                }
+                ForEach(app.workspace.pending) { p in
+                    ProposalForm(input: p, embedded: true).id(p.id)
                 }
             }
-        }.accessibilityElement(children: .contain).cxID("proposals")
+        }
+        .secondaryNavigation("待办草稿")
+        .accessibilityElement(children: .contain).cxID("proposals")
     }
 }
 

@@ -15,37 +15,19 @@ struct ReaderView: View {
     var body: some View {
         if let entry = app.workspace.record(key: key) {
             ZStack {
-                VStack(spacing: 0) {
-                    Heading(entry.section.rawValue + "详情") {
-                        HStack(spacing: 0) {
-                            IconTap("left", "上一篇", size: 16, color: position == 0 ? .faint : .sky, width: 44) {
-                                turn(-1)
-                            }
-                            .disabled(position == 0).cxID("reader.previous")
-                            Text("\(position+1) / \(keys.count)").cx(13, .medium, capped: true).foregroundStyle(Color.deep)
-                                .lineLimit(1).monospacedDigit().minimumScaleFactor(0.75).layoutPriority(1)
-                                .accessibilityLabel("第 \(position+1) 篇，共 \(keys.count) 篇")
-                            IconTap(
-                                "ChevronRight", "下一篇", size: 16, color: position + 1 >= keys.count ? .faint : .sky,
-                                width: 44
-                            ) { turn(1) }
-                            .disabled(position + 1 >= keys.count).cxID("reader.next")
-                        }.frame(height: 44).glassBar()
-                    }
-                    ArticleBody(
-                        row: entry,
-                        showDelete: {
-                            confirm = true
-                            app.activePanel = true
-                        }, initial: positions[key], remember: { id, p in positions[id] = p }
-                    )
-                    .id(key)
-                    .transition(
-                        reduced
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .move(edge: direction > 0 ? .trailing : .leading), removal: .opacity))
-                }
+                ArticleBody(
+                    row: entry,
+                    showDelete: {
+                        confirm = true
+                        app.activePanel = true
+                    }, initial: positions[key], remember: { id, p in positions[id] = p }
+                )
+                .id(key)
+                .transition(
+                    reduced
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .move(edge: direction > 0 ? .trailing : .leading), removal: .opacity))
                 .accessibilityHidden(confirm)
                 .contentShape(Rectangle()).swipePage(
                     !confirm && app.editor == nil && app.path.last == .record(recordKey)
@@ -73,6 +55,29 @@ struct ReaderView: View {
                     }
                 }
             }.onChange(of: app.closeRequest) { _, _ in if confirm { close() } }
+            .secondaryNavigation(entry.section.rawValue + "详情") {
+                Button { turn(-1) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(position == 0 ? Color.disabledInk : Color.ink)
+                }
+                .disabled(position == 0)
+                .accessibilityLabel("上一篇")
+                .cxID("reader.previous")
+                Text("\(position+1) / \(keys.count)")
+                    .cx(12.5, .medium, capped: true)
+                    .foregroundStyle(Color.inkSecondary)
+                    .lineLimit(1).monospacedDigit().fixedSize()
+                    .accessibilityLabel("第 \(position+1) 篇，共 \(keys.count) 篇")
+                Button { turn(1) } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(position + 1 >= keys.count ? Color.disabledInk : Color.ink)
+                }
+                .disabled(position + 1 >= keys.count)
+                .accessibilityLabel("下一篇")
+                .cxID("reader.next")
+            }
         } else {
             NoRows(title: "这条记录已被移除", icon: "journal").pageMessage
                 .frame(maxHeight: .infinity).onAppear { app.repairRoutes() }
@@ -196,6 +201,7 @@ private struct ArticleBody: View {
             }.scrollTargetLayout().padding(16).plate(CXRadius.card)
                 .pageMargins().padding(.top, PageSpacing.detailCard).scrollTail(22)
         }.scrollPosition(id: $anchor, anchor: .top)
+            .softScrollEdge(bottomSoft: true)
             .task(id: source) {
                 guard source != parsedSource else { return }
                 let blocks = await Task.detached(priority: .userInitiated) {
@@ -270,7 +276,7 @@ private struct ArticleBody: View {
                             channel.fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    Text(Figures.cash(amounts?.gross, currency)).cx(26, .light).tracking(-0.5).financialDigits()
+                    CurrencyText(Figures.cash(amounts?.gross, currency), size: 26, weight: .light)
                         .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
                     Text(Figures.units(row.quantity) + unit + " × " + Figures.unitPrice(row.price, currency, etf: stock?.isETF == true))
                         .cx(13).monospacedDigit().foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)

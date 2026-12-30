@@ -239,10 +239,8 @@ struct ActionDock: View {
     private var threeTabGlassCapsule: some View {
         let activeFg: Color = reduceTransparency ? .action : .dockIconActive
         let idleFg: Color = reduceTransparency ? .inkSecondary : .dockIcon
-        let smoked = !reduceTransparency && colorScheme == .light && Appearance.shared.theme == .softMonolith
-        // On smoked glass the halo belongs around the lens. A white wash under
-        // 11 pt labels would turn the effective glass gray and lose text contrast.
-        let lensFill: Color = reduceTransparency ? .surfaceTint : smoked ? .clear : .dockActiveHalo
+        let lensFill: Color = reduceTransparency ? .surfaceTint : .dockActiveHalo
+        let innerHeight = max(40, dock.homeHeight - DockLayout.capsulePadding * 2)
         return HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
                 let selected = app.tab == tab
@@ -257,10 +255,10 @@ struct ActionDock: View {
                             .foregroundStyle(selected ? activeFg : idleFg)
                         Text(tab.rawValue)
                             .cx(11, selected ? .semibold : .medium, capped: true)
-                            .foregroundStyle(selected || smoked ? activeFg : idleFg)
+                            .foregroundStyle(selected ? activeFg : idleFg)
                             .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: innerHeight, maxHeight: innerHeight)
                     .background {
                         if selected {
                             let lens = Capsule()
@@ -269,7 +267,6 @@ struct ActionDock: View {
                                     if reduceTransparency {
                                         Capsule().stroke(Color.action, lineWidth: 1)
                                     } else {
-                                        if smoked { Capsule().strokeBorder(Color.dockActiveHalo, lineWidth: 2.5) }
                                         Capsule().stroke(Color.white.opacity(colorScheme == .dark ? 0.34 : 0.92), lineWidth: 0.7)
                                     }
                                 }
@@ -277,6 +274,7 @@ struct ActionDock: View {
                             else { lens.matchedGeometryEffect(id: "selection", in: selectionMotion) }
                         }
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -289,7 +287,7 @@ struct ActionDock: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(3)
+        .padding(DockLayout.capsulePadding)
         .frame(maxWidth: .infinity).frame(height: dock.homeHeight)
         .dockGlass(in: Capsule())
         .chromeIdentity("bottomChrome")
@@ -649,57 +647,15 @@ struct ActionDock: View {
             attachments = false
             showHistory.toggle()
         } label: {
-            Mark("History", 17, showHistory ? .action : .ink)
-                .frame(width: 34, height: 34)
-                .toolbarGlass(in: Circle())
-                .frame(width: 44, height: 44, alignment: .trailing)
-                .contentShape(Rectangle())
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(showHistory ? Color.action : Color.ink)
         }
         .accessibilityLabel("会话记录")
         .cxID("assistant.history")
     }
     @ViewBuilder private var conversation: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                VStack(spacing: 1) {
-                    Text("叠应").cx(16, .semibold, capped: true).foregroundStyle(Color.ink)
-                    if app.studioOptions.provider == .plan {
-                        Text("ChatGPT 套餐").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
-                    } else if app.studioOptions.provider == .compatible && !app.prefs.endpoint.isEmpty {
-                        Text("兼容接口").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
-                    } else {
-                        Text("本机整理").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-
-                HStack(spacing: 8) {
-                    Button {
-                        interruptSpeech()
-                        app.hideAssistant()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Mark("left", 14, .action)
-                            Text("返回").cx(13.5, .medium, capped: true).foregroundStyle(Color.action)
-                        }
-                        .padding(.leading, 8).padding(.trailing, 11)
-                        .frame(minHeight: 34)
-                        .toolbarGlass(in: Capsule())
-                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("返回")
-                    .cxID("assistant.close")
-
-                    Spacer(minLength: 4)
-                    historyToggle.disabled(importing || recording || app.assistantBusy)
-                }
-                .padding(.horizontal, 14)
-            }
-            .frame(minHeight: 48)
-            .fixedTopBar()
-
+        NavigationStack {
             VStack(alignment: .leading, spacing: 7) {
             if !voiceReport.isEmpty {
                 HStack(spacing: 8) {
@@ -749,7 +705,7 @@ struct ActionDock: View {
                         }
                         if app.assistantSession.isEmpty { NoRows(title: "暂无会话") }
                     }.flexStart()
-                }.frame(maxHeight: .infinity).defaultScrollAnchor(.bottom)
+                }.frame(maxHeight: .infinity).defaultScrollAnchor(.bottom).softScrollEdge(bottomSoft: false)
             } else {
                 AssistantDeck(attachments:$attachments,working:$importing,menuInset:entryMargin + 6)
                     .disabled(recording)
@@ -788,6 +744,33 @@ struct ActionDock: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Horizon(tab: app.tab, detail: true) }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NativeBackButton(label: "返回", id: "assistant.close") {
+                        interruptSpeech()
+                        app.hideAssistant()
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text("叠应").cx(16, .semibold, capped: true).foregroundStyle(Color.ink)
+                        if app.studioOptions.provider == .plan {
+                            Text("ChatGPT 套餐").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
+                        } else if app.studioOptions.provider == .compatible && !app.prefs.endpoint.isEmpty {
+                            Text("兼容接口").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
+                        } else {
+                            Text("本机整理").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    historyToggle.disabled(importing || recording || app.assistantBusy)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .alert("清除本机的助手会话与草稿？", isPresented: $confirmClearHistory) {

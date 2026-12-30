@@ -97,12 +97,9 @@ struct TrackingView: View {
                 Button {
                     app.editor = .newCompany
                 } label: {
-                    Mark("plus", 16, .action)
-                        .frame(width: 32, height: 32)
-                        .background(Color.glassPillFill, in: Circle())
-                        .overlay { Circle().stroke(Color.hair, lineWidth: 0.5) }
-                        .frame(width: 44, height: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.ink)
                 }
                 .accessibilityLabel("添加公司或 ETF")
                 .cxID("track.add")
@@ -123,7 +120,9 @@ struct TrackingView: View {
                                 StatusPill(text: "\(hiddenCount)", tone: .neutral, dot: false)
                                     .monospacedDigit()
                             }
-                            Mark("ChevronRight", CXIcon.chevron, .fog)
+                            if app.canManageHiddenCompanies {
+                                Mark("ChevronRight", CXIcon.chevron, .fog)
+                            }
                         }
                     }
                 }

@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 05490aaeb77ae06a20c2cefe0f1a221511159e83
+          ref: 75706ff9c974823ff1e1d39bfc3f39b3cc6e0e1b
           path: Build/Previous
       - run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
 
@@ -132,7 +132,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 05490aaeb77ae06a20c2cefe0f1a221511159e83
+          ref: 75706ff9c974823ff1e1d39bfc3f39b3cc6e0e1b
           path: Build/Previous
       - name: Require iOS 26 SDK
         run: |
@@ -173,7 +173,7 @@ jobs:
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
-      - name: Install build 48, upgrade to 49 in place and verify the reopened archive and keychain
+      - name: Install build 49, upgrade to 50 in place and verify the reopened archive and keychain
         if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         timeout-minutes: 25
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade

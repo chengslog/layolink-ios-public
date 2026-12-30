@@ -48,6 +48,8 @@ def export(directory):
     expected.update(f"compact-{page}-dark" for page in ("today","tasks","journal"))
     expected.update({"mixed-review", "settings-amounts", "project-edit", "add-task", "today-evening"})
     expected.update({"route-logbook", "route-today", "route-project", "route-archive"})
+    expected.update({"b50-journal-soft", "b50-company-native", "b50-tasks-soft", "b50-today-native",
+                     "b50-new-task-soft", "b50-project-native", "b50-settings-scroll-soft", "b50-transfer-soft"})
     expected.update(f"sync-{page}-{kind}" for page in ("today","tasks","journal") for kind in ("normal","large"))
     found = set()
 

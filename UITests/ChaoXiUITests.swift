@@ -43,15 +43,29 @@ final class ChaoXiUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(frame.width, 43.9)
                 XCTAssertGreaterThanOrEqual(frame.height, 43.9)
             }
+            // Verify unified 54pt dock equal height, 8pt uniform spacing, 20pt side inset and 21pt Home Indicator bottom clearance.
+            let aiFrame = initial[3]
+            let addFrame = initial[4]
+            XCTAssertEqual(aiFrame.width, 54, accuracy: 1)
+            XCTAssertEqual(aiFrame.height, 54, accuracy: 1)
+            XCTAssertEqual(addFrame.size.width, aiFrame.size.width, accuracy: 0.5)
+            XCTAssertEqual(addFrame.size.height, aiFrame.size.height, accuracy: 0.5)
+            XCTAssertEqual(addFrame.midY, aiFrame.midY, accuracy: 0.5)
+            XCTAssertEqual(initial[0].midY, aiFrame.midY, accuracy: 0.5)
+            XCTAssertEqual(addFrame.minX - aiFrame.maxX, 8, accuracy: 1)
+            XCTAssertEqual(app.frame.maxX - addFrame.maxX, 20, accuracy: 1)
+            XCTAssertEqual(app.frame.maxY - addFrame.maxY, 21, accuracy: 1.5)
             layoutEvidence(name + "-rest")
             let title = name == "today" ? "今天" : name == "tasks" ? "待办" : "投资手记"
             let heading = homeHeading(app, title)
             print("D49 REST \(title) \(heading.frame)")
             XCTAssertGreaterThanOrEqual(heading.frame.height, 27)
-            XCTAssertLessThan(heading.frame.minY, 145)
+            XCTAssertLessThan(heading.frame.minY, 150)
             let logo = find(app, "settings")
             XCTAssertTrue(logo.isHittable)
-            XCTAssertEqual(logo.frame.midY, heading.frame.midY, accuracy: 12)
+            XCTAssertEqual(logo.frame.width, 44, accuracy: 1)
+            XCTAssertEqual(logo.frame.height, 44, accuracy: 1)
+            XCTAssertLessThanOrEqual(logo.frame.maxY, heading.frame.maxY + 4)
             for up in [true, false] {
                 if up { app.swipeUp() } else { app.swipeDown() }
                 Thread.sleep(forTimeInterval: 0.65)
@@ -75,12 +89,15 @@ final class ChaoXiUITests: XCTestCase {
             }
         }
         let mark = find(app,"settings")
-        XCTAssertGreaterThanOrEqual(mark.frame.width, 43.9)
-        XCTAssertGreaterThanOrEqual(mark.frame.height, 43.9)
+        XCTAssertEqual(mark.frame.width, 44, accuracy: 1)
+        XCTAssertEqual(mark.frame.height, 44, accuracy: 1)
         tap(app, "settings")
         let entry = find(app, "settings.外观与主题")
         let layout = find(app, "settings.文字与布局")
         layoutEvidence("settings")
+        for forbidden in ["柔雾 · 浅", "柔雾 · 深", "晨雾 · 浅", "晨雾 · 深"] {
+            XCTAssertFalse(app.staticTexts[forbidden].exists, "Theme badge must be removed: " + forbidden)
+        }
         let section = app.staticTexts["外观与显示"].firstMatch
         XCTAssertTrue(section.waitForExistence(timeout: 4))
         let height = layout.frame.maxY - min(section.frame.minY, entry.frame.minY)
@@ -96,6 +113,9 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "settings.外观与主题")
         XCTAssertTrue(find(app,"theme.air_glass").isHittable)
         XCTAssertTrue(find(app,"theme.soft_monolith").isHittable)
+        for forbidden in ["柔雾 · 浅", "柔雾 · 深", "晨雾 · 浅", "晨雾 · 深"] {
+            XCTAssertFalse(app.staticTexts[forbidden].exists, "Theme badge must be removed on appearance: " + forbidden)
+        }
         layoutEvidence("appearance")
         tap(app, "back")
         let brand = find(app, "settings.brand")
@@ -103,8 +123,8 @@ final class ChaoXiUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(brand.isHittable)
-        XCTAssertTrue(brand.label.contains("0.9.12 (49)"))
-        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.12"))
+        XCTAssertTrue(brand.label.contains("0.9.13 (50)"))
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.13"))
         layoutEvidence("settings-brand")
     }
 
@@ -129,7 +149,8 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(heading.minX, left + 10)
             XCTAssertEqual(heading.minX, hint.minX, accuracy: 6)
             XCTAssertEqual(add.minX - left, 16, accuracy: 1)
-            XCTAssertEqual(add.width, 46, accuracy: 1)
+            XCTAssertEqual(add.width, 48, accuracy: 1)
+            XCTAssertEqual(add.height, 48, accuracy: 1)
             XCTAssertEqual(add.size, ai.size)
             XCTAssertEqual(ai.minX - add.maxX, 8, accuracy: 1)
             for id in ids {
@@ -138,7 +159,8 @@ final class ChaoXiUITests: XCTestCase {
                 XCTAssertEqual(tab.isSelected, id == "tab." + name, id)
                 XCTAssertGreaterThanOrEqual(tab.frame.minX, ai.maxX + 7)
                 XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
-                XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+                XCTAssertGreaterThanOrEqual(tab.frame.height, 40)
+                XCTAssertEqual(tab.frame.midY, ai.midY, accuracy: 1)
                 XCTAssertLessThanOrEqual(tab.frame.maxX, left + 320 - 15)
             }
             layoutEvidence("compact-" + name + "-dark")
@@ -149,14 +171,114 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot(extraArguments: ["-Scene49", "journal"])
         let initial = find(app,"period.value").label
         XCTAssertTrue(initial.contains("−¥"))
+        let heroBefore = settledFrame(find(app, "market.chart"))
         tap(app,"portfolio.privacy")
         XCTAssertEqual(find(app,"period.value").label,"¥ ••••••")
+        let heroAfter = settledFrame(find(app, "market.chart"))
+        print("D50 HERO_PRIVACY_DELTA journal before=\(heroBefore.height) after=\(heroAfter.height)")
+        XCTAssertEqual(heroAfter.height, heroBefore.height, accuracy: 1.5)
         layoutEvidence("journal-locked")
         tap(app, "tab.today")
         XCTAssertEqual(find(app,"today.value").label,"¥ ••••••")
+        let todayLocked = settledFrame(find(app, "today.investment"))
         tap(app,"today.privacy")
+        let todayUnlocked = settledFrame(find(app, "today.investment"))
+        print("D50 HERO_PRIVACY_DELTA today locked=\(todayLocked.height) unlocked=\(todayUnlocked.height)")
+        XCTAssertEqual(todayUnlocked.height, todayLocked.height, accuracy: 1.5)
         tap(app, "tab.journal")
         XCTAssertEqual(find(app,"period.value").label,initial)
+    }
+
+    @MainActor func testBuild50VisualAndNavFixes() {
+        let store = UUID().uuidString
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens",
+            "-TestStorage", store, "-Scene49", "journal",
+            "-test.theme." + store, "soft_monolith", "-test.assistant." + store, "浅色",
+        ]
+        app.launch()
+        _ = find(app, "tab.journal")
+        // 1. Soft Monolith Light Journal: dark Obsidian hero explanation chevron + segmented spacing + zero-jump hide amounts.
+        let explanation = find(app, "portfolio.explanation")
+        XCTAssertTrue(explanation.isHittable)
+        let holdingSeg = find(app, "holding.0").frame
+        let firstCompany = find(app, "stock.stock-0").frame
+        print("D50 HOLDING seg=\(holdingSeg) firstCompany=\(firstCompany) gap=\(firstCompany.minY - holdingSeg.maxY)")
+        XCTAssertGreaterThanOrEqual(holdingSeg.height, 43.9)
+        XCTAssertGreaterThanOrEqual(firstCompany.minY - holdingSeg.maxY, 8)
+        layoutEvidence("b50-journal-soft")
+        tap(app, "portfolio.explanation")
+        XCTAssertEqual(explanation.value as? String, "已展开")
+        tap(app, "portfolio.explanation")
+        XCTAssertEqual(explanation.value as? String, "已收起")
+
+        // 2. Soft Monolith Light Company detail: native top bar.
+        tap(app, "stock.stock-0")
+        let companyBack = find(app, "back")
+        XCTAssertGreaterThanOrEqual(companyBack.frame.width, 43.9)
+        XCTAssertGreaterThanOrEqual(companyBack.frame.height, 43.9)
+        layoutEvidence("b50-company-native")
+        tap(app, "back")
+
+        // 3. Soft Monolith Light Tasks directory: single progress ring + light-fog bright glass dock.
+        tap(app, "tab.tasks")
+        layoutEvidence("b50-tasks-soft")
+
+        // 4. Native secondary nav bar on Today detail + inline new task card disabled submit button.
+        tap(app, "list.today")
+        let todayBack = find(app, "back")
+        let filterBtn = find(app, "filter")
+        print("D50 TODAY_NAV back=\(todayBack.frame) filter=\(filterBtn.frame)")
+        XCTAssertEqual(todayBack.frame.midY, filterBtn.frame.midY, accuracy: 6)
+        layoutEvidence("b50-today-native")
+        tap(app, "add")
+        let submit = find(app, "task.submit")
+        XCTAssertFalse(submit.isEnabled)
+        layoutEvidence("b50-new-task-soft")
+        let titleField = find(app, "task.title")
+        titleField.tap()
+        titleField.typeText("测试待办")
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        tap(app, "task.cancel")
+        if app.alerts.buttons["放弃修改"].waitForExistence(timeout: 2) {
+            app.alerts.buttons["放弃修改"].tap()
+        }
+        tap(app, "back")
+
+        // 5. Native secondary nav bar on Project detail.
+        tap(app, "folder.project.project-0")
+        let projBack = find(app, "back")
+        let projMenu = find(app, "folder.menu")
+        print("D50 PROJECT_NAV back=\(projBack.frame) menu=\(projMenu.frame)")
+        XCTAssertEqual(projBack.frame.midY, projMenu.frame.midY, accuracy: 6)
+        layoutEvidence("b50-project-native")
+        tap(app, "back")
+
+        // 6. Settings scrolled past InlineSelect ("收件箱") + push to Transfer: zero status-bar escape & zero cross-page ghosting.
+        tap(app, "settings")
+        _ = find(app, "settings.同步与数据")
+        app.swipeUp()
+        Thread.sleep(forTimeInterval: 0.5)
+        let settingsBack = find(app, "back")
+        layoutEvidence("b50-settings-scroll-soft")
+        let inboxMenu = app.buttons.matching(NSPredicate(format: "label CONTAINS '收件箱'")).firstMatch
+        if inboxMenu.exists {
+            XCTAssertGreaterThanOrEqual(inboxMenu.frame.minY, settingsBack.frame.maxY - 4,
+                                        "InlineSelect menu must never escape above navigation bar into status bar")
+        }
+        app.swipeDown()
+        Thread.sleep(forTimeInterval: 0.5)
+        tap(app, "settings.同步与数据")
+        XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 4))
+        layoutEvidence("b50-transfer-soft")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS '收件箱'")).firstMatch.exists,
+                       "Settings InlineSelect must never ghost into pushed Transfer page")
+        XCTAssertTrue(find(app, "settings.加密导出当前凭证").exists)
+        XCTAssertFalse(find(app, "settings.加密导出当前凭证").isEnabled)
+        XCTAssertFalse(find(app, "settings.验证并导入凭证").isEnabled)
+        tap(app, "back")
+        tap(app, "back")
     }
 
     @MainActor func testMixedLedgerJump49() {

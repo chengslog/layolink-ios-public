@@ -279,11 +279,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         chartEtfLow: 0x147551, chartEtfHigh: 0xB24D0D,
         chartSelectionBand: 0x5248E8, chartSelectionAlpha: 0.13,
         ringTrack: 0x13151B, ringTrackAlpha: 0.09,
-        dockBgTint: 0x181C24, dockBgAlpha: 0.62, dockBgEffective: 0x6B6E74,
-        dockRim: 0xFFFFFF, dockRimAlpha: 0.56,
-        dockIcon: 0xDCE2EC, dockIconActive: 0xFFFFFF,
-        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.28,
-        starlightAiOrbFg: 0xFFFFFF, starlightAiOrbReduceTransparencyFg: 0x463DD4
+        dockBgTint: 0xFFFFFF, dockBgAlpha: 0.36, dockBgEffective: 0xF5F6F9,
+        dockRim: 0xFFFFFF, dockRimAlpha: 0.94,
+        dockIcon: 0x4A5160, dockIconActive: 0x13151B,
+        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.68,
+        starlightAiOrbFg: 0x463DD4, starlightAiOrbReduceTransparencyFg: 0x463DD4
     )
 
 

@@ -26,7 +26,7 @@ struct PortfolioView: View {
                     .swipePage(canSwipe) { step in
                         withAnimation(reduced ? nil : LayoMotion.tabLens) { app.period = app.period.shifted(step) }
                     }
-                HomeGroup(topInset: 5, bottomInset: 6) { holdings }
+                HomeGroup(topInset: 10, bottomInset: 8) { holdings }
                 HomeGroup { secondary }
             }.accessibilityHidden(searching).accessibilityElement(children: .contain).cxID("investment")
             if searching { searchResults }
@@ -36,15 +36,26 @@ struct PortfolioView: View {
         let rows = book.companies(app.holding)
         let labels = HoldingGroup.allCases.map { "\($0.rawValue) (\(book.companies($0).count))" }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 10) {
                 SwitchBar(titles: labels, index: index, compact: true, key: "holding")
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 240)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 244)
                 Spacer(minLength: 0)
-                IconTap("Search", "搜索公司、记录和文章", size: 18, color: .muted) {
+                Button {
                     searching = true
                     app.activePanel = true
-                }.cxID("stocks.find")
-            }.thinLine().swipePage(canSwipe) { step in
+                } label: {
+                    Mark("Search", 17, .inkSecondary)
+                        .frame(width: 38, height: 38)
+                        .background(Color.surfaceControl, in: Circle())
+                        .overlay { Circle().stroke(Color.hair, lineWidth: 0.5) }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("搜索公司、记录和文章")
+                .cxID("stocks.find")
+            }
+            .padding(.bottom, 14)
+            .swipePage(canSwipe) { step in
                 index.wrappedValue = min(1, max(0, index.wrappedValue + step))
             }
             if rows.isEmpty {
@@ -296,15 +307,6 @@ struct AllRecordsView: View {
         @Bindable var model = app
         let results = app.visibleRecords(app.search, section: app.journalFilter)
         VStack(spacing: 0) {
-            Heading("全部记录") {
-                StatusTag(text: "\(results.count)").monospacedDigit()
-                if !showSearch {
-                    IconTap("Search", "搜索记录", size: 19) {
-                        withAnimation(.easeOut(duration: 0.18)) { showSearch = true }
-                        focus = true
-                    }.cxID("records.find")
-                }
-            }
             if showSearch {
                 HStack(spacing: 8) {
                     SearchBox(placeholder: "搜索记录、文章或标的", text: $model.search).focused($focus)
@@ -313,7 +315,7 @@ struct AllRecordsView: View {
                         withAnimation(.easeOut(duration: 0.18)) { showSearch = false }
                         focus = false
                     }.cx(14, .medium).foregroundStyle(Color.action).hitArea().cxID("records.cancel")
-                }.pageMargins().padding(.bottom, 4)
+                }.pageMargins().padding(.top, 8).padding(.bottom, 4)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             JournalBar(options: kinds, selection: $model.journalFilter, all: true)
@@ -334,7 +336,27 @@ struct AllRecordsView: View {
                     }
                 }
             }.scrollDismissesKeyboard(.interactively)
-        }.contentShape(Rectangle()).swipePage(
+        }
+        .secondaryNavigation("全部记录") {
+            Text("\(results.count)")
+                .cx(12, .semibold, capped: true)
+                .monospacedDigit()
+                .foregroundStyle(Color.inkSecondary)
+                .padding(.horizontal, 4)
+            if !showSearch {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { showSearch = true }
+                    focus = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.ink)
+                }
+                .accessibilityLabel("搜索记录")
+                .cxID("records.find")
+            }
+        }
+        .contentShape(Rectangle()).swipePage(
             app.path.last == .allRecords && app.editor == nil && !app.showMenu && !app.assistantOpen
         ) { step in
             let next = (kinds.firstIndex(of: app.journalFilter) ?? 0) + step

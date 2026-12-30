@@ -231,7 +231,7 @@ struct AssistantDeck: View {
                         .id("turn.start")
                     Color.clear.frame(height:1).id("thread.end")
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.cxID("assistant.thread").defaultScrollAnchor(cards.isEmpty && !app.assistantBusy && app.assistantReply == nil ? .bottom : .top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+            }.cxID("assistant.thread").defaultScrollAnchor(cards.isEmpty && !app.assistantBusy && app.assistantReply == nil ? .bottom : .top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively).softScrollEdge(bottomSoft: false)
             .onAppear {
                 if !thread.isEmpty { proxy.scrollTo(cards.isEmpty && app.assistantReply == nil ? "thread.end" : "turn.start",anchor:cards.isEmpty && app.assistantReply == nil ? .bottom : .top) }
             }
