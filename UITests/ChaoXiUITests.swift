@@ -1293,6 +1293,53 @@ final class ChaoXiUITests: XCTestCase {
         capture("investment-reader-large")
     }
 
+    @MainActor private func checkReaderTitle(_ app: XCUIApplication, title: String, name: String) {
+        let nativeTitle = app.navigationBars.staticTexts[title].firstMatch
+        XCTAssertTrue(nativeTitle.waitForExistence(timeout: 5))
+        let heading = settledFrame(nativeTitle)
+        let back = find(app, "back").frame
+        let counter = find(app, "reader.position").frame
+        print("D50 READER \(name) title=\(heading) back=\(back) page=\(counter)")
+        XCTAssertGreaterThan(heading.width, 50)
+        XCTAssertEqual(heading.midX, app.frame.midX, accuracy: 1)
+        XCTAssertEqual(heading.midY, back.midY, accuracy: 5)
+        XCTAssertGreaterThan(heading.minX, back.maxX)
+        XCTAssertGreaterThan(counter.minY, back.maxY)
+        XCTAssertFalse(app.buttons["settings"].exists)
+    }
+
+    @MainActor func testReaderTitle50() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens", "-TestStorage",
+            UUID().uuidString, "-Scene49", "trade-detail", "-CompactFixture",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM",
+        ]
+        app.launch()
+        _ = find(app, "reader.position")
+        checkReaderTitle(app, title: "交易详情", name: "single-320")
+        XCTAssertEqual(find(app, "reader.position").label, "第 1 篇，共 1 篇")
+        XCTAssertFalse(app.buttons["reader.previous"].exists)
+        XCTAssertFalse(app.buttons["reader.next"].exists)
+        tap(app, "back")
+        tap(app, "stock.stock-0")
+        tap(app, "section.reviews")
+        tap(app, "record.entry:record-0")
+        let next = find(app, "reader.next")
+        let previous = find(app, "reader.previous")
+        checkReaderTitle(app, title: "复盘详情", name: "series-320")
+        XCTAssertGreaterThan(previous.frame.minX, app.navigationBars.staticTexts["复盘详情"].firstMatch.frame.maxX)
+        XCTAssertTrue(next.isHittable)
+        XCTAssertTrue(next.isEnabled)
+        layoutEvidence("b50-reader-series-320")
+        let first = find(app, "reader.position").label
+        tap(app, "reader.next")
+        XCTAssertTrue(previous.isEnabled)
+        XCTAssertNotEqual(find(app, "reader.position").label, first)
+        tap(app, "reader.previous")
+        XCTAssertEqual(find(app, "reader.position").label, first)
+    }
+
     @MainActor func testJournalAndReader() {
         let app = boot()
         tap(app, "tab.journal")
@@ -1307,6 +1354,7 @@ final class ChaoXiUITests: XCTestCase {
         capture("10-reviews")
         tap(app, "record.entry:record-0")
         _ = find(app, "reader.next")
+        checkReaderTitle(app, title: "复盘详情", name: "series")
         capture("11-reader")
         tap(app, "reader.next")
         XCTAssertTrue(find(app, "reader.previous").isEnabled)

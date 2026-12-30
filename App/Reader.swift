@@ -11,12 +11,13 @@ struct ReaderView: View {
     var keys: [String] {
         app.visibleReaderKeys(current: key)
     }
-    var position: Int { keys.firstIndex(of: key) ?? 0 }
     var body: some View {
         if let entry = app.workspace.record(key: key) {
+            let pages = keys
+            let position = pages.firstIndex(of: key) ?? 0
             ZStack {
                 ArticleBody(
-                    row: entry,
+                    row: entry, page: position + 1, pageCount: pages.count,
                     showDelete: {
                         confirm = true
                         app.activePanel = true
@@ -56,27 +57,22 @@ struct ReaderView: View {
                 }
             }.onChange(of: app.closeRequest) { _, _ in if confirm { close() } }
             .secondaryNavigation(entry.section.rawValue + "详情") {
-                Button { turn(-1) } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(position == 0 ? Color.disabledInk : Color.ink)
+                // A page counter between the two actions pushed the system title
+                // off center and hid it at 320pt with larger text.
+                if pages.count > 1 {
+                    Button { turn(-1) } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .disabled(position == 0)
+                    .accessibilityLabel("上一篇")
+                    .cxID("reader.previous")
+                    Button { turn(1) } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .disabled(position + 1 >= pages.count)
+                    .accessibilityLabel("下一篇")
+                    .cxID("reader.next")
                 }
-                .disabled(position == 0)
-                .accessibilityLabel("上一篇")
-                .cxID("reader.previous")
-                Text("\(position+1) / \(keys.count)")
-                    .cx(12.5, .medium, capped: true)
-                    .foregroundStyle(Color.inkSecondary)
-                    .lineLimit(1).monospacedDigit().fixedSize()
-                    .accessibilityLabel("第 \(position+1) 篇，共 \(keys.count) 篇")
-                Button { turn(1) } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(position + 1 >= keys.count ? Color.disabledInk : Color.ink)
-                }
-                .disabled(position + 1 >= keys.count)
-                .accessibilityLabel("下一篇")
-                .cxID("reader.next")
             }
         } else {
             NoRows(title: "这条记录已被移除", icon: "journal").pageMessage
@@ -88,16 +84,20 @@ struct ReaderView: View {
         app.activePanel = false
     }
     private func turn(_ step: Int) {
+        let pages = keys
+        guard let position = pages.firstIndex(of: key) else { return }
         let next = position + step
-        guard keys.indices.contains(next) else { return }
+        guard pages.indices.contains(next) else { return }
         direction = step
-        withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { app.activeRecord = keys[next] }
+        withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { app.activeRecord = pages[next] }
     }
 }
 
 private struct ArticleBody: View {
     @Environment(AppStore.self) var app
     let row: Record
+    let page: Int
+    let pageCount: Int
     var showDelete: () -> Void
     var initial: Int?
     var remember: (String, Int) -> Void
@@ -112,11 +112,16 @@ private struct ArticleBody: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(
-                        [stock?.visibleName, row.section.rawValue, row.displayDate].compactMap { $0 }.joined(
-                            separator: "   ·   ")
-                    )
-                    .cx(12).foregroundStyle(Color.muted).lineLimit(2).frame(minHeight: 19)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text([stock?.visibleName, row.section.rawValue, row.displayDate].compactMap { $0 }.joined(separator: "   ·   "))
+                            .cx(12).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Text("\(page) / \(pageCount)")
+                            .cx(12.5, .medium, capped: true).foregroundStyle(Color.inkSecondary)
+                            .monospacedDigit().fixedSize()
+                            .accessibilityLabel("第 \(page) 篇，共 \(pageCount) 篇")
+                            .cxID("reader.position")
+                    }.frame(minHeight: 19)
                     Text(app.visibleHeadline(row)).cx(19, .bold).lineSpacing(3).padding(.top, 5).frame(minHeight: 32)
                         .textSelection(.enabled)
                     if !masked, let note = row.note?.nonempty, note != row.body?.nonempty {

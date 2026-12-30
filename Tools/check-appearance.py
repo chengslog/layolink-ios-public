@@ -196,6 +196,15 @@ for name,p in colors.items():
         require(name+".obsidianText", p["heroInkPrimary"], 0x2D323E)
         for bg in (hero_track, 0x2D323E):
             require(name+".obsidianStroke."+hex(bg), p["heroInkSecondary"], bg, 3)
+        # AirHeroCard keeps the light canvas but resolves its content in dark mode.
+        assert r".environment(\.colorScheme, isObsidian ? .dark : scheme)" in files["Styles.swift"]
+        runtime = colors["softDark"]
+        runtime_track = composite(runtime["heroInkPrimary"], p["bgHeroEffective"], .08)
+        require(name+".renderedArrow", runtime["heroInkSecondary"], p["bgHeroEffective"])
+        require(name+".renderedText", runtime["heroInkPrimary"], 0x2D323E)
+        require(name+".renderedLabel", runtime["heroInkSecondary"], runtime_track)
+        for bg in (runtime_track, 0x2D323E):
+            require(name+".renderedStroke."+hex(bg), runtime["heroInkSecondary"], bg, 3)
     for bg in ("bgCardEffective", "reduceTransparencyCardBg"):
         surface = name + "." + bg
         ratio = require(surface+".disabledInk", p["disabledRowTitleFg"], p[bg], 4.5)
