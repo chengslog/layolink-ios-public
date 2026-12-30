@@ -118,7 +118,7 @@ struct CompanyView: View {
             && !app.workspace.valuations.contains(where: { $0.stockId == stock.id }) {
             empty = NoRows(title: "尚无指数数据", caption: "通过行情来源或投资工具添加指数观测。", icon: "chart")
         } else { empty = nil }
-        return ResultScroll(empty: empty, tail: 20, top: 12, feather: false) {
+        return ResultScroll(empty: empty, tail: 20, top: 12) {
             LazyVStack(spacing: 12) {
                 if section == .overview {
                     QuoteCard(company: stock)

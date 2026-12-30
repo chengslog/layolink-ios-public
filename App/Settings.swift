@@ -245,7 +245,7 @@ struct SettingsShell<Trailing: View, Content: View>: View {
     }
 
     var body: some View {
-        ResultScroll(empty: empty, tail: 32, feather: false, bottomSoft: false) {
+        ResultScroll(empty: empty, tail: 32, bottomSoft: false) {
             VStack(alignment: .leading, spacing: 15) { content }
         }
         .scrollDismissesKeyboard(.interactively)

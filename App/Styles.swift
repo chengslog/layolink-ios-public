@@ -613,15 +613,6 @@ extension View {
     func thinLine(_ top: Bool = false) -> some View {
         overlay(alignment: top ? .top : .bottom) { Rectangle().fill(Color.hair).frame(height: 0.5) }
     }
-    func scrollTopFeather(_ enabled: Bool = true) -> some View {
-        mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: enabled ? PageSpacing.fade : 0)
-                Color.black
-            }
-        }
-    }
     @ViewBuilder func softScrollEdge(bottomSoft: Bool = true) -> some View {
         #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
@@ -1297,7 +1288,6 @@ struct ResultScroll<Content: View>: View {
     let empty: NoRows?
     let tail: CGFloat
     var top: CGFloat = PageSpacing.detailCard
-    var feather = false
     var bottomSoft = true
     @ViewBuilder var content: () -> Content
 
@@ -1315,8 +1305,9 @@ struct ResultScroll<Content: View>: View {
                 }.padding(.bottom, margin)
             }
             .scrollIndicators(.hidden)
+            // Even a fully opaque SwiftUI mask clips the scroll extension at
+            // the safe-area boundary before the native bar can diffuse it.
             .softScrollEdge(bottomSoft: bottomSoft)
-            .scrollTopFeather(feather)
         }
     }
 }
