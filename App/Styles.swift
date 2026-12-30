@@ -944,7 +944,7 @@ private struct CompactSync: View {
     }
 }
 
-private struct IsolatedToolbarItem<Content: View>: ToolbarContent {
+struct IsolatedToolbarItem<Content: View>: ToolbarContent {
     let placement: ToolbarItemPlacement
     @ViewBuilder let content: () -> Content
 

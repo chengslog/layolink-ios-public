@@ -345,6 +345,9 @@ final class ChaoXiUITests: XCTestCase {
         let index = find(app, "section.index")
         let indexFrame = settledFrame(index)
         XCTAssertEqual(index.label, "指数观察")
+        print("D50 INDEX element=\(index.elementType.rawValue) buttons=\(app.buttons.matching(identifier: "section.index").count)")
+        XCTAssertEqual(index.elementType, .button)
+        XCTAssertEqual(app.buttons.matching(identifier: "section.index").count, 1)
         XCTAssertFalse(index.isSelected)
         XCTAssertTrue(index.isHittable)
         XCTAssertGreaterThanOrEqual(indexFrame.width, 44)
@@ -1820,7 +1823,13 @@ final class ChaoXiUITests: XCTestCase {
                                        "-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"])
         tap(app,"assistant.open")
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout:4))
+        let appeared = keyboard.waitForExistence(timeout: 4)
+        if !appeared {
+            let input = app.descendants(matching: .any).matching(identifier: "assistant.input").firstMatch
+            print("D50 FOCUS_MISSING input=\(input.exists) open=\(app.buttons["assistant.open"].exists) foreground=\(app.state == .runningForeground)")
+            if input.exists { print("D50 FOCUS_FIELD frame=\(input.frame) hittable=\(input.isHittable)") }
+        }
+        XCTAssertTrue(appeared, "The keyboard must appear on the first tap within 4s")
         let composer = find(app, "assistant.input")
         XCTAssertTrue(composer.isHittable)
         let entryFrame = settledFrame(composer)
@@ -2719,22 +2728,41 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "group.cancel")
         tap(app, "tag.tag-0")
         tap(app, "panel.close")
+        let card = find(app, "task.card")
         tap(app, "task.cancel")
-        if app.alerts.buttons["放弃修改"].waitForExistence(timeout: 1) { app.alerts.buttons["放弃修改"].tap() }
-        find(app, "task.todo-0").swipeLeft()
+        let discard = app.alerts.buttons["放弃修改"]
+        if discard.waitForExistence(timeout: 1) {
+            discard.tap()
+            XCTAssertTrue(discard.waitForNonExistence(timeout: 3))
+        }
+        XCTAssertTrue(card.waitForNonExistence(timeout: 3))
+        swipeToSelect(find(app, "task.todo-0"))
         tap(app, "selection.more")
         tap(app, "batch.tags")
         verify("tag.tag-0", "tag.tag-1")
         tap(app, "panel.close")
         tap(app, "selection.done")
     }
+    // Keep both ends of the single stroke on the row's title. The default
+    // XCTest fling can cross the native navigation and checkbox gesture areas.
+    @MainActor private func swipeToSelect(_ row: XCUIElement) {
+        let frame = settledFrame(row)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertGreaterThan(frame.minX + 0.20 * frame.width, 56)
+        XCTAssertGreaterThan(0.60 * frame.width, 104)
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.5))
+        print("D50 SELECT_SWIPE row=\(frame) distance=\(0.60 * frame.width)")
+        start.press(forDuration: 0.04, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.06)
+    }
+
     @MainActor func testDBatchRequiresExplicitTarget() {
         let app = boot()
         tap(app, "tab.tasks")
         tap(app, "folder.project.project-0")
         let row = find(app, "task.todo-0")
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        row.swipeLeft()
+        swipeToSelect(row)
         // The single-task editor also has a Move button. Wait for the bulk toolbar and selection.
         XCTAssertTrue(find(app, "selection.done").isEnabled)
         XCTAssertTrue(app.staticTexts["已选 1"].waitForExistence(timeout: 5))

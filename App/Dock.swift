@@ -53,6 +53,43 @@ private struct ComposerGlass: ViewModifier {
     }
 }
 
+// A SwiftUI task can run while the new navigation stack is still mounting.
+// Deliver one request per presentation, after UIKit has attached the composer
+// to the key window. Returning from a picker must not steal focus again.
+private struct ComposerPresentation: UIViewControllerRepresentable {
+    let onReady: () -> Void
+
+    final class Controller: UIViewController {
+        var onReady: (() -> Void)?
+        private var delivered = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.delivered, self.viewIfLoaded?.window?.isKeyWindow == true else { return }
+                self.delivered = true
+                self.onReady?()
+                self.onReady = nil
+            }
+        }
+
+        func prepare(_ action: @escaping () -> Void) {
+            if !delivered { onReady = action }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.view.backgroundColor = .clear
+        controller.prepare(onReady)
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.prepare(onReady)
+    }
+}
+
 struct ActionDock: View {
     @Environment(AppStore.self) var app
     let voice: VoiceInput
@@ -209,11 +246,6 @@ struct ActionDock: View {
                 showHistory = false
                 include = false
                 voiceReport = ""
-            }
-        }
-        .onChange(of: typing) { _, active in
-            if !active {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
         }
         .onChange(of: recording) { _, active in
@@ -589,14 +621,15 @@ struct ActionDock: View {
                     .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
                     .disabled(recording).opacity(recording ? 0 : 1)
                     .accessibilityLabel("告诉叠应").cxID("assistant.input")
-                    // Request initial focus from the mounted field inside NavigationStack.
-                    // The dock button can fire before this focus binding is in the hierarchy.
-                    .task { @MainActor in
-                        await Task.yield()
-                        guard !Task.isCancelled, typingNow, !typing, app.studio.cards.isEmpty,
-                              !continuous, !recording, !finishing, !app.assistantBusy,
-                              !showHistory, !attachments, !importing, scene == .active else { return }
-                        typing = true
+                    .background {
+                        ComposerPresentation {
+                            guard typingNow, !typing, app.studio.cards.isEmpty,
+                                  !continuous, !recording, !finishing, !app.assistantBusy,
+                                  !showHistory, !attachments, !importing, scene == .active else { return }
+                            typing = true
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {

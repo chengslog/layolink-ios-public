@@ -62,44 +62,50 @@ extension JournalSection {
         }
     }
 }
-// ToolbarItem can flatten a SwiftUI text button into a bar item and drop
-// its selected trait. Keep the action and its state on the same native button.
+// Keep the accessibility element on the control, separate from the navigation
+// bar's host. A shared toolbar group compresses custom views to its 36pt inset
+// and can report the host's traits instead of the selected button's traits.
 private struct IndexObservationButton: UIViewRepresentable {
     @Binding var selection: JournalSection
     @Environment(\.accessibilityReduceMotion) private var reduced
     let compact: Bool
 
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
+    final class Container: UIView {
+        let button = UIButton(type: .custom)
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            button.frame = bounds
+        }
+    }
+
+    func makeUIView(context: Context) -> Container {
+        let view = Container()
+        let button = view.button
         button.accessibilityIdentifier = "section.index"
         button.accessibilityLabel = JournalSection.index.rawValue
         button.isAccessibilityElement = true
-        return button
+        view.isAccessibilityElement = false
+        view.addSubview(button)
+        view.accessibilityElements = [button]
+        return view
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        CGSize(width: compact ? ToolbarMetrics.diameter : 68, height: ToolbarMetrics.diameter)
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
+    func updateUIView(_ view: Container, context: Context) {
+        let button = view.button
         let observing = selection == .index
-        // An identifier replaces the previous action when the binding or motion preference changes.
         button.addAction(UIAction(identifier: UIAction.Identifier("section.index")) { _ in
             withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) {
-                selection = observing ? .overview : .index
+                selection = selection == .index ? .overview : .index
             }
         }, for: .primaryActionTriggered)
+        button.setTitle(compact ? "指数" : JournalSection.index.rawValue, for: .normal)
+        button.setTitleColor(UIColor(Color.ink), for: .normal)
+        button.setTitleColor(UIColor(Color.action), for: .selected)
+        let font = UIFont.systemFont(ofSize: 14, weight: observing ? .bold : .semibold)
+        button.titleLabel?.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: font, maximumPointSize: 16)
         button.isSelected = observing
         button.accessibilityTraits = observing ? [.button, .selected] : [.button]
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = .zero
-        config.baseForegroundColor = UIColor(observing ? Color.action : Color.ink)
-        let font = UIFont.systemFont(ofSize: 14, weight: observing ? .bold : .semibold)
-        let scaled = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: font, maximumPointSize: 16)
-        var title = AttributedString(compact ? "指数" : JournalSection.index.rawValue)
-        title.font = scaled
-        config.attributedTitle = title
-        button.configuration = config
     }
 }
 
@@ -132,10 +138,15 @@ struct CompanyView: View {
             .onChange(of: stock.isETF) { _, isETF in
                 if !isETF && app.journalSection == .index { app.journalSection = .overview }
             }
-            .secondaryNavigation(stock.name) {
-                if stock.isETF {
-                    let narrow = pageMargin < PageSpacing.standardMargin
-                    IndexObservationButton(selection: $model.journalSection, compact: narrow)
+            .secondaryNavigation(stock.name)
+            .toolbar {
+                if stock.isETF && app.editor == nil && !app.assistantOpen {
+                    IsolatedToolbarItem(placement: .topBarTrailing) {
+                        let narrow = pageMargin < PageSpacing.standardMargin
+                        IndexObservationButton(selection: $model.journalSection, compact: narrow)
+                            .frame(width: narrow ? ToolbarMetrics.diameter : 80, height: ToolbarMetrics.diameter)
+                            .toolbarGlass(in: Capsule())
+                    }
                 }
             }
             .accessibilityElement(children: .contain).cxID("company." + stockID)
