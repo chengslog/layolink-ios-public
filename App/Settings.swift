@@ -329,7 +329,7 @@ struct SettingRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             if !icon.isEmpty {
-                Mark(icon, 18, !enabled ? .disabledInk : destructive ? .danger : tint)
+                Mark(icon, 18, !enabled ? .disabledIcon : destructive ? .danger : tint)
                     .frame(width: 22, height: 22)
             }
             let layout = dynamicSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
@@ -381,6 +381,17 @@ struct PrefToggle: View {
     }
 }
 
+// SettingRow supplies the three disabled colors. A second opacity treatment
+// on the whole label would reduce the contrast of both lines and the icon.
+private struct SettingLinkStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.background(
+            configuration.isPressed ? Color.surfaceTint : Color.clear,
+            in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+        )
+    }
+}
+
 struct SettingLink<Trailing: View>: View {
     @Environment(\.isEnabled) private var enabled
     let icon: String, tint: Color, title: String, hint: String
@@ -423,6 +434,7 @@ struct SettingLink<Trailing: View>: View {
                 }
             }
         }
+        .buttonStyle(SettingLinkStyle())
         .accessibilityLabel(title)
         .accessibilityValue(value)
         .accessibilityHint(hint)
@@ -853,6 +865,7 @@ struct PreferenceView: View {
                         }
                     }
                 }
+                .buttonStyle(SettingLinkStyle())
                 .disabled(updates.checking)
                 .accessibilityLabel("检查更新")
                 .accessibilityValue(updates.summary)

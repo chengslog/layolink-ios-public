@@ -146,12 +146,11 @@ extension TaskPage {
                 .hitArea().cxID("task.cancel")
             Button { closeTaskCard() } label: {
                 Text("完成").cx(14, .semibold, capped: true)
-                    .foregroundStyle(canSubmit ? Color.btnStrongFg : Color.btnStrongDisabledFg)
                     .padding(.horizontal, 14)
                     .frame(minWidth: 56, minHeight: 34)
-                    .background(canSubmit ? Color.btnStrongBg : Color.btnStrongDisabledBg, in: Capsule())
-                    .chromeIdentity("fabOrb").hitArea(56)
             }
+            .buttonStyle(CapsuleActionStyle())
+            .chromeIdentity("fabOrb")
             .disabled(!canSubmit)
             .frame(maxWidth: .infinity, alignment: .trailing).cxID("task.submit")
         }.padding(.horizontal, 10).frame(height: TaskCardLayout.toolbar)

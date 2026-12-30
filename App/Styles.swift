@@ -88,6 +88,7 @@ extension Color {
     static var placeholderInk: Color { adaptive(palette.inkPlaceholder, dark: darkPalette.inkPlaceholder) }
     static var disabledInk: Color { adaptive(palette.disabledRowTitleFg, dark: darkPalette.disabledRowTitleFg) }
     static var disabledHint: Color { adaptive(palette.disabledRowSubtitleFg, dark: darkPalette.disabledRowSubtitleFg) }
+    static var disabledIcon: Color { adaptive(palette.disabledRowIconFg, dark: darkPalette.disabledRowIconFg) }
     static var fog: Color { muted }
     static var faint: Color { muted }
     static var sectionHeader: Color { muted }
@@ -1190,6 +1191,7 @@ struct SwitchBar: View {
     @Binding var index: Int
     var compact = false
     var key = "segment"
+    var identifierKeys: [String] = []
     var body: some View {
         HStack(spacing: 2) {
             ForEach(titles.indices, id: \.self) { i in
@@ -1213,7 +1215,7 @@ struct SwitchBar: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(titles[i])
-                .cxID(key + "." + String(i))
+                .cxID(key + "." + (identifierKeys.indices.contains(i) ? identifierKeys[i] : String(i)))
                 .accessibilityAddTraits(index == i ? .isSelected : [])
             }
         }
@@ -1295,6 +1297,7 @@ struct ResultScroll<Content: View>: View {
     @Environment(\.cxScrollTail) private var minimum
     let empty: NoRows?
     let tail: CGFloat
+    var top: CGFloat = PageSpacing.detailCard
     var feather = false
     var bottomSoft = true
     @ViewBuilder var content: () -> Content
@@ -1306,7 +1309,7 @@ struct ResultScroll<Content: View>: View {
                 : AnyLayout(EmptyListLayout(available: max(0, proxy.size.height - margin)))
             ScrollView {
                 layout {
-                    content().pageMargins().padding(.top, empty == nil ? PageSpacing.detailCard : 0)
+                    content().pageMargins().padding(.top, empty == nil ? top : 0)
                     if let empty {
                         empty.pageMessage.padding(.horizontal, 28)
                     }

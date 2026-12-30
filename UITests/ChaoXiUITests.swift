@@ -279,6 +279,72 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(hidden.height, revealed.height, accuracy: 1)
     }
 
+    @MainActor func testCompanyActions50() {
+        let store = UUID().uuidString
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens",
+            "-TestStorage", store, "-Scene49", "journal",
+            "-test.theme." + store, "soft_monolith", "-test.assistant." + store, "浅色",
+        ]
+        app.launch()
+        _ = find(app, "tab.journal")
+        tap(app, "stock.stock-2")
+        let overview = settledFrame(find(app, "section.overview"))
+        let quote = find(app, "company.quote").frame
+        XCTAssertEqual(quote.minY - overview.maxY, 12, accuracy: 0.5)
+        var previous = CGRect.null
+        for section in ["overview", "trades", "reviews", "ideas", "articles"] {
+            let item = find(app, "section." + section)
+            let frame = item.frame
+            XCTAssertTrue(item.isHittable)
+            XCTAssertEqual(frame.width, overview.width, accuracy: 0.5)
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+            XCTAssertEqual(frame.height, 44, accuracy: 0.5)
+            XCTAssertEqual(frame.midY, overview.midY, accuracy: 0.5)
+            if !previous.isNull { XCTAssertGreaterThanOrEqual(frame.minX, previous.maxX) }
+            previous = frame
+        }
+        let index = find(app, "section.index")
+        let indexFrame = index.frame
+        print("D50 ETF segment=\(overview) quote=\(quote) toolbar=\(indexFrame)")
+        XCTAssertLessThanOrEqual(indexFrame.maxY, overview.minY)
+        XCTAssertEqual(indexFrame.midY, find(app, "back").frame.midY, accuracy: 6)
+        tap(app, "section.index")
+        _ = find(app, "index.trend")
+        XCTAssertTrue(index.isSelected)
+        layoutEvidence("b50-etf-index")
+        tap(app, "section.overview")
+        _ = find(app, "company.quote")
+        XCTAssertTrue(find(app, "section.overview").isSelected)
+        tap(app, "back")
+        _ = find(app, "stock.stock-2")
+
+        tap(app, "add")
+        let cancel = find(app, "editor.cancel")
+        let formButton = settledFrame(cancel)
+        let save = find(app, "editor.save").frame
+        XCTAssertEqual(formButton.midY, save.midY, accuracy: 0.5)
+        XCTAssertEqual(save.height, 44, accuracy: 0.5)
+        layoutEvidence("b50-company-form")
+        tap(app, "editor.cancel")
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 4))
+
+        tap(app, "settings")
+        tap(app, "settings.行情与显示")
+        let close = find(app, "panel.close")
+        let quoteButton = settledFrame(close)
+        print("D50 PANELS company=\(formButton) save=\(save) quotes=\(quoteButton)")
+        for button in [formButton, quoteButton] {
+            XCTAssertEqual(button.width, 44, accuracy: 0.5)
+            XCTAssertEqual(button.height, 44, accuracy: 0.5)
+        }
+        layoutEvidence("b50-quote-close")
+        tap(app, "panel.close")
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(find(app, "settings.行情与显示").isHittable)
+    }
+
     @MainActor func testBuild50VisualAndNavFixes() {
         let store = UUID().uuidString
         let app = XCUIApplication()
@@ -334,10 +400,15 @@ final class ChaoXiUITests: XCTestCase {
         layoutEvidence("b50-new-task-soft")
         let titleField = find(app, "task.title")
         let notesField = find(app, "task.notes")
+        print("D50 FORM disabled=\(submit.frame) title=\(titleField.frame) notes=\(notesField.frame)")
         XCTAssertEqual(titleField.frame.minX, notesField.frame.minX, accuracy: 1)
         titleField.tap()
         titleField.typeText("测试待办")
         XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        let enabledFrame = settledFrame(submit)
+        print("D50 FORM enabled=\(enabledFrame)")
+        XCTAssertGreaterThanOrEqual(enabledFrame.height, 43.9)
+        layoutEvidence("b50-new-task-enabled")
         tap(app, "task.cancel")
         if app.alerts.buttons["放弃修改"].waitForExistence(timeout: 2) {
             app.alerts.buttons["放弃修改"].tap()
@@ -399,6 +470,8 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertGreaterThan(find(app, "settings.加密导出当前凭证").frame.minY, transferBack.frame.maxY)
         XCTAssertLessThanOrEqual(disabled.frame.maxY, app.frame.maxY - 40)
         XCTAssertFalse(inboxMenu.exists)
+        let exportButton = find(app, "settings.加密导出当前凭证")
+        print("D50 DISABLED export=\(exportButton.frame) verify=\(disabled.frame)")
         layoutEvidence("b50-transfer-disabled")
         tap(app, "back")
         tap(app, "back")

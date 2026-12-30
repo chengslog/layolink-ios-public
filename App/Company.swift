@@ -5,40 +5,45 @@ struct JournalBar: View {
     @Binding var selection: JournalSection
     var all = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private func title(_ kind: JournalSection) -> String {
+        kind == .overview && all ? "全部" : kind.rawValue
+    }
+
     var body: some View {
+        // The ETF chart is a toolbar action. Keep it in the page swipe order,
+        // without squeezing six segments onto a narrow screen.
+        let sections = options.filter { $0 != .index }
+        let selected = Binding<Int>(
+            get: { sections.firstIndex(of: selection) ?? -1 },
+            set: { if sections.indices.contains($0) { selection = sections[$0] } })
         Group {
             if typeSize.isAccessibilitySize {
                 let columns = typeSize >= .accessibility3 ? 2 : 3
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4), count: columns), spacing: 2) {
-                    ForEach(options) { kind in tab(kind) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 4), count: columns), spacing: 4) {
+                    ForEach(sections) { kind in
+                        let on = selection == kind
+                        Button {
+                            withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) { selection = kind }
+                        } label: {
+                            Text(title(kind))
+                                .cx(14, on ? .semibold : .medium)
+                                .foregroundStyle(on ? Color.ink : Color.muted)
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                                .padding(.vertical, 6)
+                                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                                .background(on ? Color.selectedSurface : Color.surfaceControl, in: Capsule())
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(on ? .isSelected : []).cxID("section." + kind.key)
+                    }
                 }
             } else {
-                HStack(spacing: 0) {
-                    ForEach(options) { kind in tab(kind) }
-                }.frame(minHeight: 47)
+                SwitchBar(titles: sections.map(title), index: selected, compact: true,
+                          key: "section", identifierKeys: sections.map(\.key))
             }
-        }.padding(.horizontal, 13)
-    }
-
-    private func tab(_ kind: JournalSection) -> some View {
-        let on = selection == kind
-        let title = kind == .overview && all ? "全部" : kind.rawValue
-        return Button {
-            withAnimation(.easeOut(duration: 0.17)) { selection = kind }
-        } label: {
-            Text(title)
-                .cx(14, on ? .bold : .medium)
-                .foregroundStyle(on ? Color.sky : Color.muted)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.76)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 8)
-                .frame(minWidth: kind == .index ? 64 : 44, maxWidth: .infinity, minHeight: 46)
-                .contentShape(Rectangle())
-                .overlay(alignment: .bottom) {
-                    if on { Capsule().fill(Color.sky).frame(width: 18, height: 2.5).padding(.bottom, 5) }
-                }
-        }
-        .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : []).cxID("section." + kind.key)
+        }.pageMargins()
     }
 }
 extension JournalSection {
@@ -55,6 +60,7 @@ extension JournalSection {
 }
 struct CompanyView: View {
     @Environment(AppStore.self) var app
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var stockID: String
     var current: Bool { app.path.last == .company(stockID) }
     var canTurn: Bool { current && app.editor == nil && !app.activePanel && !app.assistantOpen && !app.showMenu }
@@ -73,12 +79,29 @@ struct CompanyView: View {
                 guard let index = options.firstIndex(of: app.journalSection),
                     options.indices.contains(index + delta)
                 else { return }
-                withAnimation(.easeOut(duration: 0.18)) { app.journalSection = options[index + delta] }
+                withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) {
+                    app.journalSection = options[index + delta]
+                }
             }
             .onChange(of: stock.isETF) { _, isETF in
                 if !isETF && app.journalSection == .index { app.journalSection = .overview }
             }
-            .secondaryNavigation(stock.name)
+            .secondaryNavigation(stock.name) {
+                if stock.isETF {
+                    let observing = app.journalSection == .index
+                    Button {
+                        withAnimation(reduced ? LayoMotion.reducedFade : LayoMotion.tabLens) {
+                            app.journalSection = observing ? .overview : .index
+                        }
+                    } label: {
+                        Text(JournalSection.index.rawValue)
+                            .cx(14, .semibold, capped: true).lineLimit(1).minimumScaleFactor(0.76)
+                            .foregroundStyle(observing ? Color.action : Color.ink)
+                    }
+                    .accessibilityAddTraits(observing ? .isSelected : [])
+                    .cxID("section.index")
+                }
+            }
             .accessibilityElement(children: .contain).cxID("company." + stockID)
         }
     }
@@ -95,7 +118,7 @@ struct CompanyView: View {
             && !app.workspace.valuations.contains(where: { $0.stockId == stock.id }) {
             empty = NoRows(title: "尚无指数数据", caption: "通过行情来源或投资工具添加指数观测。", icon: "chart")
         } else { empty = nil }
-        return ResultScroll(empty: empty, tail: 20, feather: false) {
+        return ResultScroll(empty: empty, tail: 20, top: 12, feather: false) {
             LazyVStack(spacing: 12) {
                 if section == .overview {
                     QuoteCard(company: stock)

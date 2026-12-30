@@ -337,7 +337,7 @@ struct AllRecordsView: View {
                     app.journalFilter = .overview
                     showSearch = false
                 } : nil) : nil
-            ResultScroll(empty: empty, tail: 14) {
+            ResultScroll(empty: empty, tail: 14, top: 12) {
                 LazyVStack(spacing: 12) {
                     ForEach(results, id: \.key) { entry in
                         RecordCard(row: entry, includeStock: true) { app.presentRecord(entry, among: results, query: app.search) }

@@ -82,6 +82,7 @@ def export(directory):
                      "b50-transfer-disabled", "b50-service-authorized-320"})
     expected.update({"b50-journal-locked-320", "b50-today-locked-320",
                      "b50-project-before", "b50-project-expanded", "b50-project-restored"})
+    expected.update({"b50-etf-index", "b50-company-form", "b50-quote-close", "b50-new-task-enabled"})
     expected.update(f"sync-{page}-{kind}" for page in ("today","tasks","journal") for kind in ("normal","large"))
     found = set()
 

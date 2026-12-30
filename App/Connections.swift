@@ -429,7 +429,6 @@ struct QuoteEditor: View {
     @State private var pending: PriceFeed?
     @State private var confirmRemoval: MarketChanges?
     @State private var cancelDraft = false
-    @Environment(\.cxReduceTransparency) private var opaque
     private var dirty: Bool {
         let initialPublic = !app.isPreview && (!app.prefs.hasPriceService || app.prefs.publicPrices == true)
         return usePublic != initialPublic || endpoint != app.prefs.quotesEndpoint || !token.isEmpty
@@ -480,20 +479,9 @@ struct QuoteEditor: View {
                             .accessibilityAddTraits(.isHeader)
 
                         HStack {
-                            Button {
+                            PanelDismissButton(back: pending != nil) {
                                 if pending == nil { cancel() } else { backToSource() }
-                            } label: {
-                                Text(pending == nil ? "取消" : "返回")
-                                    .cx(13.5, .medium)
-                                    .foregroundStyle(Color.action)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 32)
-                                    .background(opaque ? Color.surfaceCardSolid : Color.glassPillFill, in: Capsule())
-                                    .overlay { Capsule().stroke(Color.hair, lineWidth: 0.5) }
-                                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                                    .contentShape(Rectangle())
                             }
-                            .cxID("panel.close")
                             Spacer()
                         }
                         .padding(.horizontal, 14)

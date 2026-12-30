@@ -120,6 +120,7 @@ def require(name, fg, bg, minimum=4.5):
     ratio = (b + .05) / (a + .05)
     assert ratio >= minimum, (name, hex(fg), hex(bg), ratio, minimum)
     results.setdefault(minimum,[]).append((ratio,name))
+    return ratio
 
 for name,p in colors.items():
     card = p["bgCardEffective"]
@@ -156,6 +157,16 @@ def composite(fg, bg, alpha):
 
 assert "let lensFill: Color = reduceTransparency ? .surfaceTint : .dockActiveHalo" in files["Dock.swift"]
 assert "smoked" not in files["Dock.swift"] and "smoked" not in files["Styles.swift"]
+for role, token in (("disabledInk", "disabledRowTitleFg"), ("disabledHint", "disabledRowSubtitleFg"),
+                    ("disabledIcon", "disabledRowIconFg")):
+    assert f"static var {role}: Color {{ adaptive(palette.{token}, dark: darkPalette.{token}) }}" in files["Styles.swift"]
+    assert re.search(r"!enabled \? (?:Color)?\." + role + r"\b", files["Settings.swift"])
+assert "if showChevron && !destructive && enabled" in files["Settings.swift"]
+assert ".buttonStyle(SettingLinkStyle())" in files["Settings.swift"]
+submit = files["TaskCard.swift"].split("private func editHeader()", 1)[1].split('cxID("task.submit")', 1)[0]
+assert ".buttonStyle(CapsuleActionStyle())" in submit and ".disabled(!canSubmit)" in submit
+assert "let foreground: Color = !enabled ? .btnStrongDisabledFg" in files["Styles.swift"]
+assert "let fill: Color = !enabled ? .btnStrongDisabledBg" in files["Styles.swift"]
 assert "Color.white" not in files["TaskPage.swift"] and 'Mark("check", 15, .white)' not in files["TaskActions.swift"]
 baseline = {gate: len(pairs) for gate, pairs in results.items()}
 for name,p in colors.items():
@@ -171,9 +182,12 @@ for name,p in colors.items():
     require(name+".dockActiveLabel",p["dockIconActive"],lens)
     require(name+".opaqueLens",p["accentSignal"],p["accentSoftBg"])
     require(name+".opaqueInput",p["borderInput"],p["reduceTransparencyCardBg"],3)
-    require(name+".disabledInk", p["disabledRowTitleFg"], p["bgCardEffective"], 4.5)
-    require(name+".disabledHint", p["disabledRowSubtitleFg"], p["bgCardEffective"], 3.8)
-    require(name+".disabledIcon", p["disabledRowIconFg"], p["bgCardEffective"], 3.0)
+    for bg in ("bgCardEffective", "reduceTransparencyCardBg"):
+        surface = name + "." + bg
+        ratio = require(surface+".disabledInk", p["disabledRowTitleFg"], p[bg], 4.5)
+        assert ratio <= 5.2, (surface, "disabled title is too close to normal text", ratio)
+        require(surface+".disabledHint", p["disabledRowSubtitleFg"], p[bg], 3.8)
+        require(surface+".disabledIcon", p["disabledRowIconFg"], p[bg], 3.0)
     require(name+".heroMuted", p["heroInkMuted"], p["bgHeroEffective"], 4.5)
     require(name+".heroIcon", p["heroInkIcon"], p["bgHeroEffective"], 4.5)
     subtle = composite(p["bgSubtle"],p["bgCanvas"],p["bgSubtleAlpha"])

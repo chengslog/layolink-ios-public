@@ -22,6 +22,25 @@ extension View {
             .background(Color.surfaceTint.opacity(0.75), in: Capsule())
     }
 }
+/// Native-size controls for floating forms that do not have a navigation bar.
+struct PanelDismissButton: View {
+    var back = false
+    var label = "取消"
+    var id = "panel.close"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: back ? "chevron.backward" : "xmark")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.ink)
+                .circleButton()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(back ? "返回" : label)
+        .cxID(id)
+    }
+}
 struct PanelButton: View {
     var text: String
     var primary: Bool
@@ -162,9 +181,7 @@ struct Floating<Contents: View, Footer: View>: View {
                                 .isHeader)
                             if let sub { Text(sub).cx(12).foregroundStyle(Color.muted).lineLimit(1) }
                         }.flexStart()
-                        Button(action: dismiss) {
-                            Mark("X", 16, .inkSecondary).circleButton()
-                        }.accessibilityLabel("收起").cxID("panel.close")
+                        PanelDismissButton(label: "收起", action: dismiss)
                     }.padding(.leading, calendar ? 12 : 7).padding(.trailing, calendar ? 4 : -4).frame(minHeight: sub == nil ? 48 : 64)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {

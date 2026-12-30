@@ -38,14 +38,16 @@ struct TopForm<Fields: View>: View {
                 }.accessibilityHidden(true)
                 VStack(spacing: 0) {
                     HStack(spacing: 5) {
-                        if let cancel {
-                            Button("取消") {
-                                if changed { discarding = true } else { cancel() }
-                            }.cx(14).foregroundStyle(Color.action).hitArea(58).cxID("editor.cancel")
-                        } else {
-                            Button("返回", action: dismiss).cx(14).foregroundStyle(Color.action).hitArea(58)
-                                .cxID("editor.back")
+                        Group {
+                            if let cancel {
+                                PanelDismissButton(id: "editor.cancel") {
+                                    if changed { discarding = true } else { cancel() }
+                                }
+                            } else {
+                                PanelDismissButton(back: true, id: "editor.back", action: dismiss)
+                            }
                         }
+                        .frame(minWidth: 59, alignment: .leading)
                         Spacer(minLength: 0)
                         Text(title).cx(17, .bold).lineLimit(1).minimumScaleFactor(0.69).accessibilityAddTraits(
                             .isHeader)
