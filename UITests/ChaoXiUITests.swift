@@ -608,6 +608,8 @@ final class ChaoXiUITests: XCTestCase {
                 app.swipeUp()
             }
             print("D49 \(toggle.frame) \(submit.frame) \(cancel.frame)")
+            XCTAssertEqual(app.state, .runningForeground)
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "Reviewing an existing draft must not focus the composer")
             layoutEvidence(narrow ? "ledger-320" : "ledger")
             XCTAssertTrue(toggle.isHittable)
             XCTAssertLessThanOrEqual(toggle.frame.maxY, submit.frame.minY + 2)
@@ -619,6 +621,7 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.9)
             toggle.tap()
             XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
             layoutEvidence(narrow ? "ledger-320-reviewed" : "ledger-reviewed")
             app.terminate()
         }
@@ -1889,6 +1892,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"back")
         tap(app,"back")
         tap(app,"assistant.open")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "A new presentation must focus again in dark mode")
         let input = find(app,"assistant.input")
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))

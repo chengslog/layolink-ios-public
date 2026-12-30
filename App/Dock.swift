@@ -53,43 +53,6 @@ private struct ComposerGlass: ViewModifier {
     }
 }
 
-// A SwiftUI task can run while the new navigation stack is still mounting.
-// Deliver one request per presentation, after UIKit has attached the composer
-// to the key window. Returning from a picker must not steal focus again.
-private struct ComposerPresentation: UIViewControllerRepresentable {
-    let onReady: () -> Void
-
-    final class Controller: UIViewController {
-        var onReady: (() -> Void)?
-        private var delivered = false
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.delivered, self.viewIfLoaded?.window?.isKeyWindow == true else { return }
-                self.delivered = true
-                self.onReady?()
-                self.onReady = nil
-            }
-        }
-
-        func prepare(_ action: @escaping () -> Void) {
-            if !delivered { onReady = action }
-        }
-    }
-
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller()
-        controller.view.backgroundColor = .clear
-        controller.prepare(onReady)
-        return controller
-    }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.prepare(onReady)
-    }
-}
-
 struct ActionDock: View {
     @Environment(AppStore.self) var app
     let voice: VoiceInput
@@ -608,6 +571,12 @@ struct ActionDock: View {
                 .frame(width:44,height:44).contentShape(Rectangle())
         }.accessibilityLabel(label)
     }
+    private var shouldFocusComposer: Bool {
+        app.assistantOpen && typingNow && !typing && app.studio.cards.isEmpty
+            && !continuous && !recording && !finishing && !app.assistantBusy
+            && !showHistory && !attachments && !importing && scene == .active
+    }
+
     private var assistantEntry: some View {
         HStack(spacing:0) {
             if recording { control("xmark","取消本次听写") { abandonResult(); typing = true }.cxID("speech.cancel") }
@@ -621,15 +590,15 @@ struct ActionDock: View {
                     .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
                     .disabled(recording).opacity(recording ? 0 : 1)
                     .accessibilityLabel("告诉叠应").cxID("assistant.input")
-                    .background {
-                        ComposerPresentation {
-                            guard typingNow, !typing, app.studio.cards.isEmpty,
-                                  !continuous, !recording, !finishing, !app.assistantBusy,
-                                  !showHistory, !attachments, !importing, scene == .active else { return }
-                            typing = true
-                        }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    .task { @MainActor in
+                        // Keep draft reviews keyboard-free. For text entry, wait out the
+                        // dock morph (or reduced fade) before handing focus to the field.
+                        guard shouldFocusComposer else { return }
+                        let session = app.studioGeneration
+                        do { try await Task.sleep(for: .milliseconds(reduceMotion ? 160 : 380)) }
+                        catch { return }
+                        guard !Task.isCancelled, app.studioGeneration == session, shouldFocusComposer else { return }
+                        typing = true
                     }
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
