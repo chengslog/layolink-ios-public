@@ -1687,33 +1687,40 @@ extension Checker {
             }
         }
         let phone = CGSize(width: 430, height: 751)
-        let heading = PageSpacing.HomeHeading(viewport: phone, largeText: false)
+        let heading = PageSpacing.HomeHeading(viewport: phone)
+        let diameter = ToolbarMetrics.diameter
+        let markHeight = ToolbarMetrics.brandHeight
+        let markWidth = markHeight * 671 / 744
+        try check(diameter == 44 && markHeight == 22 && abs(markWidth - 19.84) < 0.01,
+                  "settings and sheet toolbar controls use the same 44pt circle and an uncropped 22pt original mark")
+        try check((diameter - markHeight) / 2 == 11 && (diameter - markWidth) / 2 >= 11
+                  && markHeight * 1.25 <= diameter, "official mark, quiet zone and glass fit in both axes")
         let titleTop = 59 + heading.topInset
         let cardTop = titleTop + heading.minimumHeight + PageSpacing.HomeHeading.separation
-        try check(titleTop == 73 && heading.markHeight == 32 && heading.titleSize == 30,
-                  "15 Pro Max standalone heading and full size brand mark")
+        try check(titleTop == 73 && heading.minimumHeight >= diameter && heading.titleSize == 30,
+                  "15 Pro Max fallback heading accommodates the standard toolbar button")
         try check(cardTop == 141 && PageSpacing.HomeHeading.separation == 14
                   && cardTop + PageSpacing.HomeHeading.contentInset == 157 && PageSpacing.HomeHeading.corner == 20,
                   "independent heading preserves the first card's content origin")
-        let compactHeader = PageSpacing.HomeHeading(viewport: CGSize(width: 320, height: 475), largeText: false)
+        let compactHeader = PageSpacing.HomeHeading(viewport: CGSize(width: 320, height: 475))
         try check(compactHeader.topInset + compactHeader.minimumHeight + PageSpacing.HomeHeading.separation == 72
-                  && compactHeader.markHeight == 28 && compactHeader.titleSize == 28,
+                  && compactHeader.minimumHeight >= diameter && compactHeader.titleSize == 28,
                   "compact heading preserves usable text space")
         for width in [CGFloat(320), 360, 375, 390, 430] {
             for large in [false, true] {
-                let header = PageSpacing.HomeHeading(viewport: CGSize(width: width, height: 700), largeText: large)
+                let header = PageSpacing.HomeHeading(viewport: CGSize(width: width, height: 700))
                 let edge = PageSpacing.sideMargin(width: width)
                 try check(edge == (width >= 430 ? 20 : width >= 390 ? 18 : width > 360 ? 16 : 12)
                           && width - 2 * (edge + PageSpacing.homeInset) >= 264,
                           "heading aligns to the outer edge of the card without squeezing the inner text")
-                let labelWidth = width - 2 * edge - PageSpacing.HomeHeading.gap - header.markWidth
+                let labelWidth = width - 2 * edge - PageSpacing.HomeHeading.gap - diameter
                 let titleWidth = 4 * header.titleSize * CGFloat(large ? 1.46 : 1.21) * 1.10
                 let subtitleWidth = 10 * 13 * CGFloat(large ? 1.46 : 1.21) * 1.10
-                try check(labelWidth >= max(titleWidth, subtitleWidth) && header.markHeight >= 28,
-                          "four-character title and currency/date have space beside the original mark")
-                try check(abs(header.markHeight * 671 - header.markWidth * 744) < 0.001
-                          && header.markHeight <= header.minimumHeight,
-                          "full uncropped vector height fits header")
+                try check(labelWidth >= max(titleWidth, subtitleWidth) && markHeight == 22,
+                          "four-character title and currency/date fit beside the full settings target")
+                try check(abs(markHeight * 671 - markWidth * 744) < 0.001
+                          && diameter <= header.minimumHeight,
+                          "badge and full 44pt glass circle fit the header at every width")
             }
         }
         try check(phone.width - 2 * PageSpacing.sideMargin(width: phone.width) == 390

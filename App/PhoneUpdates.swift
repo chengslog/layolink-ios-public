@@ -7,7 +7,7 @@ final class PhoneUpdates {
     var status = ""
     var summary: String {
         if checking { return "检查中" }
-        if let release { return "可更新至 \(release.version)" }
+        if release != nil { return "有可用更新" }
         if status == "已是最新版本。" { return "已是最新" }
         if status.hasPrefix("请先") { return "未配对" }
         if status.hasPrefix("无法") { return "检查失败" }

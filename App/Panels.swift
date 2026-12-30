@@ -15,7 +15,8 @@ extension Binding where Value == Int64? {
 extension View {
     func subdued(_ isMuted: Bool = true) -> some View { foregroundStyle(isMuted ? Color.muted : Color.ink) }
     func circleButton() -> some View {
-        frame(width: 44, height: 44).toolbarGlass(in: Circle()).contentShape(Circle())
+        frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)
+            .toolbarGlass(in: Circle()).contentShape(Circle())
     }
     func searchStyle() -> some View {
         self.cx(15).padding(.vertical, 11).padding(.horizontal, 12)

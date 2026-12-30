@@ -4,6 +4,11 @@ import Foundation
     import CoreGraphics
 #endif
 
+enum ToolbarMetrics {
+    static let diameter: CGFloat = 44
+    static let brandHeight: CGFloat = 22
+}
+
 struct DockLayout {
     static let height: CGFloat = 54
     static let narrowHeight: CGFloat = 48
@@ -103,7 +108,8 @@ enum PageSpacing {
     }
     static let homeInset: CGFloat = 16
 
-    // The unboxed title and frameless network-L mark scroll with the feed (32pt resting -> 26pt compact).
+    // Fallback heading on older systems. The settings control keeps the same
+    // dimensions as the native bar, including after the title collapses.
     struct HomeHeading {
         static let gap: CGFloat = 14
         static let separation: CGFloat = 14
@@ -112,15 +118,12 @@ enum PageSpacing {
         let topInset: CGFloat
         let minimumHeight: CGFloat
         let titleSize: CGFloat
-        let markHeight: CGFloat
-        var markWidth: CGFloat { markHeight * 671 / 744 }
 
-        init(viewport: CGSize, largeText: Bool) {
+        init(viewport: CGSize) {
             let compact = viewport.height < 610 || viewport.width <= 360
             topInset = compact ? 10 : 14
             minimumHeight = compact ? 48 : 54
             titleSize = compact ? 28 : 30
-            markHeight = compact ? 28 : largeText ? 30 : 32
         }
     }
 

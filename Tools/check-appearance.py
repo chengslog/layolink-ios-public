@@ -221,7 +221,12 @@ assert hashlib.sha256((assets/"AppIcon.appiconset/LayoLink.png").read_bytes()).h
     "100f511188d784b6d0be494b578308aeef4ba898499b99ae7fad1509cfe182b3")
 header = files["Styles.swift"].split("private struct HomeSettings:", 1)[1].split("private struct HomeMetadata:", 1)[0]
 assert 'app.go(.settings)' in header and '.cxID("settings")' in header
-assert "LayoBrandMark(height: 22)" in header and ".frame(width: 44, height: 44)" in header
+metrics = (root/"Core/Interaction.swift").read_text(encoding="utf8").split("enum ToolbarMetrics {", 1)[1].split("}", 1)[0]
+assert re.search(r"static let brandHeight: CGFloat = 22\s*$", metrics, re.M)
+assert re.search(r"static let diameter: CGFloat = 44\s*$", metrics, re.M)
+assert "LayoBrandMark(height: ToolbarMetrics.brandHeight)" in header
+frame = "frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)"
+assert header.count(frame) == 2 and frame in files["Panels.swift"]
 assert ".glassEffect(.regular.interactive(!still), in: .circle)" in header
 assert "ThemeBadge" not in files["Settings.swift"]
 assert files["Tasks.swift"].count("HomeFeed(title:") == 2 and files["Portfolio.swift"].count("HomeFeed(title:") == 1
@@ -236,5 +241,5 @@ for width in (320,360,375,390,402,430,440):
     inset = 16 if width <= 360 else 20
     orb = 48 if width <= 360 else 54
     assert (width - 2 * inset - 2 * orb - 16 - 8) / 3 >= 44, width
-    assert width - 2 * (inset + 16) >= 5 * 44 + 6 or width <= 360
+    assert width - 2 * (inset + 16.5) >= 5 * 44 + 4 * 2 + 2 * 3, width
 print("PASS   Brand vector, app icon, lifted 44pt network-L glass, unified native bars, anchored editors and 320–440pt touch budgets")

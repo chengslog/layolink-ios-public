@@ -856,12 +856,12 @@ private struct HomeSettings: View {
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         Button { app.go(.settings) } label: {
-            LayoBrandMark(height: 22)
-                .frame(width: 44, height: 44)
+            LayoBrandMark(height: ToolbarMetrics.brandHeight)
+                .frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .frame(width: 44, height: 44)
+        .frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)
         .modifier(HomeSettingsGlass(opaque: opaque, still: still))
         .accessibilityLabel("设置").accessibilityHint("打开设置")
         .accessibilityShowsLargeContentViewer { Label("设置", systemImage: "slider.horizontal.3") }
@@ -969,7 +969,6 @@ private struct IsolatedToolbarItem<Content: View>: ToolbarContent {
 struct HomeFeed<Content: View>: View {
     @Environment(AppStore.self) private var app
     @Environment(\.cxScrollTail) private var tail
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
     let title: String
     var hint: String? = nil
@@ -980,7 +979,7 @@ struct HomeFeed<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let layout = PageSpacing.HomeHeading(viewport: size, largeText: typeSize.isAccessibilitySize)
+            let layout = PageSpacing.HomeHeading(viewport: size)
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
                 feed(size, layout: layout, customHeader: false)

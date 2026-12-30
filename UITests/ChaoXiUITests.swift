@@ -170,7 +170,9 @@ final class ChaoXiUITests: XCTestCase {
         }
         XCTAssertTrue(brand.isHittable)
         XCTAssertTrue(brand.label.contains("0.9.13 (50)"))
-        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.13"))
+        let update = find(app, "updates.check")
+        XCTAssertFalse(update.label.contains("0.9.13"))
+        XCTAssertNil((update.value as? String)?.range(of: #"\d+\.\d+\.\d+"#, options: .regularExpression))
         layoutEvidence("settings-brand")
     }
 
