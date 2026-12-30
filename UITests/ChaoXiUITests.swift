@@ -30,6 +30,50 @@ final class ChaoXiUITests: XCTestCase {
         png.lifetime = .keepAlways
         add(png)
     }
+    // Toolbar accessibility frames often describe the glyph inside the system glass.
+    // Measure the rendered circle separately from the label's bounding rectangle.
+    @MainActor private func checkToolbarCircle(_ app: XCUIApplication, _ element: XCUIElement, name: String) {
+        let frame = settledFrame(element)
+        XCTAssertTrue(element.isHittable, name)
+        let (diameter, contrast) = Pixels(app).rim(frame)
+        print("D50 CIRCLE \(name) label=\(frame) rendered=\(diameter) edge=\(contrast)")
+        XCTAssertGreaterThan(contrast, 0)
+        XCTAssertEqual(CGFloat(diameter), 44, accuracy: 2, name)
+    }
+
+    @MainActor private func checkDock(_ app: XCUIApplication, frames: [CGRect], narrow: Bool, left: Bool) {
+        let tabs = Array(frames.prefix(3))
+        let ai = frames[3], add = frames[4]
+        let height: CGFloat = narrow ? 48 : 54
+        let width: CGFloat = narrow ? 320 : app.frame.width
+        let margin: CGFloat = narrow ? 16 : 20
+        let origin = (app.frame.width - width) / 2
+        let capsule = tabs.reduce(CGRect.null) { $0.union($1) }
+            .insetBy(dx: -4, dy: -(height - tabs[0].height) / 2)
+        let firstGap = left ? capsule.minX - ai.maxX : ai.minX - capsule.maxX
+        let secondGap = left ? ai.minX - add.maxX : add.minX - ai.maxX
+        let bottom = app.frame.maxY - add.maxY
+        print("D50 DOCK width=\(width) capsule=\(capsule) ai=\(ai) add=\(add) gaps=\(firstGap),\(secondGap) bottom=\(bottom)")
+        for rect in [ai, add] {
+            XCTAssertEqual(rect.width, height, accuracy: 0.5)
+            XCTAssertEqual(rect.height, height, accuracy: 0.5)
+            XCTAssertEqual(rect.midY, capsule.midY, accuracy: 0.5)
+        }
+        for tab in tabs {
+            XCTAssertEqual(tab.width, (width - margin * 2 - height * 2 - 16 - 8) / 3, accuracy: 0.5)
+            XCTAssertEqual(tab.height, narrow ? 44 : 46, accuracy: 0.5)
+            XCTAssertEqual(tab.midY, add.midY, accuracy: 0.5)
+        }
+        XCTAssertEqual(firstGap, 8, accuracy: 0.5)
+        XCTAssertEqual(secondGap, 8, accuracy: 0.5)
+        XCTAssertEqual(min(capsule.minX, add.minX) - origin, margin, accuracy: 0.5)
+        XCTAssertEqual(origin + width - max(capsule.maxX, add.maxX), margin, accuracy: 0.5)
+        XCTAssertEqual(bottom, 21, accuracy: 0.5)
+        // The reference indicator's top is 13pt from the edge. Simulator screenshots
+        // omit the indicator itself, so only the physical bottom inset is measured here.
+        XCTAssertEqual(bottom - 13, 8, accuracy: 0.5)
+    }
+
     @MainActor func testStableNavigation49() {
         let app = boot(extraArguments: ["-Scene49", "today"])
         let ids = ["tab.today", "tab.tasks", "tab.journal", "assistant.open", "add"]
@@ -38,6 +82,7 @@ final class ChaoXiUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
             let targets = ids.map { find(app, $0) }
             let initial = targets.map(\.frame)
+            checkDock(app, frames: initial, narrow: false, left: false)
             for (index, frame) in initial.enumerated() {
                 print("D49 \(ids[index]) \(frame)")
                 XCTAssertGreaterThanOrEqual(frame.width, 43.9)
@@ -62,6 +107,7 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(heading.frame.height, 27)
             XCTAssertLessThan(heading.frame.minY, 150)
             let logo = find(app, "settings")
+            checkToolbarCircle(app, logo, name: name + "-settings")
             XCTAssertTrue(logo.isHittable)
             XCTAssertEqual(logo.frame.width, 44, accuracy: 1)
             XCTAssertEqual(logo.frame.height, 44, accuracy: 1)
@@ -153,16 +199,19 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertEqual(add.height, 48, accuracy: 1)
             XCTAssertEqual(add.size, ai.size)
             XCTAssertEqual(ai.minX - add.maxX, 8, accuracy: 1)
+            var frames: [CGRect] = []
             for id in ids {
                 let tab = find(app, id)
+                frames.append(tab.frame)
                 XCTAssertTrue(tab.isHittable)
                 XCTAssertEqual(tab.isSelected, id == "tab." + name, id)
                 XCTAssertGreaterThanOrEqual(tab.frame.minX, ai.maxX + 7)
                 XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
-                XCTAssertGreaterThanOrEqual(tab.frame.height, 40)
+                XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
                 XCTAssertEqual(tab.frame.midY, ai.midY, accuracy: 1)
                 XCTAssertLessThanOrEqual(tab.frame.maxX, left + 320 - 15)
             }
+            checkDock(app, frames: frames + [ai, add], narrow: true, left: true)
             layoutEvidence("compact-" + name + "-dark")
         }
     }
@@ -204,9 +253,12 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(explanation.isHittable)
         let holdingSeg = find(app, "holding.0").frame
         let firstCompany = find(app, "stock.stock-0").frame
+        let search = find(app, "stocks.find").frame
         print("D50 HOLDING seg=\(holdingSeg) firstCompany=\(firstCompany) gap=\(firstCompany.minY - holdingSeg.maxY)")
-        XCTAssertGreaterThanOrEqual(holdingSeg.height, 43.9)
-        XCTAssertGreaterThanOrEqual(firstCompany.minY - holdingSeg.maxY, 8)
+        XCTAssertEqual(holdingSeg.height, 44, accuracy: 0.5)
+        XCTAssertEqual(search.height, 44, accuracy: 0.5)
+        XCTAssertEqual(search.midY, holdingSeg.midY, accuracy: 0.5)
+        XCTAssertEqual(firstCompany.minY - holdingSeg.maxY, 12, accuracy: 0.5)
         layoutEvidence("b50-journal-soft")
         tap(app, "portfolio.explanation")
         XCTAssertEqual(explanation.value as? String, "已展开")
@@ -217,6 +269,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "stock.stock-0")
         let companyBack = find(app, "back")
         XCTAssertTrue(companyBack.isHittable)
+        checkToolbarCircle(app, companyBack, name: "company-back")
         XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on pushed company screen")
         layoutEvidence("b50-company-native")
         tap(app, "back")
@@ -230,6 +283,7 @@ final class ChaoXiUITests: XCTestCase {
         let todayBack = find(app, "back")
         let filterBtn = find(app, "filter")
         print("D50 TODAY_NAV back=\(todayBack.frame) filter=\(filterBtn.frame)")
+        checkToolbarCircle(app, todayBack, name: "today-back")
         XCTAssertEqual(todayBack.frame.midY, filterBtn.frame.midY, accuracy: 6)
         XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on pushed Today screen")
         layoutEvidence("b50-today-native")
@@ -238,6 +292,8 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertFalse(submit.isEnabled)
         layoutEvidence("b50-new-task-soft")
         let titleField = find(app, "task.title")
+        let notesField = find(app, "task.notes")
+        XCTAssertEqual(titleField.frame.minX, notesField.frame.minX, accuracy: 1)
         titleField.tap()
         titleField.typeText("测试待办")
         XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 3))
@@ -252,6 +308,8 @@ final class ChaoXiUITests: XCTestCase {
         let projBack = find(app, "back")
         let projMenu = find(app, "folder.menu")
         print("D50 PROJECT_NAV back=\(projBack.frame) menu=\(projMenu.frame)")
+        checkToolbarCircle(app, projBack, name: "project-back")
+        checkToolbarCircle(app, projMenu, name: "project-menu")
         XCTAssertEqual(projBack.frame.midY, projMenu.frame.midY, accuracy: 6)
         XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on pushed Project screen")
         layoutEvidence("b50-project-native")
@@ -261,27 +319,85 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "settings")
         _ = find(app, "settings.同步与数据")
         XCTAssertFalse(app.buttons["settings"].exists, "Root HomeSettings button must not appear on Settings screen")
-        app.swipeUp()
-        Thread.sleep(forTimeInterval: 0.5)
         let settingsBack = find(app, "back")
-        layoutEvidence("b50-settings-scroll-soft")
+        checkToolbarCircle(app, settingsBack, name: "settings-back")
         let inboxMenu = app.buttons.matching(NSPredicate(format: "label CONTAINS '收件箱'")).firstMatch
-        if inboxMenu.exists {
-            XCTAssertGreaterThanOrEqual(inboxMenu.frame.minY, settingsBack.frame.maxY - 4,
-                                        "InlineSelect menu must never escape above navigation bar into status bar")
-        }
+        XCTAssertTrue(inboxMenu.waitForExistence(timeout: 4))
+        let initialInbox = settledFrame(inboxMenu)
+        XCTAssertTrue(inboxMenu.isHittable)
+        XCTAssertGreaterThanOrEqual(initialInbox.minY, settingsBack.frame.maxY)
+        app.swipeUp()
+        let offscreenInbox = settledFrame(inboxMenu)
+        print("D50 INBOX before=\(initialInbox) after=\(offscreenInbox) hittable=\(inboxMenu.isHittable)")
+        // A ScrollView keeps offscreen accessibility elements. Prove that the entire
+        // row has left the viewport, not just that its origin is above the title.
+        XCTAssertLessThanOrEqual(offscreenInbox.maxY, app.frame.minY)
+        XCTAssertFalse(inboxMenu.isHittable)
+        checkClearSettingsHeader(app, back: settingsBack)
+        layoutEvidence("b50-settings-scroll-soft")
         app.swipeDown()
-        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(inboxMenu.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(settledFrame(inboxMenu).minY, initialInbox.minY, accuracy: 1)
         tap(app, "settings.同步与数据")
         XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 4))
+        let transferBack = find(app, "back")
+        checkToolbarCircle(app, transferBack, name: "transfer-back")
+        checkClearSettingsHeader(app, back: transferBack)
         layoutEvidence("b50-transfer-soft")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS '收件箱'")).firstMatch.exists,
                        "Settings InlineSelect must never ghost into pushed Transfer page")
         XCTAssertTrue(find(app, "settings.加密导出当前凭证").exists)
         XCTAssertFalse(find(app, "settings.加密导出当前凭证").isEnabled)
         XCTAssertFalse(find(app, "settings.验证并导入凭证").isEnabled)
+        let disabled = find(app, "settings.验证并导入凭证")
+        for _ in 0..<3 where disabled.frame.maxY > app.frame.maxY - 40 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -245)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertGreaterThan(find(app, "settings.加密导出当前凭证").frame.minY, transferBack.frame.maxY)
+        XCTAssertLessThanOrEqual(disabled.frame.maxY, app.frame.maxY - 40)
+        XCTAssertFalse(inboxMenu.exists)
+        layoutEvidence("b50-transfer-disabled")
         tap(app, "back")
         tap(app, "back")
+    }
+
+    @MainActor private func checkClearSettingsHeader(_ app: XCUIApplication, back: XCUIElement) {
+        // The right side of these two navigation bars has no actions. Look for the
+        // blue menu glyphs themselves, even if an escaped layer has no AX node.
+        let pixels = Pixels(app)
+        let end = min(pixels.height, Int(back.frame.midY + 22))
+        var accentPixels = 0
+        for y in 0..<end {
+            for x in (pixels.width * 2 / 3)..<pixels.width {
+                let c = pixels.rgb(CGFloat(x), CGFloat(y))
+                if c[2] - max(c[0], c[1]) > 55 { accentPixels += 1 }
+            }
+        }
+        print("D50 HEADER accentPixels=\(accentPixels)")
+        XCTAssertEqual(accentPixels, 0, "Blue default-scope control escaped into the status or title bar")
+    }
+
+    @MainActor func testAuthorizedService50() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ChaoXiScreens", "-TestStorage", UUID().uuidString,
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-ServiceFixture", "-ShowServiceTest", "-AuthorizedPlan", "-CompactFixture",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        let auth = find(app, "studio.authorization")
+        XCTAssertEqual(auth.label, "已授权")
+        let account = find(app, "studio.account")
+        let frame = settledFrame(account)
+        XCTAssertTrue(account.label.contains("@example.invalid"))
+        XCTAssertGreaterThan(frame.height, 24)
+        XCTAssertGreaterThanOrEqual(frame.minX, (app.frame.width - 320) / 2 + 12)
+        XCTAssertLessThanOrEqual(frame.maxX, (app.frame.width + 320) / 2 - 12)
+        XCTAssertTrue(find(app, "studio.probe").isHittable)
+        XCTAssertFalse(app.buttons["settings"].exists)
+        print("D50 SERVICE authorized=\(auth.frame) account=\(frame)")
+        layoutEvidence("b50-service-authorized-320")
     }
 
     @MainActor func testMixedLedgerJump49() {
@@ -338,7 +454,10 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor private func find(
         _ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line
     ) -> XCUIElement {
-        let control = app.descendants(matching: .any).matching(identifier: id).firstMatch
+        // The system back item is localized and may be named after the preceding page.
+        let control = id == "back"
+            ? app.navigationBars.firstMatch.buttons.element(boundBy: 0)
+            : app.descendants(matching: .any).matching(identifier: id).firstMatch
         if !control.exists && !control.waitForExistence(timeout: 5) {
             capture("missing-" + id)
             let tree = XCTAttachment(string: app.debugDescription)
@@ -346,6 +465,9 @@ final class ChaoXiUITests: XCTestCase {
             tree.lifetime = .keepAlways
             add(tree)
             XCTFail("Control missing: \(id)", file: file, line: line)
+        }
+        if id == "back", control.exists {
+            XCTAssertLessThan(control.frame.midX, app.frame.width / 3, "Expected the leading system back item", file: file, line: line)
         }
         return control
     }

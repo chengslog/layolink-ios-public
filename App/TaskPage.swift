@@ -143,8 +143,8 @@ struct TaskPage: View {
                 .allowsHitTesting(!editing && panel == nil)
                 .accessibilityHidden(editing || panel != nil)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-                // Let scroll content flow behind the native navigation bar for automatic scroll edge effect.
-                .padding(.top, 120).clipped().padding(.top, -120)
+                // ScrollView clips its own rows. Clipping the entire page here cuts off the
+                // large-title canvas at the status bar and leaves a seam behind the dock.
                 .onChange(of: eveningTarget) { _, target in
                     guard let target, active else { return }
                     eveningTarget = nil
@@ -243,9 +243,9 @@ struct TaskPage: View {
         .cxID("page." + scope.key)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
+        .navigationBarBackButtonHidden(pick || editing || panel != nil || app.folderReveal != nil || app.showMenu)
         .toolbar {
-            if !pick {
+            if !pick && (editing || panel != nil || app.folderReveal != nil || app.showMenu) {
                 ToolbarItem(placement: .topBarLeading) {
                     NativeBackButton()
                 }
@@ -412,7 +412,8 @@ struct TaskPage: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(activeFilter ? Color.action : Color.inkSecondary)
             }
-            .frame(maxWidth: 132)
+            .frame(minWidth: 44, maxWidth: 132)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .accessibilityLabel("筛选").accessibilityValue(filterName).cxID("filter")
     }

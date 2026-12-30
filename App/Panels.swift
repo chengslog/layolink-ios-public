@@ -14,8 +14,8 @@ extension Binding where Value == Int64? {
 }
 extension View {
     func subdued(_ isMuted: Bool = true) -> some View { foregroundStyle(isMuted ? Color.muted : Color.ink) }
-    func circleButton(_ size: CGFloat = 44) -> some View {
-        frame(width: size, height: size).toolbarGlass(in: Circle()).contentShape(Circle())
+    func circleButton() -> some View {
+        frame(width: 44, height: 44).toolbarGlass(in: Circle()).contentShape(Circle())
     }
     func searchStyle() -> some View {
         self.cx(15).padding(.vertical, 11).padding(.horizontal, 12)
@@ -163,10 +163,7 @@ struct Floating<Contents: View, Footer: View>: View {
                             if let sub { Text(sub).cx(12).foregroundStyle(Color.muted).lineLimit(1) }
                         }.flexStart()
                         Button(action: dismiss) {
-                            Mark("X", 16, .inkSecondary)
-                                .frame(width: 44, height: 44)
-                                .toolbarGlass(in: Circle())
-                                .contentShape(Circle())
+                            Mark("X", 16, .inkSecondary).circleButton()
                         }.accessibilityLabel("收起").cxID("panel.close")
                     }.padding(.leading, calendar ? 12 : 7).padding(.trailing, calendar ? 4 : -4).frame(minHeight: sub == nil ? 48 : 64)
                     ScrollView {

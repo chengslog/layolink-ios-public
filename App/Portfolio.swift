@@ -54,7 +54,8 @@ struct PortfolioView: View {
                 .accessibilityLabel("搜索公司、记录和文章")
                 .cxID("stocks.find")
             }
-            .padding(.bottom, 14)
+            // A 38pt track in its 44pt target leaves another 3pt below the track.
+            .padding(.bottom, 12)
             .swipePage(canSwipe) { step in
                 index.wrappedValue = min(1, max(0, index.wrappedValue + step))
             }

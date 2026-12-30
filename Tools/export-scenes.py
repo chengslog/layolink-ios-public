@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import sys
 import struct
+import time
 import zlib
 
 
@@ -39,6 +40,30 @@ def scene_ready(path):
     return False
 
 
+def capture_when_ready(path, take, *, sleep=time.sleep, clock=time.monotonic):
+    """Wait for the same launch to render. Only a validated frame enters the public directory."""
+    # A busy simulator can return several launch frames in a row. Keep the original
+    # samples and add a bounded tail, without relaunching or relaxing scene_ready.
+    started = clock()
+    # Keep a real PNG suffix for simctl, outside the cards/*.png upload path.
+    pending = path.parent.parent / ("pending-" + path.name)
+    try:
+        for attempt, delay in enumerate((3.0, 1.25, 1.75, 2.5, 4.0, 5.0, 5.0, 5.0), 1):
+            sleep(delay)
+            take(pending)
+            elapsed = clock() - started
+            if scene_ready(pending):
+                pending.replace(path)
+                print(f"Rendered {path.name} on sample {attempt} at {elapsed:.2f}s", flush=True)
+                return
+            print(f"Waiting for content in {path.name}, sample {attempt}, {pending.stat().st_size} bytes at {elapsed:.2f}s",
+                  flush=True)
+            pending.unlink()
+    finally:
+        pending.unlink(missing_ok=True)
+    raise SystemExit("No rendered content for " + path.name)
+
+
 def export(directory):
     base = Path(directory).resolve()
     src = base / "screens"
@@ -49,7 +74,8 @@ def export(directory):
     expected.update({"mixed-review", "settings-amounts", "project-edit", "add-task", "today-evening"})
     expected.update({"route-logbook", "route-today", "route-project", "route-archive"})
     expected.update({"b50-journal-soft", "b50-company-native", "b50-tasks-soft", "b50-today-native",
-                     "b50-new-task-soft", "b50-project-native", "b50-settings-scroll-soft", "b50-transfer-soft"})
+                     "b50-new-task-soft", "b50-project-native", "b50-settings-scroll-soft", "b50-transfer-soft",
+                     "b50-transfer-disabled", "b50-service-authorized-320"})
     expected.update(f"sync-{page}-{kind}" for page in ("today","tasks","journal") for kind in ("normal","large"))
     found = set()
 

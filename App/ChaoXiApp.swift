@@ -446,6 +446,11 @@ private struct NativeBackSwipeController: UIViewControllerRepresentable {
         func configure(nav: UINavigationController?) {
             guard let nav else { return }
             navigationController = nav
+            // Keep the system chevron and its native glass hit target, without a
+            // different-width previous-page title on every push.
+            for controller in nav.viewControllers where controller.navigationItem.backButtonDisplayMode != .minimal {
+                controller.navigationItem.backButtonDisplayMode = .minimal
+            }
             nav.interactivePopGestureRecognizer?.isEnabled = enabled
             nav.interactivePopGestureRecognizer?.delegate = self
             #if compiler(>=6.2)

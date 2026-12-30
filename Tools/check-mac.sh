@@ -162,16 +162,9 @@ folder=pathlib.Path(sys.argv[2])
 folder.mkdir()
 def sim(*args): subprocess.run(["xcrun","simctl",*args],check=True)
 import runpy
-scene_ready = runpy.run_path("Tools/export-scenes.py")["scene_ready"]
+capture_when_ready = runpy.run_path("Tools/export-scenes.py")["capture_when_ready"]
 def capture(path):
-    for delay in (3.0, 1.25, 1.75, 2.5, 4.0):
-        time.sleep(delay)
-        sim("io",sys.argv[1],"screenshot",str(path))
-        if scene_ready(path):
-            return
-        print("Waiting for content in", path.name, flush=True)
-        path.unlink()
-    raise SystemExit("No rendered content for " + path.name)
+    capture_when_ready(path, lambda pending: sim("io",sys.argv[1],"screenshot",str(pending)))
 cases=["待办","项目","区域","公司","ETF","交易","复盘","想法","文章","账户","持仓","分红","转账","兑换","转入","利息","手记","跟踪","多项","批量","别名","常用指令"]
 for i,name in enumerate(cases):
     row={"类型":name,"标题":"核对资料","正文":"记录本周进展与下一步安排。","日期":"2026-01-12","周期":"周复盘","方向":"买入","数量":"12","账户":"测试账户","币种":"CNY","成交状态":"已成交","图标":"星星","颜色":"薄荷绿","账户类型":"现金","关联待办":"仅跟踪"}
@@ -221,7 +214,7 @@ if [[ "${CHAOXI_RECEIPT:-false}" == true ]]; then
 elif [[ "${CHAOXI_ENTRY_CONTROLS:-false}" == true ]]; then
   selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/testEntryInteractions")
 elif [[ "${CHAOXI_UPDATE_REGRESSION:-false}" == true ]]; then
-  for test in testStableNavigation49 testCompactColumns49 testPrivateFigures49 testBuild50VisualAndNavFixes testEveningAndLogbook testHomeShortcutsClearFixedDock testFloatingNavigationAndDetailAdd testAppearanceSelectionAndRelaunch testSPrivateTradeAndFundsAreSeparate testDProjectCardPreservesHeaderAndNote testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testArchiveNavigation49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
+  for test in testStableNavigation49 testCompactColumns49 testPrivateFigures49 testBuild50VisualAndNavFixes testAuthorizedService50 testEveningAndLogbook testHomeShortcutsClearFixedDock testFloatingNavigationAndDetailAdd testAppearanceSelectionAndRelaunch testSPrivateTradeAndFundsAreSeparate testDProjectCardPreservesHeaderAndNote testLedgerTail49 testMixedLedgerJump49 testHomeSyncStatusAndReturnToEachTab testTaskPageRoundTrips testArchiveNavigation49 testConversation47 testDuplicate47 testDailyLayout testDailyServices testDailyDocument testDailyPhoto testDailyRepeat testDailyAudio testDailyLink; do
     selection+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$test")
   done
 fi

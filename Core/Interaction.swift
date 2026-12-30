@@ -50,14 +50,13 @@ struct DockLayout {
         keyboard ? 6 : max(12, safeArea + 6)
     }
     static func contentInset(bottom: CGFloat, home: Bool = false, barHeight: CGFloat = height) -> CGFloat {
-        let base = bottom + barHeight + (home ? homeGap : contentGap)
-        return home ? max(96, base) : base
+        bottom + barHeight + (home ? homeGap : contentGap)
     }
 
-    // Keep home content behind the glass with dynamic clearance (barHeight + bottom + 16pt, >= 96pt).
+    // Reserve the actual glass footprint plus the same 16pt gap at every width.
     static func home(bottom: CGFloat, assistant: Bool, barHeight: CGFloat = systemTabHeight) -> (reserved: CGFloat, tail: CGFloat) {
-        let clearance = max(96, bottom + barHeight + homeGap)
-        return assistant ? (bottom + barHeight + homeGap, 0) : (0, clearance)
+        let clearance = contentInset(bottom: bottom, home: true, barHeight: barHeight)
+        return assistant ? (clearance, 0) : (0, clearance)
     }
 
     // On a detail page only the orbs cover the scroll view. Keep clearance at
@@ -66,7 +65,7 @@ struct DockLayout {
         -> (reserved: CGFloat, tail: CGFloat)
     {
         if assistant { return (contentInset(bottom: bottom, barHeight: barHeight), 0) }
-        if floating { return (0, max(96, contentInset(bottom: bottom, barHeight: barHeight))) }
+        if floating { return (0, contentInset(bottom: bottom, barHeight: barHeight)) }
         return (0, editing ? 0 : max(compactBottom, bottom))
     }
 
@@ -787,7 +786,6 @@ extension AppStore {
             return
         }
         if !path.isEmpty {
-            if case .record = path.last { activeRecord = nil }
             path.removeLast()
         }
     }

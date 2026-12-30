@@ -628,11 +628,15 @@ final class Checker {
             app.editor = nil
         }
         app.path.append(.record("entry:record-0"))
+        app.activeRecord = "entry:record-0"
         app.newItem(now: now)
         try check(
             !app.showMenu && app.editor == .journal(.reviews, "stock-0") && app.path.count == 2,
             "reader quick entry follows displayed record, without pushing another page")
         app.editor = nil
+        app.path.removeLast()
+        try check(app.activeRecord == nil && app.path == [.company("stock-0")],
+                  "native back or swipe ends the current reader session and keeps the company page")
         app.path = [.funds]
         app.newItem(now: now)
         try check(app.editor == nil && !app.showMenu, "no entry via locked funds")
@@ -1356,7 +1360,7 @@ extension Checker {
             try check(DockLayout.contentInset(bottom: bottom) >= bottom + DockLayout.height + DockLayout.menuGap,
                       "menu clears dock")
             let home = DockLayout.contentInset(bottom: bottom, home: true)
-            try check(home == max(96, bottom + DockLayout.height + DockLayout.homeGap), "home content clears the glass at the end of the feed")
+            try check(home == bottom + DockLayout.height + 16, "home content clears the glass by 16pt at the end of the feed")
             try check(DockLayout.contentInset(bottom: bottom) == bottom + DockLayout.height + DockLayout.contentGap,
                       "last row clears the floating button when scrolled to the end")
         }
@@ -1535,7 +1539,7 @@ extension Checker {
             let dock = DockLayout(safeArea: CGFloat(safe), keyboard: false, assistant: false, width: window.width)
             try check(dock.bottom == CGFloat(gap) && dock.homeHeight == 54, "stable 54pt floating capsule and home clearance")
             let home = DockLayout.home(bottom: dock.bottom, assistant: false, barHeight: dock.homeHeight)
-            try check(home.reserved == 0 && home.tail == max(96, CGFloat(gap) + 54 + DockLayout.homeGap), "feed passes behind tabs")
+            try check(home.reserved == 0 && home.tail == CGFloat(gap) + 54 + 16, "feed passes behind tabs")
             let top = window.maxY - dock.bottom - dock.homeHeight
             try check(window.maxY - home.tail <= top - DockLayout.homeGap, "last item clears dock")
             let drag: (CGFloat) -> Bool = { y in
@@ -1551,8 +1555,16 @@ extension Checker {
                 let inset = DockLayout.horizontalInset(for: width)
                 let orb = DockLayout.orbDiameter(for: width)
                 let bar = DockLayout.barHeight(for: width)
-                try check(inset >= 16 && orb == bar && (width <= 360 ? orb == 48 : orb == 54), "equal height capsule and circular targets")
+                try check(inset == (width <= 360 ? 16 : 20) && orb == bar && (width <= 360 ? orb == 48 : orb == 54),
+                          "equal height capsule and circular targets with exact side insets")
+                let layout = DockLayout(safeArea: CGFloat(safe), keyboard: false, assistant: false, width: width)
+                let feed = DockLayout.home(bottom: layout.bottom, assistant: false, barHeight: layout.homeHeight)
+                let page = DockLayout.detail(bottom: layout.bottom, floating: true, assistant: false, editing: false, barHeight: layout.homeHeight)
+                try check(feed.tail == bar + CGFloat(gap) + 16 && page.tail == feed.tail, "exact width-aware clearance on root and pushed lists")
+                try check(DockLayout.capsulePadding == 4 && bar - 2 * DockLayout.capsulePadding == (width <= 360 ? 40 : 46),
+                          "the inner lens is concentric with the floating bar")
                 let slotWidth = width - 2 * (inset + orb + DockLayout.orbSpacing)
+                let top = window.maxY - layout.bottom - bar
                 let midY = top + bar / 2
                 for left in [false, true] {
                     let plus = CGRect(x: left ? inset : width - inset - orb, y: midY - orb / 2, width: orb, height: orb)
@@ -1562,6 +1574,11 @@ extension Checker {
                     try check((slot.width - 8) / 3 >= 44 && slot.midY == ai.midY && ai.midY == plus.midY && slot.height == orb,
                               "three accessible tabs and two equal-height centered orbs in both handedness settings")
                     try check((left ? slot.minX - ai.maxX : ai.minX - slot.maxX) == 8, "spacing survives mirroring")
+                    try check(abs(ai.midX - plus.midX) - orb == 8 && window.maxY - slot.maxY == CGFloat(gap),
+                              "orbs are 8pt apart and share the physical bottom inset")
+                    if safe == 34 {
+                        try check(window.maxY - 13 - plus.maxY == 8, "8pt clearance for the 13pt reference indicator edge")
+                    }
                 }
             }
         }
@@ -1713,7 +1730,7 @@ extension Checker {
             let bottom = DockLayout.bottomInset(safeArea: safe, keyboard: false)
             let home = DockLayout.home(bottom: bottom, assistant: false)
             let writing = DockLayout.home(bottom: bottom, assistant: true)
-            try check(home.reserved == 0 && home.tail == max(96, bottom + DockLayout.height + DockLayout.homeGap), "home scrolls behind glass and clears at end")
+            try check(home.reserved == 0 && home.tail == bottom + DockLayout.height + 16, "home scrolls behind glass and clears at end")
             try check(writing.reserved == bottom + DockLayout.height + DockLayout.homeGap && writing.tail == 0, "assistant has separate clearance")
             let viewport = 873 - home.tail
             for row in [CGFloat(44), 74] {
@@ -1735,7 +1752,7 @@ extension Checker {
                 }
             }
             let detail = DockLayout.detail(bottom: bottom, floating: true, assistant: false, editing: false)
-            try check(detail.reserved == 0 && detail.tail == max(96, bottom + DockLayout.height + DockLayout.contentGap), "only the last row clears the floating plus")
+            try check(detail.reserved == 0 && detail.tail == bottom + DockLayout.height + 16, "only the last row clears the floating plus")
             let plain = DockLayout.detail(bottom: bottom, floating: false, assistant: false, editing: false)
             try check(plain.reserved == 0 && plain.tail == max(DockLayout.compactBottom, bottom), "no empty strip on read-only or locked pages")
             let assistant = DockLayout.detail(bottom: bottom, floating: true, assistant: true, editing: false)

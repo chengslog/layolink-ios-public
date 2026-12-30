@@ -1041,7 +1041,7 @@ struct HomeFeed<Content: View>: View {
                 content(CGSize(width: size.width, height: max(0, size.height - tail)))
             }
             .padding(.horizontal, margin ?? PageSpacing.sideMargin(width: size.width))
-            .padding(.bottom, max(96, tail))
+            .padding(.bottom, tail)
         }
         .coordinateSpace(name: "root-feed")
         .scrollIndicators(.hidden)
@@ -1087,7 +1087,7 @@ struct HomeGroup<Content: View>: View {
     }
 }
 
-// Native Liquid Glass toolbar back button unified across all secondary & deep pages.
+// Only for dismissing a local overlay or draft. NavigationStack owns all route pops.
 struct NativeBackButton: View {
     @Environment(AppStore.self) private var app
     @Environment(\.cxActivePage) private var active
@@ -1099,7 +1099,7 @@ struct NativeBackButton: View {
         Button {
             if let action { action() } else { app.back() }
         } label: {
-            Image(systemName: "chevron.left")
+            Image(systemName: "chevron.backward")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Color.ink)
         }
@@ -1110,6 +1110,7 @@ struct NativeBackButton: View {
 }
 
 struct NativeSecondaryBar<Trailing: View>: ViewModifier {
+    @Environment(AppStore.self) private var app
     let title: String
     var icon: String? = nil
     var onBack: (() -> Void)? = nil
@@ -1119,12 +1120,14 @@ struct NativeSecondaryBar<Trailing: View>: ViewModifier {
     @ViewBuilder let trailing: () -> Trailing
 
     func body(content: Content) -> some View {
-        content
+        // A sheet, row action or confirmation should close first, without popping its parent.
+        let dismissLocally = onBack != nil || app.activePanel || app.folderReveal != nil || app.showMenu
+        return content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
+            .navigationBarBackButtonHidden(hideBack || dismissLocally)
             .toolbar {
-                if !hideBack {
+                if !hideBack && dismissLocally {
                     ToolbarItem(placement: .topBarLeading) {
                         NativeBackButton(label: backLabel, id: backID, action: onBack)
                     }

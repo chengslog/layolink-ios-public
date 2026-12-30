@@ -218,6 +218,9 @@ final class AppStore {
     var path: [Screen] = [] {
         didSet {
             if oldValue != path {
+                // The native back button, edge swipe and history menu can all pop
+                // the reader via the path binding without calling back().
+                if path.count < oldValue.count, case .record = oldValue.last { activeRecord = nil }
                 taskFilter = nil
                 endTradeEditor()
                 invalidateAuthentication()
