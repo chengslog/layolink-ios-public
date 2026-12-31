@@ -133,7 +133,9 @@ final class VoiceInput {
     #if DEBUG && targetEnvironment(simulator)
     private var attempt = 0
     #endif
-    private var generation = UUID()
+    // A disappearing conversation must never stop a newer dictation that
+    // has already acquired this shared input.
+    private(set) var generation = UUID()
     // Never retain an audio graph across captures or a media services reset.
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
@@ -377,10 +379,9 @@ extension AppStore {
         }
         guard available(app), !app.chatRequiresUnlock, app.assistantInput.isEmpty, app.studio == StudioDraft() else { return }
         if !materials.isEmpty && !app.isLocked {
-            app.studio.consumed = nil
-            app.studio.material = StudioDraft.clippedMaterial(materials.removeFirst())
             app.assistantOpen = true
             app.voicePhase = .typing
+            _ = app.enqueueAttachments([.quote(materials.removeFirst(), name: "快捷指令引用")])
         } else if brief && app.studioOptions.proactive {
             brief = false
             app.assistantInput = "每日简报"

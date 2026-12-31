@@ -5,30 +5,45 @@ import FoundationNetworking
 #if !STUDIO_SIMULATION
 import SwiftUI
 import PDFKit
+import ImageIO
 import Vision
 import UniformTypeIdentifiers
 
 enum AssistantImport {
-    static func extract(_ data: Data, type: UTType) throws -> (String,Data?) {
+    static func extract(_ data: Data, type: UTType, countBeforeClipping: Bool = false,
+                        cancellation: Progress? = nil) throws -> (String,Data?) {
+        func extracted(_ text: String) -> String {
+            countBeforeClipping ? text : StudioDraft.clippedMaterial(text)
+        }
         guard data.count <= 10_000_000 else { throw ChaoXiError.invalid("附件限 10 MB。") }
         if type.conforms(to:.pdf), let pdf = PDFDocument(data:data), let text = pdf.string?.nonempty {
-            return (StudioDraft.clippedMaterial(text),nil)
+            return (extracted(text),nil)
         }
         if type.conforms(to:.text), let text = String(data:data,encoding:.utf8)?.nonempty {
-            return (StudioDraft.clippedMaterial(text),nil)
+            return (extracted(text),nil)
         }
-        guard type.conforms(to:.image), let image = UIImage(data:data),
-              image.size.width * image.size.height < 40_000_000 else {
+        guard type.conforms(to: .image), let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? NSNumber,
+              let height = info[kCGImagePropertyPixelHeight] as? NSNumber,
+              width.doubleValue * height.doubleValue < 40_000_000 else {
             throw ChaoXiError.invalid("请使用图片、可复制文本的 PDF 或 UTF-8 文档。")
         }
+        // Captures often store orientation as EXIF rather than rotating pixels.
+        let raw = (info[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        let orientation = CGImagePropertyOrientation(rawValue: raw) ?? .up
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = ["zh-Hans","en-US"]
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        try VNImageRequestHandler(data:data,options:[:]).perform([request])
+        cancellation?.cancellationHandler = { request.cancel() }
+        defer { cancellation?.cancellationHandler = nil }
+        try Task.checkCancellation()
+        try VNImageRequestHandler(data: data, orientation: orientation, options: [:]).perform([request])
+        try Task.checkCancellation()
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:"\n")
         guard !text.isEmpty else { throw ChaoXiError.invalid("没有识别出文字。") }
-        return (StudioDraft.clippedMaterial(text),data)
+        return (extracted(text),data)
     }
 }
 
@@ -52,22 +67,6 @@ extension AppStore {
         else if studio.cards[index].candidates?.isEmpty == true { notice("名称与代码未匹配，请核对后重试。") }
         if prefs.keepChat { stash(studio,key:"studio") }
     }
-    func clearStudio() {
-        isolateStudio()
-        guard update({ w in
-            w.local.assistant = nil
-            w.local.assistantLog = nil
-            w.local.workInProgress?["studio"] = nil
-            w.local.workInProgress?["assistant-text"] = nil
-            return true
-        }) == true else { return }
-        studio = StudioDraft()
-        priorCards = []
-        report = LocalReport()
-        assistantSession = []
-        assistantInput = ""
-        assistantReply = nil
-    }
     private func generatePlan(_ prompt: String, model: String, retrying: Bool, run:UUID) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
         if testClock != nil && ProcessInfo.processInfo.arguments.contains("-CalendarFixture") {
@@ -84,12 +83,14 @@ extension AppStore {
             if AssistantCard.honestReply(text,hasCards:false) == text { self.streamingText = text }
         }
     }
-    func submitStudio(include: Bool, spoken:[String] = []) {
-        guard !assistantBusy, let input = assistantInput.nonempty else { return }
+    func submitStudio(include: Bool) {
+        guard spokenConversation == nil, !assistantBusy, let input = assistantInput.nonempty else { return }
         if chatRequiresUnlock {
             guard let request = beginAuthentication() else { return }
+            let generation = studioGeneration
             Task {
-                guard await authorizeFunds(request), assistantOpen, assistantInput.nonempty == input else { return }
+                guard await authorizeFunds(request), assistantOpen, generation == studioGeneration,
+                      assistantInput.nonempty == input else { return }
                 submitStudio(include:include)
             }
             return
@@ -99,15 +100,35 @@ extension AppStore {
             notice("已展开常用指令，请核对后发送。")
             return
         }
+        startStudio(input: input, include: include, voice: nil)
+    }
+    func submitVoice(_ turn: SpokenConversation.Turn) {
+        guard validSpeechSession, !assistantBusy, spokenConversation?.active == .request(turn),
+              !assistantSession.contains(where: { $0.id == turn.messageID }) else { return }
+        startStudio(input: turn.text, include: false, voice: turn)
+    }
+    private func studioMatches(_ before: StudioDraft, voice: SpokenConversation.Turn?) -> Bool {
+        if let voice { return validSpeechSession && spokenConversation?.active == .request(voice) }
+        return spokenConversation == nil && studio == before
+    }
+    private func startStudio(input: String, include: Bool, voice: SpokenConversation.Turn?) {
         if studioOptions.provider != .local && studioOptions.audience == nil {
             configureStudio { $0.audience = UUID() }
         }
-        let options = studioOptions, settings = prefs, before = studio
+        // A voice turn has its own input, recent exchanges and cancellation ID.
+        // It never borrows text drafts, revisions, attachment data or page excerpts.
+        let options = studioOptions, settings = prefs, before = voice == nil ? studio : StudioDraft()
+        let spoken = voice?.context ?? []
         let scope = assistantContext, profile = workspace.local.pairedID
         let origin = taskDraft?.item
         let filter = activeScope == nil ? nil : taskFilter
-        let material = before.outboundMaterial(selection: include ? scope.selection : nil)
-        let previous = revisionCards
+        let plan = before.materialPlan(selection: include ? scope.selection : nil)
+        guard plan.canSubmit else {
+            studioFailure = "请等待附件处理完成，或重试、移除失败的附件。"
+            return
+        }
+        let material = plan.text
+        let previous = voice == nil ? revisionCards : []
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }
         let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") && !$0.key.hasPrefix("指令 · ") }
@@ -118,12 +139,15 @@ extension AppStore {
         }
         let run = UUID()
         studioRun = run
-        let retrying = studioFailure != nil
-        studioFailure = nil
-        if failedText == input { failedText = "" }
+        let retrying = voice == nil && studioFailure != nil
+        spokenRequest = voice
+        if voice == nil {
+            studioFailure = nil
+            if failedText == input { failedText = "" }
+            assistantInput = ""
+        }
         sendingText = input
         streamingText = ""
-        assistantInput = ""
         studioProgress = "正在整理…"
         assistantBusy = true
         assistantJob = Task { [weak self] in
@@ -132,7 +156,7 @@ extension AppStore {
             let deadline = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for:.seconds(45)) } catch { return }
                 guard let self, self.studioRun == run else { return }
-                self.stopStudio("等待回复超时，输入已保留。")
+                self.stopStudio(voice == nil ? "等待回复超时，输入已保留。" : "等待语音回复超时，请重试。")
             }
             var delivered = false
             defer {
@@ -142,7 +166,11 @@ extension AppStore {
                     self.assistantBusy = false
                     self.sendingText = ""
                     self.streamingText = ""
-                    if !delivered {
+                    self.studioProgress = ""
+                    self.spokenRequest = nil
+                    if let voice, !delivered {
+                        self.spokenConversation?.fail(.request(voice), reason: "本轮没有收到回复，请重试。")
+                    } else if !delivered {
                         if self.assistantInput.isEmpty { self.assistantInput = input }
                         else { self.failedText = input }
                         if self.studioFailure == nil { self.studioFailure = "本轮已中断，请重试。" }
@@ -161,12 +189,12 @@ extension AppStore {
                     route = "本机偏好"
                     next = [preference]
                     reply = preference.question ?? "请核对偏好，确认后仅在本机保存。"
-                } else if let local = try LocalReport.read(input,book:self.workspace,today:self.day,locked:self.isLocked) {
+                } else if material.isEmpty, let local = try LocalReport.read(input,book:self.workspace,today:self.day,locked:self.isLocked) {
                     report = local
                     route = "本机查询"
                     reply = local.text
                     next = local.suggestions
-                } else if AssistantCard.deniesWrite(input) && ["创建","新建","保存","生成","清空","删除","添加","修改","录入","记录"].contains(where:input.contains) {
+                } else if material.isEmpty && AssistantCard.deniesWrite(input) && ["创建","新建","保存","生成","清空","删除","添加","修改","录入","记录"].contains(where:input.contains) {
                     route = "本机保护"
                     reply = "未获得明确的变更指令，没有生成操作。"
                 } else if options.context && !before.cards.isEmpty && (AssistantCard.revising(input) || self.explicitRevision) && previous.isEmpty {
@@ -194,13 +222,17 @@ extension AppStore {
                     } else {
                         let answer = AssistantEngine.offline(input,context:scope,day:self.day)
                         if answer.action == "plan" || answer.action == "trade" {
+                            if let voice {
+                                delivered = self.deliverVoice(voice, answer: answer, cards: [], route: route, remote: false)
+                                return
+                            }
                             self.studio.parkCurrent()
                             self.studio.cards = []
                             self.studio.request = input
                             self.remoteCardIDs = []
                             self.priorCards = []
                             self.report = LocalReport()
-                            self.assistantReply = answer
+                            self.deliverText(input, answer: answer, route: route, withMaterial: false)
                             delivered = true
                             return
                         }
@@ -230,7 +262,7 @@ extension AppStore {
                         sources = results.map { $0.1 }
                     }
                     try Task.checkCancellation()
-                    guard self.studioGeneration == generation, self.studio == before, self.studioOptions == options,
+                    guard self.studioGeneration == generation, self.studioMatches(before, voice: voice), self.studioOptions == options,
                           self.workspace.local.pairedID == profile, self.studioRun == run, !self.chatRequiresUnlock else { return }
                     let requestDay = self.day
                     let data = try JSONSerialization.data(withJSONObject:[
@@ -250,9 +282,10 @@ extension AppStore {
                     case .local: return
                     }
                     try Task.checkCancellation()
+                    guard self.studioRun == run, generation == self.studioGeneration else { return }
                     self.studioProgress = "正在核对草稿…"
                     (reply,next) = try AssistantCard.proposals(raw,in:self.workspace,input:input,material:material,
-                        source:before.consumed == true ? "" : before.source,previous:previous,today:requestDay)
+                        source:before.consumed == true ? "" : before.attachmentSource,previous:previous,today:requestDay)
                     if previous.isEmpty && !self.isLocked {
                         for i in next.indices where next[i].securityCard {
                             var rows: [SecurityMatch] = []
@@ -272,12 +305,14 @@ extension AppStore {
                         if let question = next.compactMap(\.question).first { reply = question }
                     }
                     if !snippets.isEmpty { next.removeAll { $0.changesExisting || $0.kind.financial } }
-                    if before.consumed != true, let image = before.image {
+                    if plan.parts.count == 1, let image = before.singleEvidence {
                         for i in next.indices where next[i].kind == .trade { next[i].evidence = image }
                     }
                 }
                 try Task.checkCancellation()
-                guard self.studioRun == run, generation == self.studioGeneration, options == self.studioOptions, profile == self.workspace.local.pairedID, before == self.studio, !self.chatRequiresUnlock else { return }
+                guard self.studioRun == run, generation == self.studioGeneration, options == self.studioOptions,
+                      profile == self.workspace.local.pairedID, self.studioMatches(before, voice: voice),
+                      !self.chatRequiresUnlock else { return }
                 let remote = route != "本机日程" && report.text.isEmpty && options.provider != .local && route != "本机偏好"
                 let revision = remote && !previous.isEmpty
                 if revision {
@@ -305,10 +340,6 @@ extension AppStore {
                     next = before.cards
                     reply = "保留了上次编辑的内容。"
                 } else if next.count == 1, !next[0].needsCheck, !revision { next[0].selected = true }
-                self.priorCards = revision && !next.isEmpty ? before.cards : []
-                if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
-                self.studio.audience = remote ? options.audience : nil
-                self.explicitRevision = false
                 if !revision && !repeated {
                     let instruction = next.count == 1 ? input : ""
                     for index in next.indices where next[index].kind == .task {
@@ -317,6 +348,15 @@ extension AppStore {
                     }
                 }
                 AssistantCard.clearDestructiveSelections(&next)
+                if let voice {
+                    delivered = self.deliverVoice(voice, answer: AssistantAnswer(reply: reply, sources: sources),
+                                                  cards: next, route: route, remote: remote)
+                    return
+                }
+                self.priorCards = revision && !next.isEmpty ? before.cards : []
+                if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
+                self.studio.audience = remote ? options.audience : nil
+                self.explicitRevision = false
                 self.studio.cards = next
                 self.remoteCardIDs = (remote || route == "本机日程") ? Set(next.map(\.id)) : []
                 self.studio.request = input
@@ -324,21 +364,17 @@ extension AppStore {
                 if !next.isEmpty && next.contains(where:{ $0.kind == .trade }) { self.studio.image = nil }
                 self.studioExpanded = next.count > 3 || Set(next.map(\.kind)).count > 1
                 self.report = report
-                self.assistantReply = AssistantAnswer(reply:reply,sources:sources)
-                self.assistantSession.append(.init(role:"user",text:input))
-                self.assistantSession.append(.init(role:"assistant",text:reply))
-                self.assistantSession = Array(self.assistantSession.suffix(80))
+                self.deliverText(input, answer: AssistantAnswer(reply: reply, sources: sources),
+                                 route: route, withMaterial: !before.pendingAttachments.isEmpty)
                 delivered = true
-                self.update { w in
-                    w.local.assistantLog = Array(([self.day.iso + " · " + route] + (w.local.assistantLog ?? [])).prefix(80))
-                    if settings.keepChat {
-                        w.local.assistant = self.assistantSession
-                        w.local.workInProgress?["assistant-text"] = self.assistantInput.nonempty.flatMap { try? JSONEncoder().encode($0) }
-                    }
-                }
-                if settings.keepChat { self.stash(self.studio,key:"studio") }
             } catch {
-                if !Task.isCancelled {
+                if !Task.isCancelled, self.studioRun == run, generation == self.studioGeneration,
+                   self.workspace.local.pairedID == profile {
+                    if let voice {
+                        let reason = (error as? URLError)?.code == .timedOut ? "等待回复超时，请重试。" : error.localizedDescription
+                        self.spokenConversation?.fail(.request(voice), reason: reason)
+                        return
+                    }
                     self.studioFailure = (error as? URLError)?.code == .timedOut
                         ? "等待回复超时，输入已保留。" : error.localizedDescription
                     if settings.keepChat {
@@ -346,6 +382,48 @@ extension AppStore {
                         self.stash(before,key:"studio")
                     }
                 }
+            }
+        }
+    }
+    private func deliverText(_ input: String, answer: AssistantAnswer, route: String, withMaterial: Bool) {
+        let response = AssistantMessage(role: "assistant", text: answer.reply)
+        assistantReply = answer
+        assistantSession.append(.init(role: "user", text: input))
+        assistantSession.append(response)
+        assistantSession = Array(assistantSession.suffix(80))
+        if withMaterial && studio.hasMaterial { studio.materialReplyID = response.id }
+        persistTurn(route)
+    }
+    private func deliverVoice(_ turn: SpokenConversation.Turn, answer: AssistantAnswer, cards: [AssistantCard],
+                              route: String, remote: Bool) -> Bool {
+        guard validSpeechSession, spokenRequest == turn, !assistantSession.contains(where: { $0.id == turn.messageID }),
+              spokenConversation?.respond(to: turn, text: answer.reply, remember: remote && route == studioOptions.provider.rawValue && studioOptions.context) == true
+        else { return false }
+        // Commit both sides once, before playback. A replay never resubmits the request.
+        assistantSession.append(.init(id: turn.messageID, role: "user", text: turn.text))
+        assistantSession.append(.init(id: turn.messageID + "-reply", role: "assistant", text: answer.reply))
+        assistantSession = Array(assistantSession.suffix(80))
+        assistantReply = nil
+        if answer.action != nil && studio.cards.isEmpty && !studio.hasMaterial {
+            studio.request = turn.text
+            assistantReply = answer
+        }
+        stageVoiceCards(cards, remote: remote, audience: studioOptions.audience)
+        persistTurn(route)
+        return true
+    }
+    private func persistTurn(_ route: String) {
+        guard prefs.keepChat else { return }
+        // Store the transcript, current identity and remaining input in the same
+        // private generation. A failed write cannot publish half of the turn.
+        update { book in
+            book.local.identifyConversation(assistantID)
+            book.local.assistant = assistantSession
+            book.local.assistantLog = Array(([day.iso + " · " + route] + (book.local.assistantLog ?? [])).prefix(80))
+            if book.local.workInProgress == nil { book.local.workInProgress = [:] }
+            book.local.workInProgress?["studio"] = studio == StudioDraft() ? nil : try JSONEncoder().encode(studio)
+            book.local.workInProgress?["assistant-text"] = try assistantInput.nonempty.map { _ in
+                try JSONEncoder().encode(assistantInput)
             }
         }
     }

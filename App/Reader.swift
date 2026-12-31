@@ -201,15 +201,10 @@ private struct ArticleBody: View {
                                     case .table(let rows,_): text = rows.map { $0.joined(separator:" · ") }.joined(separator:"\n")
                                     case .picture(let caption,_): text = caption
                                     }
-                                    guard app.studio.material.isEmpty else {
-                                        app.notice("请先移除助手中的旧材料")
-                                        return
-                                    }
-                                    app.studio.consumed = nil
-                                    app.studio.material = String(text.prefix(12000))
-                                    app.studio.source = row.url ?? ""
+                                    guard text.nonempty != nil, !app.chatRequiresUnlock, !app.assistantBusy else { return }
                                     app.assistantOpen = true
                                     app.voicePhase = .typing
+                                    _ = app.enqueueAttachments([.quote(text, name: "引用段落", source: row.url ?? "")])
                                 }
                             }
                         }

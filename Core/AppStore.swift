@@ -277,6 +277,8 @@ final class AppStore {
     var selection: Set<String> = []
     var isSelecting = false
     var activePanel = false
+    // A chat survives input-mode changes. Generation also changes on close and service switches.
+    var assistantID = UUID()
     var studioGeneration = UUID()
     var remoteCardIDs = Set<UUID>()
     var explicitRevision = false
@@ -295,6 +297,8 @@ final class AppStore {
             }
         }
     }
+    var spokenConversation: SpokenConversation?
+    var spokenRequest: SpokenConversation.Turn?
     var assistantInput = ""
     var studio = StudioDraft()
     var priorCards: [AssistantCard] = []

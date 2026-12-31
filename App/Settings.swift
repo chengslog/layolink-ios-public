@@ -697,21 +697,7 @@ struct PreferenceView: View {
         .alert("清除本机的助手会话与草稿？", isPresented: $askHistory) {
             Button("取消", role: .cancel) {}
             Button("清除", role: .destructive) {
-                if app.update({ book in
-                    book.local.optionsValue.keepChat = false
-                    book.local.assistant = nil
-                    book.local.assistantLog = nil
-                    book.local.workInProgress?["studio"] = nil
-                    book.local.workInProgress?["assistant-text"] = nil
-                    return true
-                }) == true {
-                    app.studio = StudioDraft()
-                    app.priorCards = []
-                    app.report = LocalReport()
-                    app.assistantSession = []
-                    app.assistantInput = ""
-                    app.assistantReply = nil
-                }
+                app.clearStudio(disableHistory: true)
             }
         } message: {
             Text("关闭后会立即清除当前设备上的助手对话和草稿，待办与投资记录不受影响。")

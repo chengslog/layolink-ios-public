@@ -21,6 +21,132 @@ enum BrandMarkGeometry {
     }
 }
 
+/// Only the Today root owns this visual state. Its scroll view keeps a constant content inset.
+struct TodayHeadingMotion: Equatable {
+    static let travel: CGFloat = 48
+    private(set) var offset: CGFloat = 0
+    private(set) var progress: CGFloat = 0
+    private var snap: (offset: CGFloat, target: CGFloat)?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.offset == rhs.offset && lhs.progress == rhs.progress
+            && lhs.snap?.offset == rhs.snap?.offset && lhs.snap?.target == rhs.snap?.target
+    }
+
+    mutating func track(_ y: CGFloat, reduced: Bool) {
+        offset = max(0, y)
+        if reduced {
+            snap = nil
+            if offset >= Self.travel + 4 { progress = 1 }
+            else if offset <= Self.travel - 4 { progress = 0 }
+            else { progress = progress >= 0.5 ? 1 : 0 }
+            return
+        }
+        let raw = min(1, offset / Self.travel)
+        if let anchor = snap, raw > 0, raw < 1 {
+            let towardEnd = anchor.target == 1 ? offset >= anchor.offset : offset <= anchor.offset
+            if towardEnd {
+                // A continued scroll after a visual snap must never reverse the heading.
+                progress = anchor.target
+                // Move the anchor along too, so the first reverse pixel (even
+                // after a second, same-direction swipe) moves the heading.
+                snap = (offset, anchor.target)
+                return
+            }
+            let remaining = 1 - abs(offset - anchor.offset) / 16
+            if remaining > 0 {
+                progress = min(1, max(0, raw + (anchor.target - anchor.offset / Self.travel) * remaining))
+                return
+            }
+        }
+        progress = raw
+        snap = nil
+    }
+
+    mutating func settle(reduced: Bool) {
+        let raw = offset / Self.travel
+        guard !reduced, raw > 0.15, raw < 0.85 else { return }
+        progress = raw >= 0.5 ? 1 : 0
+        snap = (offset, progress)
+    }
+}
+
+extension HomeSyncStatus {
+    var isPendingCaption: Bool {
+        switch self {
+        case .paused, .pending, .syncing, .waiting: return true
+        case .conflict, .problem, .synced: return false
+        }
+    }
+
+    /// A new fault always wins. Only successful completion may briefly retain P2.
+    static func caption(for status: Self?, retaining previous: Self?) -> Self? {
+        if case .synced? = status, let previous, previous.isPendingCaption { return previous }
+        return status
+    }
+
+    var compactCaption: String? {
+        switch self {
+        case .synced: return nil
+        case .conflict: return "有冲突"
+        case .problem: return "连接异常"
+        case .syncing: return "同步中"
+        case .pending: return "待上传"
+        case .paused: return "已暂停"
+        case .waiting: return "等待首次资料"
+        }
+    }
+}
+
+/// The track includes the capsule padding, never the independent assistant or add controls.
+struct DockTrack {
+    let size: CGSize
+    private let inset = DockLayout.capsulePadding
+    var slot: CGFloat { max(0, size.width - 2 * inset) / CGFloat(AppTab.allCases.count) }
+    var innerHeight: CGFloat { size.height - 2 * inset }
+    func center(_ tab: AppTab) -> CGFloat {
+        let index = AppTab.allCases.firstIndex(of: tab) ?? 0
+        return inset + (CGFloat(index) + 0.5) * slot
+    }
+
+    func target(at point: CGPoint) -> AppTab? {
+        guard slot > 0, size.height > 0, CGRect(origin: .zero, size: size).contains(point) else { return nil }
+        let radius = size.height / 2
+        let dx = max(0, radius - min(point.x, size.width - point.x))
+        let dy = abs(point.y - radius)
+        guard dx * dx + dy * dy <= radius * radius else { return nil }
+        let tabs = AppTab.allCases
+        return tabs[min(tabs.count - 1, max(0, Int((point.x - inset) / slot)))]
+    }
+
+    struct Contact: Equatable {
+        var origin: AppTab
+        var candidate: AppTab?
+        var dragging: Bool
+        var center: CGFloat
+        var highlight: CGPoint
+        var destination: AppTab? { dragging || candidate == origin ? candidate : nil }
+    }
+
+    func contact(start: CGPoint, current: CGPoint, previous: Contact?) -> Contact? {
+        guard let origin = target(at: start) else { return nil }
+        let dx = current.x - start.x
+        let dragging = previous?.dragging == true || (abs(dx) > 6 && abs(dx) > abs(current.y - start.y))
+        let proposed = center(origin) + dx
+        // Derive the two end stops with the same arithmetic as the slot centers.
+        let first = center(AppTab.allCases.first ?? origin)
+        let last = center(AppTab.allCases.last ?? origin)
+        let clamped = max(first, min(last, proposed))
+        let excess = proposed - clamped
+        // A soft, bounded extension keeps the magnified lens inside the clipped track.
+        let damped = clamped + (inset - 1) * excess / (abs(excess) + 12)
+        let highlight = CGPoint(x: min(1, max(0, 0.5 + (current.x - damped) / slot)),
+                                y: min(1, max(0, current.y / size.height)))
+        return Contact(origin: origin, candidate: target(at: current), dragging: dragging, center: damped,
+                       highlight: highlight)
+    }
+}
+
 struct DockLayout {
     static let height: CGFloat = 54
     static let narrowHeight: CGFloat = 48
@@ -625,6 +751,9 @@ extension AppStore {
             guard workspace.local.workInProgress?[key] != bytes else { return }
             update { state in
                 if state.local.workInProgress == nil { state.local.workInProgress = [:] }
+                if (key == "assistant-text" || key == "studio") && prefs.keepChat {
+                    state.local.identifyConversation(assistantID)
+                }
                 state.local.workInProgress?[key] = bytes
             }
         } catch { message = "草稿暂存失败。" }
@@ -987,14 +1116,87 @@ extension AppStore {
         composing = false
     }
     var chatRequiresUnlock: Bool {
-        prefs.useBiometrics && !accessGranted && (assistantInput.nonempty != nil || !assistantSession.isEmpty || studio != StudioDraft())
+        // Check before the very first attachment/utterance too. If authorization
+        // depended on having a draft, writing the pending item would lock its own callback.
+        prefs.useBiometrics && !accessGranted
     }
     func restoreAssistantDraft() {
-        studio = prefs.keepChat ? (unpack(StudioDraft.self, key:"studio") ?? StudioDraft()) : StudioDraft()
+        let keep = prefs.keepChat
+        let slot = AssistantThread(id: keep ? workspace.local.conversations?.current ?? UUID() : UUID(),
+                                   messages: keep ? workspace.local.assistant ?? [] : [],
+                                   input: keep ? unpack(String.self, key: "assistant-text") ?? "" : "",
+                                   studio: keep ? unpack(StudioDraft.self, key: "studio") ?? StudioDraft() : StudioDraft())
+        installAssistant(slot)
+    }
+    private func installAssistant(_ slot: AssistantThread) {
+        isolateStudio()
+        assistantID = slot.id
+        assistantSession = slot.messages
+        assistantInput = slot.input
+        studio = slot.studio
+        studio.suspendReads()
         priorCards = []
         report = LocalReport()
-        assistantSession = prefs.keepChat ? (workspace.local.assistant ?? []) : []
-        assistantInput = prefs.keepChat ? (unpack(String.self, key: "assistant-text") ?? "") : ""
+        studioExpanded = false
+        assistantReply = nil
+    }
+
+    // The sole fresh-chat entry. Keyboard, photo/camera dismissal, a voice exit
+    // and the contextual editor deliberately never call this function.
+    @discardableResult func openAssistantFromStar() -> Bool {
+        guard !assistantOpen, voicePhase == .inactive, !assistantBusy, !chatRequiresUnlock, !savingCards else { return false }
+        let blank = AssistantThread(id: UUID(), messages: [], input: "", studio: StudioDraft())
+        guard switchAssistant(to: blank) else { return false }
+        folderReveal = nil
+        refreshDay()
+        assistantOpen = true
+        voicePhase = .typing
+        return true
+    }
+    var savedConversations: [AssistantThread] {
+        guard prefs.keepChat, !isLocked else { return [] }
+        return workspace.local.conversations?.saved ?? []
+    }
+    @discardableResult func openConversation(_ id: UUID) -> Bool {
+        guard assistantOpen, !assistantBusy, !savingCards, spokenConversation == nil, !isLocked,
+              let saved = savedConversations.first(where: { $0.id == id }) else { return false }
+        return switchAssistant(to: saved)
+    }
+    private func switchAssistant(to next: AssistantThread) -> Bool {
+        let previous = AssistantThread(id: assistantID, messages: assistantSession,
+                                       input: assistantInput, studio: studio)
+        if prefs.keepChat && (previous.hasContent || next.hasContent || workspace.local.assistant != nil ||
+                              workspace.local.workInProgress?["studio"] != nil ||
+                              workspace.local.workInProgress?["assistant-text"] != nil) {
+            // Commit both sides in a single private generation. Do not replace a
+            // working draft or expose an old slot when the write fails.
+            guard update({ book in
+                var archive = book.local.conversations ?? AssistantArchive(current: assistantID)
+                archive.saved.removeAll { $0.id == previous.id || $0.id == next.id }
+                if previous.hasContent { archive.saved.insert(previous, at: 0) }
+                archive.current = next.id
+                book.local.conversations = archive
+                book.local.assistant = next.messages.isEmpty ? nil : next.messages
+                if next.hasContent, book.local.workInProgress == nil { book.local.workInProgress = [:] }
+                book.local.workInProgress?["assistant-text"] = try next.input.nonempty.map { _ in try JSONEncoder().encode(next.input) }
+                book.local.workInProgress?["studio"] = next.studio == StudioDraft() ? nil : try JSONEncoder().encode(next.studio)
+                return true
+            }) == true else { return false }
+        }
+        installAssistant(next)
+        return true
+    }
+    func clearStudio(disableHistory: Bool = false) {
+        guard update({ book in
+            if disableHistory { book.local.optionsValue.keepChat = false }
+            book.local.assistant = nil
+            book.local.assistantLog = nil
+            book.local.conversations = nil
+            book.local.workInProgress?["studio"] = nil
+            book.local.workInProgress?["assistant-text"] = nil
+            return true
+        }) == true else { return }
+        installAssistant(AssistantThread(id: UUID(), messages: [], input: "", studio: StudioDraft()))
     }
     // A first hold floats above the current screen. A repeat hold over a
     // draft must preserve the room already reserved for its editor.
@@ -1018,7 +1220,9 @@ extension AppStore {
             voicePhase = .inactive
             return
         }
+        if let speech = spokenConversation { endSpeech(speech.id) }
         stopStudio()
+        studio.suspendReads()
         assistantReply = nil
         if prefs.keepChat {
             if studio == StudioDraft() { discard("studio") } else { stash(studio,key:"studio") }
@@ -1073,6 +1277,7 @@ extension AppStore {
             context.title = context.section?.rawValue ?? "待办"
         }
         let config = prefs
+        let generation = studioGeneration
         let today = day
         assistantBusy = true
         assistantReply = nil
@@ -1080,7 +1285,7 @@ extension AppStore {
             do {
                 let answer = try await AssistantEngine.answer(
                     input, context: context, day: today, config: config, token: token, history: [])
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.studioGeneration == generation else { return }
                 self.assistantBusy = false
                 self.assistantSession.append(.init(role: "user", text: input, context: context.title))
                 self.assistantSession.append(.init(role: "assistant", text: answer.reply, context: context.title))
@@ -1094,7 +1299,7 @@ extension AppStore {
                     }
                 }
             } catch {
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, self?.studioGeneration == generation else { return }
                 self?.assistantBusy = false
                 self?.message = error.localizedDescription
             }

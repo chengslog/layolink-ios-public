@@ -28,6 +28,10 @@ def launch(stage):
     for _ in range(200):
         if marker.exists() and marker.read_bytes()==b'ok':
             break
+        status = list(marker.parent.glob('fixture.'+stage+'-keychain-status-*'))
+        if status:
+            print('Fixture milestones:', sorted(p.name for p in marker.parent.glob('fixture.*')))
+            raise SystemExit('Missing upgrade evidence at '+stage+' (synthetic keychain write failed)')
         time.sleep(0.5)
     else:
         print('Fixture milestones:', [p.name for p in marker.parent.glob('fixture.*')])
@@ -35,7 +39,7 @@ def launch(stage):
     sim('terminate',bundle)
     print('PASS   Upgrade simulator '+stage,flush=True)
 
-for build,source,stage in [('49',root/'Build/Previous','seed'),('50',root,'upgrade')]:
+for build,version,source,stage in [('50','0.9.13',root/'Build/Previous','seed'),('51','0.9.14',root,'upgrade')]:
     copy=out/('migration-'+build)
     copy.mkdir()
     for d in ['Core','App','Resources','ChaoXi.xcodeproj','Share']:
@@ -51,13 +55,25 @@ for build,source,stage in [('49',root/'Build/Previous','seed'),('50',root,'upgra
                 try checkUpgrade(archive, sample:sample, now:now)
             }''')
     store.write_text(swift+'\n'+(root/'Validation/Upgrade.swift.fragment').read_text('utf8'),encoding='utf8')
+    flags = ['SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) UPGRADE_CURRENT'] if stage=='upgrade' else []
+    # Only the two disposable upgrade apps need simulator-local entitlements
+    # for the synthetic Keychain round trip. Never set a signing environment.
     subprocess.run(['xcodebuild','-quiet','-project','ChaoXi.xcodeproj','-scheme','ChaoXi','-configuration','Debug',
-                    '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(copy/'derived'),'build'],
+                    '-sdk','iphonesimulator','-destination','platform=iOS Simulator,id='+device,
+                    '-derivedDataPath',str(copy/'derived'),'CODE_SIGN_IDENTITY=-','DEVELOPMENT_TEAM=',
+                    'PROVISIONING_PROFILE_SPECIFIER=',*flags,'build'],
                     cwd=copy,check=True)
     app=copy/'derived/Build/Products/Debug-iphonesimulator/ChaoXi.app'
     info=plistlib.loads((app/'Info.plist').read_bytes())
-    assert (info['CFBundleIdentifier'],info['CFBundleVersion'])==(bundle,build)
+    assert (info['CFBundleIdentifier'],info['CFBundleVersion'],info['CFBundleShortVersionString'])==(bundle,build,version)
+    assert info['CFBundleSupportedPlatforms']==['iPhoneSimulator']
+    signing=subprocess.check_output(['codesign','-d','--verbose=2',str(app)],
+                                    stderr=subprocess.STDOUT,text=True).splitlines()
+    assert 'Signature=adhoc' in signing and not any(line.startswith('Authority=') for line in signing)
+    print('PASS   Temporary simulator-only ad hoc identity',build,flush=True)
+    print('Install',bundle,version,build,flush=True)
     sim('install',str(app))
     launch(stage)
 launch('reopen')
-print('PASS   Upgrade 49 to 50 without uninstall: tasks, positions, records, cached image, drafts, outbox, paired keychain, recovery archives, soft_monolith theme, legacy dusk migration and dark mode')
+print('PASS   Upgrade 50 to 51 without uninstall: tasks, positions, records, cached image, drafts, outbox, paired keychain, recovery archives, soft_monolith theme, legacy dusk migration and dark mode')
+print('PASS   Reopen 51 with private conversation, text, card and image retained, empty foreground chat and explicit history restore')
