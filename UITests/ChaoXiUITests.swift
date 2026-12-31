@@ -2065,7 +2065,15 @@ final class ChaoXiUITests: XCTestCase {
     }
 
     @MainActor private func tray(_ app:XCUIApplication) {
-        let add = find(app,"assistant.attach").frame
+        let trigger = find(app,"assistant.attach")
+        let add = settledFrame(trigger)
+        let text = find(app, "assistant.input").frame
+        XCTAssertTrue(trigger.isHittable)
+        XCTAssertEqual(trigger.label, "添加附件")
+        XCTAssertEqual(add.width, 44, accuracy: 0.5)
+        XCTAssertEqual(add.height, 44, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(add.midY, text.minY)
+        XCTAssertLessThanOrEqual(add.midY, text.maxY)
         tap(app,"assistant.attach")
         XCTAssertFalse(app.descendants(matching:.any)["assistant.attach.done"].exists)
         let commands = [("assistant.photo", "照片"), ("assistant.camera", "拍照"),
