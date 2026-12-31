@@ -130,7 +130,7 @@ struct TaskPage: View {
     var selectedToday: Bool { scope == .list(.today) }
     private var planning: Bool { scope == .list(.upcoming) }
     var pick: Bool { app.isSelecting && active }
-    var body: some View {
+    private var pageLayers: some View {
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 Group {
@@ -178,11 +178,27 @@ struct TaskPage: View {
             withAnimation(reduceCardMotion ? nil : LayoMotion.containerLayout) { completing = nil }
         }
         .onChange(of: active) { _, _ in clearCompletion() }
+    }
+
+    private var confirmingDeletion: Binding<Bool> {
+        Binding<Bool>(
+            get: { deletionReview != nil },
+            set: { shown in if !shown { deletionReview = nil } }
+        )
+    }
+
+    private var liveDeletionReview: TaskDeletionReview? {
+        guard deletionReview != nil else { return nil }
+        return TaskDeletionReview(book: book, selection: app.selection)
+    }
+
+    private var selectionContent: some View {
+        pageLayers
         .onChange(of: pick) { _, _ in
             clearCompletion()
             deletionReview = nil
         }
-        .onChange(of: pick ? selectableIDs : []) { _, ids in
+        .onChange(of: pick ? selectableIDs : Set<String>()) { _, ids in
             if pick { app.selection.formIntersection(ids) }
         }
         .onChange(of: app.selection) { _, ids in
@@ -192,21 +208,22 @@ struct TaskPage: View {
                 UIAccessibility.post(notification: .announcement, argument: "已选 \(ids.count)")
             }
         }
-        .onChange(of: deletionReview == nil ? nil : TaskDeletionReview(book: book, selection: app.selection)) { _, live in
+        .onChange(of: liveDeletionReview) { _, live in
             guard let review = deletionReview, review != live else { return }
             deletionReview = nil
             app.notice("选中项或子项已变化，请重新确认删除。")
             deleteFocused = true
         }
-        .alert("删除待办？", isPresented: Binding(
-            get: { deletionReview != nil },
-            set: { if !$0 { deletionReview = nil } }
-        ), presenting: deletionReview) { review in
+        .alert("删除待办？", isPresented: confirmingDeletion, presenting: deletionReview) { review in
             Button("取消", role: .cancel) { deleteFocused = true }
             Button("删除", role: .destructive) { confirmDeletion(review) }
         } message: { review in
             Text("共 \(review.affected.count) 项（含子项，已去重）。删除后可撤销，或从最近删除中恢复。")
         }
+    }
+
+    var body: some View {
+        selectionContent
         .onChange(of: filter) { _, _ in clearCompletion() }
         .onChange(of: app.folderShortcut, initial: true) { _, request in
             guard active, let request, request.scope == scope else { return }
