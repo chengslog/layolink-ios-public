@@ -2111,6 +2111,14 @@ final class ChaoXiUITests: XCTestCase {
 
     @MainActor private func openSavedChat(_ app: XCUIApplication, draft: Bool = true) {
         tap(app,"assistant.open")
+        if !app.descendants(matching: .any)["assistant.empty"].exists {
+            // Restrict diagnostics to state and known control IDs. No user content.
+            let visible = ["assistant.open", "assistant.input", "assistant.attach", "assistant.history",
+                           "assistant.thread", "assistant.live", "tab.today"].filter {
+                app.descendants(matching: .any)[$0].exists
+            }
+            print("D51 CHAT app state \(app.state.rawValue) controls \(visible)")
+        }
         XCTAssertTrue(find(app, "assistant.empty").exists)
         XCTAssertFalse(app.buttons["assistant.send"].exists)
         tap(app, "assistant.history")

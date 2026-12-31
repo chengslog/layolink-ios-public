@@ -154,7 +154,7 @@ private struct AttachmentPresentation: Identifiable {
 /// pull-down morph covers the source even with a custom attachment point.
 /// Present those actions in a native upward popover there so UIKit can
 /// enforce the source exclusion rect and handle outside taps and dismissal.
-private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
+private struct ComposerAttachmentMenu: UIViewRepresentable {
     typealias Kind = AttachmentPresentation.Kind
     let generation: UUID
     let select: (Kind) -> Void
@@ -182,12 +182,19 @@ private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
         }
     }
 
-    final class Host: UIViewController, UIPopoverPresentationControllerDelegate {
+    @MainActor final class Host: NSObject, UIPopoverPresentationControllerDelegate {
         let button = Trigger(frame: .zero)
         var commands: UIMenu?
         private var active: UIViewController?
 
-        override func loadView() { view = button }
+        private var presenter: UIViewController? {
+            var responder: UIResponder? = button
+            while let current = responder {
+                if let controller = current as? UIViewController { return controller }
+                responder = current.next
+            }
+            return nil
+        }
 
         func invalidate() {
             button.generation = nil
@@ -202,7 +209,8 @@ private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
 
         @objc func showCommands() {
             guard let commands, active == nil, button.generation != nil,
-                  button.isEnabled, button.window != nil else { return }
+                  button.isEnabled, button.window != nil, let presenter,
+                  presenter.presentedViewController == nil else { return }
             let panel = UIViewController()
             panel.modalPresentationStyle = .popover
             guard let popover = panel.popoverPresentationController else { return }
@@ -247,7 +255,7 @@ private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
             panel.preferredContentSize = CGSize(width: 224, height: height + 16)
             active = panel
             button.accessibilityValue = "已展开"
-            present(panel, animated: true) { [weak self, weak panel] in
+            presenter.present(panel, animated: true) { [weak self, weak panel] in
                 guard let self, let panel, active === panel else { return }
                 UIAccessibility.post(notification: .screenChanged, argument: list.arrangedSubviews.first)
             }
@@ -283,8 +291,10 @@ private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
         }
     }
 
-    func makeUIViewController(context: Context) -> Host {
-        let host = Host()
+    func makeCoordinator() -> Host { Host() }
+
+    func makeUIView(context: Context) -> Trigger {
+        let host = context.coordinator
         let button = host.button
         if #available(iOS 26.0, *) {
             button.addTarget(host, action: #selector(Host.showCommands), for: .primaryActionTriggered)
@@ -296,17 +306,17 @@ private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
         button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
         button.accessibilityLabel = "添加附件"
         button.accessibilityIdentifier = "assistant.attach"
-        return host
+        return button
     }
 
-    func updateUIViewController(_ host: Host, context: Context) {
-        let button = host.button
+    func updateUIView(_ button: Trigger, context: Context) {
+        let host = context.coordinator
         button.isEnabled = context.environment.isEnabled
         button.tintColor = UIColor(Color.ink)
         button.choose = select
         button.restoreFocus = restoreFocus
         guard button.generation != generation else { return }
-        host.invalidate()
+        if button.generation != nil { host.invalidate() }
         button.generation = generation
         let ticket = generation
         func command(_ title: String, _ hint: String, _ symbol: String, _ id: String, _ kind: Kind) -> UIAction {
@@ -328,10 +338,10 @@ private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
         else { button.menu = menu }
     }
 
-    static func dismantleUIViewController(_ host: Host, coordinator: ()) {
+    static func dismantleUIView(_ button: Trigger, coordinator host: Host) {
         host.invalidate()
-        host.button.choose = nil
-        host.button.restoreFocus = nil
+        button.choose = nil
+        button.restoreFocus = nil
     }
 }
 
