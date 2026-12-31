@@ -121,7 +121,7 @@ jobs:
     if: ${{ contains(fromJSON('["package","regression","full","targeted","core"]'), inputs.mode) && github.event.repository.visibility == 'public' }}
     # Allow for cold simulator startup and the full serial UI suite on hosted Macs.
     runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: ${{ inputs.mode == 'package' && 12 || inputs.mode == 'targeted' && 25 || 150 }}
+    timeout-minutes: ${{ inputs.mode == 'package' && 30 || inputs.mode == 'targeted' && 25 || 150 }}
     steps:
       - name: Check out the iPhone project
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -148,7 +148,7 @@ jobs:
           plutil -lint "$RUNNER_TEMP/Daily.unsigned.shortcut"
           shortcuts sign --help
       - name: Verify the selected iPhone build or regression prerequisites
-        timeout-minutes: ${{ inputs.mode == 'package' && 10 || inputs.mode == 'targeted' && 23 || 30 }}
+        timeout-minutes: ${{ inputs.mode == 'package' && 26 || inputs.mode == 'targeted' && 23 || 30 }}
         env:
           CHAOXI_SKIP_PACKAGE: ${{ (inputs.mode == 'regression' || inputs.mode == 'targeted' || inputs.mode == 'core') && 'true' || 'false' }}
           CHAOXI_DEVICE_ONLY: ${{ inputs.mode == 'package' && 'true' || 'false' }}

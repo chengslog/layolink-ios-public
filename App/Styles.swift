@@ -953,16 +953,20 @@ private struct RootHeading: View {
             Text(title).cx(metrics.titleSize, .bold, capped: true)
                 .tracking(-0.02 * metrics.titleSize).lineLimit(1).minimumScaleFactor(0.8)
                 .foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader).cxID("home.title")
-            Text(hint ?? homeDate(app)).cx(12, capped: true).monospacedDigit()
+            let subtitle = Text(hint ?? homeDate(app)).cx(12, capped: true).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.inkSecondary)
-                .opacity(metrics.subtitleOpacity).accessibilityHidden(!visible).cxID("home.subtitle")
-            if showsHomeActions, let caption {
+            if visible {
+                subtitle.opacity(metrics.subtitleOpacity).cxID("home.subtitle")
+            } else {
+                // Preserve the label's intrinsic width until the status finishes
+                // sliding. A zero-opacity accessibility node can retain focus.
+                subtitle.hidden().accessibilityHidden(true)
+            }
+            if showsHomeActions, let caption, persistent || visible {
                 // The same hit target travels with a fault or pending operation.
                 // A successful timestamp fades away with the regular summary.
                 HomeSyncButton(status: caption)
                     .opacity(persistent ? 1 : metrics.subtitleOpacity)
-                    .allowsHitTesting(persistent || visible)
-                    .accessibilityHidden(!persistent && !visible)
             }
         }
         .overlay(alignment: .topTrailing) {

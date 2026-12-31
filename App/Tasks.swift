@@ -590,6 +590,11 @@ private struct TaskLineLabel: View, Equatable {
     }
 }
 
+struct TaskLineStatus: Equatable {
+    let completed: Bool
+    let hasSubitems: Bool
+}
+
 struct TaskLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var motionReduced
@@ -605,6 +610,7 @@ struct TaskLine: View {
     var onSelect: (() -> Void)?
     var planLabel: String? = nil
     var onComplete: ((TodoItem) -> Void)? = nil
+    var status: TaskLineStatus? = nil
     @State private var offset: CGFloat = 0
     private var selected: Bool { app.selection.contains(row.id) }
     private var canSwipe: Bool {
@@ -625,7 +631,8 @@ struct TaskLine: View {
             : TaskDeadline(row.deadline, day: app.day, now: app.now)
         let overdue = due?.overdue == true
         let swipeEnabled = canSwipe
-        let completed = onComplete == nil ? row.done : app.isCompleted(row)
+        let completed = status?.completed ?? (onComplete == nil ? row.done : app.isCompleted(row))
+        let hasSubitems = status?.hasSubitems ?? app.hasSubitems(row.id)
         HStack(spacing: 0) {
             Button(action: toggle) {
                 TaskTick(done: completed, muted: completed, overdue: overdue).hitArea()
@@ -638,7 +645,7 @@ struct TaskLine: View {
             .cxID((simple ? "home." : "") + "check." + row.id)
             Button { if !selecting { onEdit() } } label: {
                 TaskLineLabel(title: row.title, context: context.nonempty, due: due, completed: completed,
-                              hasSubitems: app.hasSubitems(row.id), repeats: row.repeatRule != nil,
+                              hasSubitems: hasSubitems, repeats: row.repeatRule != nil,
                               reminder: row.reminder != nil, evening: simple && row.startDate == app.day.eveningStart,
                               planLabel: planLabel, large: typeSize.isAccessibilitySize).equatable()
             }
@@ -677,7 +684,7 @@ struct TaskLine: View {
                         .cxID("selection.row." + row.id)
                     } else if showStar {
                         if !row.done && !app.day.contains(row.startDate) { addToToday }
-                    } else {
+                    } else if overdue || row.tags?.isEmpty == false {
                         HStack(spacing: 2) {
                             ForEach(Array((row.tags ?? []).prefix(3)), id: \.self) { id in
                                 if let item = app.workspace.group(.tags, id: id) {

@@ -75,6 +75,15 @@
     "timing": [
       "testTaskPageTiming52"
     ],
+    "reorder-and-status": [
+      "testDirectoryOrder",
+      "testTaskOrder",
+      "testSwipeAndOrder",
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testHomeSyncStatusAndReturnToEachTab",
+      "testEveningAndLogbook"
+    ],
     "draft-anchor": [
       "testLongDraftAnchor52"
     ],

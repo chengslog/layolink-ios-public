@@ -14,6 +14,17 @@ struct RowPositions: PreferenceKey {
         value.merge(nextValue(), uniquingKeysWith: { _, b in b })
     }
 }
+
+// Resolve the visible task targets together in the page's coordinate space.
+// A GeometryReader on every row also tracks every intermediate navigation frame.
+private struct TaskDropAnchors: PreferenceKey {
+    typealias Value = [String: Anchor<CGRect>]
+    static var defaultValue: Value { [:] }
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+    }
+}
+
 extension View {
     func targetFrame(_ key: String) -> some View {
         background {
@@ -22,6 +33,33 @@ extension View {
                     Color.clear.preference(key: RowPositions.self, value: [key: proxy.frame(in: .global)])
                 }
             }
+        }
+    }
+    func taskDropFrame(_ key: String?) -> some View {
+        background {
+            if let key {
+                Color.clear.anchorPreference(key: TaskDropAnchors.self, value: .bounds) { [key: $0] }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+    func resolveTaskDropFrames() -> some View {
+        backgroundPreferenceValue(TaskDropAnchors.self) { anchors in
+            if !anchors.isEmpty {
+                GeometryReader { page in
+                    let origin = page.frame(in: .global).origin
+                    let frames = anchors.mapValues { anchor in
+                        page[anchor].offsetBy(dx: origin.x, dy: origin.y)
+                    }
+                    Color.clear.preference(key: RowPositions.self, value: frames)
+                }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+    @ViewBuilder fileprivate func liftTarget(_ anchor: RowAnchor, enabled: Bool) -> some View {
+        switch anchor {
+        case .task, .heading: taskDropFrame(enabled ? anchor.key : nil)
+        default: targetFrame(enabled ? anchor.key : "unused")
         }
     }
     func lifted(_ target: RowAnchor, _ label: String, enabled: Bool = true) -> some View {
@@ -71,7 +109,7 @@ private struct LiftModifier: ViewModifier {
                 }
             }
             .makesRoom(for: anchor)
-            .targetFrame(allowed ? anchor.key : "unused")
+            .liftTarget(anchor, enabled: allowed)
             .accessibilityActions {
                 if allowed {
                     Button("上移") { app.accessibleMove(anchor, label: label, up: true) }

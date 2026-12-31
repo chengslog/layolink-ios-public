@@ -75,12 +75,47 @@ struct TaskRowStack<Content: View>: View {
     }
 }
 
+// One set of commands per mounted page. These resolve the current store and
+// @State at invocation, never a captured filter, row or completion snapshot.
+private struct TaskPageActions: Equatable {
+    enum Action { case edit, schedule, select, complete }
+    let lifetime: UUID
+    let store: ObjectIdentifier
+    let dispatch: (Action, TodoItem) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.lifetime == rhs.lifetime && lhs.store == rhs.store
+    }
+}
+
+// Make the full set of row inputs explicit. A new workspace still refreshes
+// the parent, but unchanged rows keep their gesture, focus and button state.
+private struct TaskPageLine: View, Equatable {
+    let row: TodoItem
+    let scope: TaskScope
+    let selecting: Bool
+    let project: Bool
+    let context: String
+    let planLabel: String?
+    let status: TaskLineStatus
+    let actions: TaskPageActions
+
+    var body: some View {
+        TaskLine(row: row, scope: scope, simple: false, selecting: selecting, showStar: project,
+                 context: context, onEdit: { actions.dispatch(.edit, row) },
+                 onSchedule: { actions.dispatch(.schedule, row) },
+                 onSelect: { actions.dispatch(.select, row) }, planLabel: planLabel,
+                 onComplete: { actions.dispatch(.complete, $0) }, status: status)
+    }
+}
+
 struct TaskPage: View {
     @Environment(AppStore.self) var app
     @Environment(\.cxBottom) var bottom
     @Environment(\.accessibilityReduceMotion) var reduceCardMotion
     let scope: TaskScope
     var embeddedHome = false
+    @State private var rowLifetime = UUID()
     @State var panel: TaskPanel?
     @State var deletionReview: TaskDeletionReview?
     @AccessibilityFocusState var deleteFocused: Bool
@@ -156,6 +191,7 @@ struct TaskPage: View {
                     }
                 }
                 // Keep the list viewport stable as the floating controls give way to the card.
+                .resolveTaskDropFrames()
                 .targetFrame(active ? "task.list" : "unused")
                 .frame(height: editing ? listHeight : nil, alignment: .top)
                 .allowsHitTesting(!editing && panel == nil)
@@ -347,6 +383,16 @@ struct TaskPage: View {
         let editingID = active ? app.taskDraft?.id : nil
         let expanded = visibleExpansion
         let deferGroups = scope == .list(.logbook) || groups.count > 8
+        let actions = TaskPageActions(lifetime: rowLifetime, store: ObjectIdentifier(app)) { action, row in
+            switch action {
+            case .edit: openRow(row)
+            case .schedule: quickSchedule(row)
+            case .select:
+                app.isSelecting = true
+                app.selection.toggleValue(row.id)
+            case .complete: complete(row)
+            }
+        }
         let entryHeight = TaskCardLayout.entryHeight(body: bodyHeight, available: height - bottom)
         // Keep real stages and the plan timeline available as drop targets.
         let hasStages = isProject && groups.contains { $0.id != "none" || $0.doneCount > 0 }
@@ -375,15 +421,15 @@ struct TaskPage: View {
                             .taskSlot(draft.id, selected: draft.id, expansion: expanded)
                     }
                     let currentStage = isProject ? groups.firstIndex { !$0.rows.isEmpty } : nil
-                    let first = groups.firstIndex { $0.isVisible(project: isProject) }
-                    ForEach(Array(groups.enumerated()), id: \.element.id) { number, group in
-                        if !noRows && group.isVisible(project: isProject) {
-                            section(group, index: number, first: number == first,
-                                    currentStage: currentStage, entryHeight: entryHeight,
-                                    editingID: editingID, expanded: expanded)
-                                .makesRoom(for: .heading(group.id), section: true)
-                                .targetFrame(isProject && active ? "block:" + RowAnchor.heading(group.id).key : "unused")
-                        }
+                    // One child per identity lets a lazy stack count sections
+                    // without constructing offscreen section bodies.
+                    let visible = groups.enumerated().filter { !noRows && $0.element.isVisible(project: isProject) }
+                    ForEach(visible, id: \.element.id) { number, group in
+                        section(group, index: number, first: number == visible.first?.offset,
+                                currentStage: currentStage, entryHeight: entryHeight,
+                                editingID: editingID, expanded: expanded, actions: actions)
+                            .makesRoom(for: .heading(group.id), section: true)
+                            .taskDropFrame(isProject && active ? "block:" + RowAnchor.heading(group.id).key : nil)
                     }
                     if app.drag?.openingSpace == true { Color.clear.frame(height: LiftState.insertionHeight) }
                 }.taskRows(expanded, editing: editingID != nil)
@@ -459,7 +505,11 @@ struct TaskPage: View {
                 Text(title).cx(17, .semibold, capped: true).foregroundStyle(Color.ink)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
-            .accessibilityElement(children: .combine)
+            // The frame and the accessibility label cover the full icon/title
+            // pair, including for the three-character inbox title.
+            .frame(minWidth: 96, alignment: .center)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
             .accessibilityAddTraits(.isHeader)
             .cxID("task.page.title")
         }
@@ -711,7 +761,7 @@ struct TaskPage: View {
         }
     }
     private func section(_ group: TaskBucket, index: Int, first: Bool, currentStage: Int?, entryHeight: CGFloat,
-                         editingID: String?, expanded: TaskExpansion?) -> some View {
+                         editingID: String?, expanded: TaskExpansion?, actions: TaskPageActions) -> some View {
         let projectGroup = isProject
         let showingDone = showsCompleted(for: group)
         let collapsed = folded(group)
@@ -731,7 +781,7 @@ struct TaskPage: View {
                         if let row = slot.row {
                             let divider = slot.nextID != nil && slot.nextID != expanded?.id
                             line(row, bucket: group, project: projectGroup, showDivider: divider,
-                                 picking: picking, movable: movable)
+                                 picking: picking, movable: movable, actions: actions)
                                 .padding(.leading, projectGroup ? 22 : 0)
                                 .taskSlot(row.id, selected: editingID, expansion: expanded)
                         } else {
@@ -784,7 +834,7 @@ struct TaskPage: View {
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(name)
         .accessibilityAddTraits(.isHeader).cxID("task.group." + group.id)
-        .makesRoom(for: anchor).targetFrame(active && !pick ? anchor.key : "unused")
+        .makesRoom(for: anchor).taskDropFrame(active && !pick ? anchor.key : nil)
         .geometryGroup()
     }
     func stage(for key: String) -> GroupItem.Stage? {
@@ -863,17 +913,14 @@ struct TaskPage: View {
         app.update { w in try w.saveGroup(kind, folder) }
     }
     private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool,
-                      picking: Bool, movable: Bool) -> some View {
-        TaskLine(
-            row: row, scope: scope, simple: false, selecting: picking, showStar: project,
+                      picking: Bool, movable: Bool, actions: TaskPageActions) -> some View {
+        TaskPageLine(
+            row: row, scope: scope, selecting: picking, project: project,
             context: book.rowContext(row, scope: scope, day: app.day),
-            onEdit: { openRow(row) }, onSchedule: { quickSchedule(row) },
-            onSelect: {
-                app.isSelecting = true
-                app.selection.toggleValue(row.id)
-            },
-            planLabel: bucket.period?.rowLabel(for: row), onComplete: complete
-        ).overlay(alignment: .bottom) {
+            planLabel: bucket.period?.rowLabel(for: row),
+            status: TaskLineStatus(completed: app.isCompleted(row), hasSubitems: app.hasSubitems(row.id)),
+            actions: actions
+        ).equatable().overlay(alignment: .bottom) {
             if showDivider {
                 Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
             }

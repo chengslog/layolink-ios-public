@@ -77,6 +77,15 @@
       "timing": [
         "testTaskPageTiming52"
       ],
+      "reorder-and-status": [
+        "testDirectoryOrder",
+        "testTaskOrder",
+        "testSwipeAndOrder",
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52",
+        "testHomeSyncStatusAndReturnToEachTab",
+        "testEveningAndLogbook"
+      ],
       "draft-anchor": [
         "testLongDraftAnchor52"
       ],
@@ -110,223 +119,196 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "f8b346bf14fc573e3a35f8c18a5356dbb36e76e0aed6e974f0469a90b5f2f611",
-  "created": 1798720927,
-  "nonce": "188c4a5ed78c4af6924b93f552b89df3",
+  "inputs": "3ef5e748f3df75d82c8d809653a87bac3b1e5152c06e5433136ee06d61f17181",
+  "created": 1798729599,
+  "nonce": "47513146b34c4f98805ce567de05b37e",
   "checks": {
-    "seed": [
-      "blocked/simulator.upgrade"
-    ],
-    "upgrade": [
-      "blocked/simulator.upgrade"
-    ],
-    "reopen": [
-      "blocked/simulator.upgrade"
-    ],
-    "testAppearanceSelectionAndRelaunch": [
-      "blocked/simulator.ui"
-    ],
-    "testArchiveNavigation49": [
-      "blocked/simulator.ui"
-    ],
-    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
-      "blocked/simulator.ui"
-    ],
-    "testAssistantCalendarDraft": [
-      "blocked/simulator.ui"
-    ],
-    "testAssistantExplicitSelectionAndDraftRecovery": [
-      "blocked/simulator.ui"
-    ],
-    "testAttachmentsStayInChat260": [
-      "blocked/simulator.ui"
-    ],
-    "testBuild50VisualAndNavFixes": [
-      "blocked/simulator.ui"
-    ],
     "testCenteredEmptyListAndReturnFromLeft": [
-      "blocked/simulator.ui"
-    ],
-    "testChatAnchorAndDismissal": [
-      "blocked/simulator.ui"
-    ],
-    "testChecklistLiftAndOutsideSave": [
-      "blocked/simulator.ui"
-    ],
-    "testCompactColumns49": [
-      "blocked/simulator.ui"
-    ],
-    "testCompactDetailClearance50": [
-      "blocked/simulator.ui"
-    ],
-    "testDBatchRequiresExplicitTarget": [
-      "blocked/simulator.ui"
-    ],
-    "testDCatalogModes": [
-      "blocked/simulator.ui"
-    ],
-    "testDPickerDragDoesNotReorder": [
-      "blocked/simulator.ui"
-    ],
-    "testDProjectCardPreservesHeaderAndNote": [
-      "blocked/simulator.ui"
-    ],
-    "testDirectoryOrder": [
-      "blocked/simulator.ui"
-    ],
-    "testDirectorySwipeAndProtection": [
-      "blocked/simulator.ui"
-    ],
-    "testDismissCardToOriginalRow": [
-      "blocked/simulator.ui"
-    ],
-    "testEveningAndLogbook": [
-      "blocked/simulator.ui"
-    ],
-    "testFilterAndPureSelection260": [
-      "blocked/simulator.ui"
-    ],
-    "testFloatingNavigationAndDetailAdd": [
-      "blocked/simulator.ui"
+      "failed/testCenteredEmptyListAndReturnFromLeft.failed",
+      "touch/batch-filter"
     ],
     "testFundsAndSettings": [
-      "blocked/simulator.ui"
-    ],
-    "testHomeShortcutsClearFixedDock": [
-      "blocked/simulator.ui"
-    ],
-    "testHomeSyncStatusAndReturnToEachTab": [
-      "blocked/simulator.ui"
-    ],
-    "testInlineSwitchAndInbox": [
-      "blocked/simulator.ui"
-    ],
-    "testInvestmentMarketAndVisibility": [
-      "blocked/simulator.ui"
+      "failed/testFundsAndSettings.failed"
     ],
     "testInvestmentRootHeaderMotion": [
-      "blocked/simulator.ui"
-    ],
-    "testInvestmentSearchAndTradeRevision": [
-      "blocked/simulator.ui"
-    ],
-    "testLongProjectInteraction52": [
-      "blocked/simulator.ui"
+      "failed/testInvestmentRootHeaderMotion.failed"
     ],
     "testLongTaskListInteraction52": [
-      "blocked/simulator.ui"
-    ],
-    "testPeriodAndCompanyActions": [
-      "blocked/simulator.ui"
-    ],
-    "testPlanDatesAndDrop": [
-      "blocked/simulator.ui"
-    ],
-    "testProjectCalendarAndCardTools": [
-      "blocked/simulator.ui"
+      "failed/testLongTaskListInteraction52.failed",
+      "expanded/reorder-and-status",
+      "touch/long-lists"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow": [
-      "blocked/simulator.ui"
+      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed"
     ],
     "testRootHeaderShortContentAndHealthyStatus": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionAnytime": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionArea": [
-      "blocked/simulator.ui"
+      "failed/testRootHeaderShortContentAndHealthyStatus.failed"
     ],
     "testSelectionInbox": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionLogbook": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionProject": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionSomeday": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionTag": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionToday": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionTodayPreview": [
-      "blocked/simulator.ui"
-    ],
-    "testSelectionUpcoming": [
-      "blocked/simulator.ui"
-    ],
-    "testShortReplyAndMore260": [
-      "blocked/simulator.ui"
+      "failed/testSelectionInbox.failed",
+      "touch/swipe-selection"
     ],
     "testStableNavigation49": [
-      "blocked/simulator.ui"
-    ],
-    "testStarStartsFresh260": [
-      "blocked/simulator.ui"
-    ],
-    "testStudioSingleTaskEditAndUndo": [
-      "blocked/simulator.ui"
-    ],
-    "testSwipeAndOrder": [
-      "blocked/simulator.ui"
+      "failed/testStableNavigation49.failed"
     ],
     "testTaskDirectoryCompactType": [
-      "blocked/simulator.ui"
+      "failed/testTaskDirectoryCompactType.failed"
     ],
     "testTaskDirectoryRows": [
-      "blocked/simulator.ui"
-    ],
-    "testTaskMenusAndEditing": [
-      "blocked/simulator.ui"
-    ],
-    "testTaskOrder": [
-      "blocked/simulator.ui"
-    ],
-    "testTaskPageRoundTrips": [
-      "blocked/simulator.ui"
-    ],
-    "testTaskPageTiming52": [
-      "blocked/simulator.ui"
+      "failed/testTaskDirectoryRows.failed"
     ],
     "testTasksRootHeaderMotion": [
-      "blocked/simulator.ui"
-    ],
-    "testTodayAndQuickEntry": [
-      "blocked/simulator.ui"
+      "failed/testTasksRootHeaderMotion.failed"
     ],
     "testTodayHeadingAndTabTrack260": [
-      "blocked/simulator.ui"
-    ],
-    "testTodayOwnerFits": [
-      "blocked/simulator.ui"
+      "failed/testTodayHeadingAndTabTrack260.failed"
     ],
     "testTodayRootHeaderMotion": [
-      "blocked/simulator.ui"
-    ],
-    "testVoiceReturnsToSameChat260": [
-      "blocked/simulator.ui"
+      "failed/testTodayRootHeaderMotion.failed"
     ],
     "testCompactPhoneHeaderAndTasks52": [
-      "expanded/compact-phone"
+      "failed/testCompactPhoneHeaderAndTasks52.failed"
+    ],
+    "testDirectoryOrder": [
+      "expanded/reorder-and-status"
+    ],
+    "testTaskOrder": [
+      "expanded/reorder-and-status",
+      "touch/edit-drag"
+    ],
+    "testSwipeAndOrder": [
+      "expanded/reorder-and-status",
+      "touch/batch-filter"
+    ],
+    "testLongProjectInteraction52": [
+      "expanded/reorder-and-status",
+      "touch/long-lists"
+    ],
+    "testHomeSyncStatusAndReturnToEachTab": [
+      "expanded/reorder-and-status"
+    ],
+    "testEveningAndLogbook": [
+      "expanded/reorder-and-status"
+    ],
+    "testTaskPageTiming52": [
+      "touch/timing"
+    ],
+    "testArchiveNavigation49": [
+      "touch/long-lists",
+      "touch/edit-drag"
+    ],
+    "testChecklistLiftAndOutsideSave": [
+      "touch/edit-drag"
+    ],
+    "testPlanDatesAndDrop": [
+      "touch/edit-drag"
+    ],
+    "testDismissCardToOriginalRow": [
+      "touch/edit-drag"
+    ],
+    "testInlineSwitchAndInbox": [
+      "touch/edit-drag"
+    ],
+    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
+      "touch/edit-drag"
+    ],
+    "testDPickerDragDoesNotReorder": [
+      "touch/edit-drag"
+    ],
+    "testSelectionToday": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionUpcoming": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionAnytime": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionSomeday": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionLogbook": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionProject": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionArea": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionTag": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionTodayPreview": [
+      "touch/swipe-selection"
     ],
     "testLongDraftAnchor52": [
-      "expanded/draft-anchor"
+      "touch/draft-anchor"
+    ],
+    "testFilterAndPureSelection260": [
+      "touch/batch-filter"
+    ],
+    "testTaskMenusAndEditing": [
+      "touch/batch-filter"
+    ],
+    "testTaskPageRoundTrips": [
+      "touch/batch-filter"
+    ],
+    "testDBatchRequiresExplicitTarget": [
+      "touch/batch-filter"
+    ],
+    "testDirectorySwipeAndProtection": [
+      "touch/batch-filter"
+    ],
+    "testDProjectCardPreservesHeaderAndNote": [
+      "touch/batch-filter"
     ]
   },
   "history": {
-    "simulator.ui": [
-      ""
+    "testCenteredEmptyListAndReturnFromLeft.failed": [
+      "serial-boot-isolation"
     ],
-    "simulator.upgrade": [
-      ""
+    "testCompactPhoneHeaderAndTasks52.failed": [
+      "serial-boot-isolation"
+    ],
+    "testFundsAndSettings.failed": [
+      "serial-boot-isolation"
+    ],
+    "testInvestmentRootHeaderMotion.failed": [
+      "serial-boot-isolation"
+    ],
+    "testLongTaskListInteraction52.failed": [
+      "serial-boot-isolation"
+    ],
+    "testRootHeaderLargeTypeDarkAndNarrow.failed": [
+      "serial-boot-isolation"
+    ],
+    "testRootHeaderShortContentAndHealthyStatus.failed": [
+      "serial-boot-isolation"
+    ],
+    "testSelectionInbox.failed": [
+      "serial-boot-isolation"
+    ],
+    "testStableNavigation49.failed": [
+      "serial-boot-isolation"
+    ],
+    "testTaskDirectoryCompactType.failed": [
+      "serial-boot-isolation"
+    ],
+    "testTaskDirectoryRows.failed": [
+      "serial-boot-isolation"
+    ],
+    "testTasksRootHeaderMotion.failed": [
+      "serial-boot-isolation"
+    ],
+    "testTodayHeadingAndTabTrack260.failed": [
+      "serial-boot-isolation"
+    ],
+    "testTodayRootHeaderMotion.failed": [
+      "serial-boot-isolation"
     ]
   },
-  "hypothesis": "serial-boot-isolation",
-  "key": "17258fb98758eaebf04f47543634c9fc24e6639820f4cada872e16eb6f0a44ce"
+  "hypothesis": "row-snapshots-and-safe-insets",
+  "compareRelease": true,
+  "key": "bac22ec99a8d0efc9237e5602e5ffc41cf0ed55c0fa1244dd5ab96b4decc1174"
 }

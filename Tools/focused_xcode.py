@@ -174,6 +174,11 @@ class Cases:
                           " ink=" + self.frame + " sync=" + self.frame, line):
             print(line, flush=True)
             self.context.append(line)
+        elif re.fullmatch(r"ROOT SAFE bar=" + self.frame + " button=" + self.frame, line):
+            print(line, flush=True)
+        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO)(?: -?\d{1,6}){1,20}", line):
+            print(line, flush=True)
+            self.context.append(line)
         elif re.fullmatch(r"CONTROL [a-zA-Z0-9_.:-]{1,65} " + self.frame, line):
             self.context.append(line)
         elif line.startswith("D"):
@@ -384,12 +389,13 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
                 outcomes[task_timing.TEST] = ("unverified", "timing.candidate")
 
 
-def profile_previous(folder, pair, times):
+def profile_previous(folder, pair, times, optimized=False):
     # Separate simulator, copied sources and selection. Never overwrite the
     # pinned predecessor or install a profiling build as the upgrade seed.
     with simulator(pair, "comparison", times) as device:
         project = task_timing.measured(ROOT, folder / "reference")
-        cmd = ["xcodebuild", "-project", str(project), "-scheme", "ChaoXi", "-configuration", "Debug",
+        settings = ["Release", SIM_FIXTURE] if optimized else ["Debug"]
+        cmd = ["xcodebuild", "-project", str(project), "-scheme", "ChaoXi", "-configuration", *settings,
                "-destination", "platform=iOS Simulator,id=" + device,
                "-derivedDataPath", str(folder / "comparison"), *UNSIGNED]
         with timed(times, "compile.comparison"):
@@ -400,7 +406,7 @@ def profile_previous(folder, pair, times):
             result = test_batch(cmd, [task_timing.TEST], folder / "comparison-test")
             if result[task_timing.TEST] != PASSED:
                 return "comparison.test"
-            task_timing.summarize(task_timing.samples(device, output), "previous-Onone")
+            task_timing.summarize(task_timing.samples(device, output), "previous-O" if optimized else "previous-Onone")
     return ""
 
 
@@ -547,10 +553,13 @@ def execute(plan, parallel, batch_size):
                             outcomes.update(test_batch(ui_command(folder, device), [COMPACT_TEST], folder / "compact"))
                 except ERRORS:
                     outcomes[COMPACT_TEST] = ("blocked", "simulator.compact")
-        if (plan["phase"] == "first" and task_timing.TEST in tests and "upgrade" in lanes
-                and "ui" in lanes):
+        comparison = plan.get("compareRelease", False)
+        if (task_timing.TEST in tests and "ui" in lanes and
+                (comparison or (plan["phase"] == "first" and "upgrade" in lanes))):
             try:
-                issue = profile_previous(folder, pair, times)
+                issue = predecessor(plan["scope"]["previous"]) if comparison else ""
+                if not issue:
+                    issue = profile_previous(folder, pair, times, optimized=comparison)
             except ERRORS as error:
                 print("TIMING missing reference evidence", type(error).__name__, flush=True)
                 issue = "comparison.evidence"

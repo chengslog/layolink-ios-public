@@ -12,6 +12,7 @@ import time
 import uuid
 
 from focused_xcode import ROOT, STAGES, COMPACT_MODELS, COMPACT_TEST, inputs, preflight, execute
+from task_timing import TEST as TIMING_TEST
 from release_versions import VERSION, BUILD
 
 PHASES = ("first", "repair", "final")
@@ -71,6 +72,9 @@ def validate(plan, current=True):
             (not checks.intersection(STAGES) or checks.issuperset(STAGES)) and
             (plan["phase"] == "repair" or checks == full), "invalid or incomplete selection")
     require(plan["release"] == [VERSION, BUILD], "release changed")
+    compare = plan.get("compareRelease", False)
+    require(type(compare) is bool and (not compare or plan["phase"] == "repair" and TIMING_TEST in checks),
+            "Release comparison needs the timing test in a repair round")
     if current:
         require(plan["inputs"] == inputs(), "candidate or tools changed, prepare a fresh plan")
         require(-300 <= time.time() - plan["created"] <= AGE, "expired or future plan")
@@ -106,6 +110,8 @@ def inspect(plan, result):
         expected = {"wall", "preflight"}
         if "device" in outcomes:
             expected.add("compile.device")
+        if plan.get("compareRelease"):
+            expected.update(["prepare.comparison", "compile.comparison", "tests.comparison"])
         if "upgrade" in outcomes:
             expected.update(["prepare.upgrade", "compile.seed", "compile.upgrade", *("migration." + s for s in STAGES)])
         if any(t.startswith("test") for t in outcomes):
@@ -124,7 +130,7 @@ def inspect(plan, result):
     return {reason: [*plan["history"].get(reason, []), plan["hypothesis"]] for reason in sorted(reasons)}
 
 
-def prepare(phase, scope, after=None, touched=(), hypothesis=""):
+def prepare(phase, scope, after=None, touched=(), hypothesis="", compare_release=False):
     full = check_scope(scope)
     require(phase in PHASES and (phase == "first") == (after is None),
             "supply --after PLAN RESULT only for repair and final")
@@ -164,9 +170,11 @@ def prepare(phase, scope, after=None, touched=(), hypothesis=""):
     if phase != "repair":
         include(full, phase)
     require(checks, "empty repair, use final or declare a directly affected group")
+    require(not compare_release or phase == "repair" and TIMING_TEST in checks,
+            "Release comparison needs the timing test in a repair round")
     plan = dict(phase=phase, scope=scope, release=[VERSION, BUILD], inputs=inputs(),
                 created=int(time.time()), nonce=uuid.uuid4().hex, checks=checks,
-                history=history, hypothesis=hypothesis)
+                history=history, hypothesis=hypothesis, compareRelease=compare_release)
     return dict(plan, key=digest(plan))
 
 
@@ -192,6 +200,8 @@ def main():
     plan_cmd.add_argument("--after", type=Path, nargs=2, metavar=("PLAN", "RESULT"))
     plan_cmd.add_argument("--touch", action="append", default=[])
     plan_cmd.add_argument("--hypothesis", default="")
+    plan_cmd.add_argument("--compare-release", action="store_true",
+                          help="run the same selected timing probe on an isolated Release copy of the predecessor")
     plan_cmd.add_argument("--out", type=Path, required=True)
     for command in ("run", "verify", "previous"):
         cmd = commands.add_parser(command, allow_abbrev=False)
@@ -206,7 +216,7 @@ def main():
     args = parser.parse_args()
     if args.command == "plan":
         after = [read(p) for p in args.after] if args.after else None
-        plan = prepare(args.phase, read(args.scope), after, args.touch, args.hypothesis)
+        plan = prepare(args.phase, read(args.scope), after, args.touch, args.hypothesis, args.compare_release)
         preflight(base=args.base)
         validate(plan)
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +230,7 @@ def main():
     plan = read(args.plan)
     validate(plan)
     if args.command == "previous":
-        print(plan["scope"]["previous"] if "upgrade" in plan["checks"] else "")
+        print(plan["scope"]["previous"] if "upgrade" in plan["checks"] or plan.get("compareRelease") else "")
         return 0
     if args.command == "verify":
         result = read(args.result)

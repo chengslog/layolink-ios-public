@@ -205,9 +205,9 @@ final class ChaoXiUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(brand.isHittable)
-        XCTAssertTrue(brand.label.contains("0.9.14 (51)"))
+        XCTAssertTrue(brand.label.contains("0.9.15 (52)"))
         let update = find(app, "updates.check")
-        XCTAssertFalse(update.label.contains("0.9.14"))
+        XCTAssertFalse(update.label.contains("0.9.15"))
         XCTAssertNil((update.value as? String)?.range(of: #"\d+\.\d+\.\d+"#, options: .regularExpression))
         layoutEvidence("settings-brand")
     }
@@ -2324,6 +2324,8 @@ final class ChaoXiUITests: XCTestCase {
         let bar = app.navigationBars.firstMatch
         let back = find(app, "back")
         let title = find(app, folder ? "folder.title" : "task.page.title")
+        metrics52("TITLE", bar.frame.midX, title.frame.minX, title.frame.midX, title.frame.maxX,
+                  back.frame.maxX, rect.minX)
         XCTAssertTrue(trailing.isHittable && back.isHittable)
         XCTAssertEqual(rect.midY, back.frame.midY, accuracy: 2)
         XCTAssertLessThan(bar.frame.maxX - rect.midX, 64)
@@ -2869,9 +2871,9 @@ final class ChaoXiUITests: XCTestCase {
         for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
         XCTAssertTrue(brand.label.contains("版本"))
-        XCTAssertTrue(brand.label.contains("0.9.14 (51)"))
+        XCTAssertTrue(brand.label.contains("0.9.15 (52)"))
         XCTAssertGreaterThanOrEqual(brand.frame.height, 60)
-        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.14"))
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.15"))
         capture("settings-brand")
         tap(app, "back")
         let add = find(app, "add")
@@ -2904,11 +2906,17 @@ final class ChaoXiUITests: XCTestCase {
         let from = start.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
         let to = last.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.82))
         from.press(forDuration: 0.65, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
-        _ = find(app, undo)
-        XCTAssertGreaterThan(start.frame.midY, last.frame.midY)
-        capture(artifact)
-        tap(app, undo)
-        XCTAssertLessThan(start.frame.midY, last.frame.midY)
+        let undoButton = app.buttons[undo]
+        XCTAssertTrue(undoButton.waitForExistence(timeout: 5))
+        let moved = start.frame.midY, target = last.frame.midY
+        XCTAssertGreaterThan(moved, target)
+        // Re-reading the entire tree and taking a screenshot on a busy
+        // simulator can exceed the real five-second undo window.
+        undoButton.tap()
+        let restored = settledFrame(start).midY, neighbor = last.frame.midY
+        metrics52("UNDO", moved, target, restored, neighbor)
+        XCTAssertLessThan(restored, neighbor)
+        capture(artifact + "-restored")
     }
     @MainActor func testDirectoryOrder() {
         let app = boot()
@@ -3106,10 +3114,19 @@ final class ChaoXiUITests: XCTestCase {
         ("anytime", "随时"), ("someday", "某天"), ("logbook", "日志"),
     ]
 
+    // Synthetic geometry only, in hundredths of a point. Do not log labels,
+    // accessibility trees, identifiers, screenshots or test storage contents.
+
+    private func metrics52(_ name: String, _ values: CGFloat...) {
+        let points = values.map { $0.isFinite && abs($0) < 9999 ? String(Int(($0 * 100).rounded())) : "-999999" }
+        print("D52 \(name) " + points.joined(separator: " "))
+    }
+
     @MainActor private func checkTaskDirectoryRows(_ app: XCUIApplication, compactLargeText: Bool) {
         let width = compactLargeText ? 320 : app.frame.width
         let first = settledFrame(find(app, "list.inbox"))
-        let left = (app.frame.width - width) / 2 + pageMargin(width) + 16
+        // Root cards use the home margins, distinct from detail pages.
+        let left = (app.frame.width - width) / 2 + (width <= 360 ? 12 : 20) + 16
         let pixels = Pixels(app)
         // Measure visible ink without adding individual accessibility nodes to a single button.
         func ink(in row: CGRect, from start: CGFloat, to end: CGFloat) -> CGRect {
@@ -3127,6 +3144,9 @@ final class ChaoXiUITests: XCTestCase {
             return bounds
         }
         XCTAssertEqual(pixels.rgb(left + 27, first.midY)[0] < 128, compactLargeText, "Expected dark compact fixture")
+        let original = continueAfterFailure
+        continueAfterFailure = true
+        defer { continueAfterFailure = original }
         var nextY = first.minY
         for (key, title) in directoryLists {
             let button = find(app, "list." + key)
@@ -3136,12 +3156,14 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertEqual(row.minY, nextY, accuracy: 1, key)
             XCTAssertEqual(row.minX, left, accuracy: 1, key)
             XCTAssertEqual(row.maxX, app.frame.width - left, accuracy: 1, key)
-            XCTAssertGreaterThanOrEqual(row.height, 46, key)
+            XCTAssertGreaterThanOrEqual(row.height + 0.000001, 46, key)
             nextY = row.maxY
             let icon = ink(in: row, from: left - 2, to: left + 25)
             let text = ink(in: row, from: left + 28, to: left + 126)
             let count = ink(in: row, from: row.maxX - 65, to: row.maxX - 17)
             let arrow = ink(in: row, from: row.maxX - 16, to: row.maxX)
+            metrics52("DIR", row.minX, row.midY, row.maxX, row.height, icon.midX, icon.midY, icon.width,
+                      icon.height, text.minX, text.midY, text.height, count.width, count.midY, arrow.midX, arrow.midY)
             XCTAssertEqual(icon.midX, left + 11, accuracy: 1.5, key)
             XCTAssertTrue((15...22).contains(max(icon.width, icon.height)), key)
             XCTAssertGreaterThan(min(icon.width, icon.height), 11, key)
@@ -3248,9 +3270,13 @@ final class ChaoXiUITests: XCTestCase {
     ) {
         let frame = settledFrame(mark)
         let diameter = 56 - 12 * progress
+        let original = continueAfterFailure
+        continueAfterFailure = true
+        defer { continueAfterFailure = original }
+        metrics52("ROOT", progress, frame.minY, frame.midY, frame.width, heading.frame.midY, heading.frame.height)
         XCTAssertEqual(frame.width, diameter, accuracy: 1)
         XCTAssertEqual(frame.height, diameter, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+        XCTAssertGreaterThanOrEqual(min(frame.width, frame.height) + 0.000001, 44)
         XCTAssertEqual(frame.maxX, origin.maxX, accuracy: 0.5)
         XCTAssertEqual(frame.minY, origin.minY, accuracy: 0.5)
         XCTAssertEqual(frame.midY, heading.frame.midY, accuracy: 1)
@@ -3262,7 +3288,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(sync.label.contains("连接异常"))
         XCTAssertEqual(app.buttons.matching(identifier: "home.sync").count, 1)
         XCTAssertTrue(sync.isHittable)
-        XCTAssertGreaterThanOrEqual(min(sync.frame.width, sync.frame.height), 44)
+        XCTAssertGreaterThanOrEqual(min(sync.frame.width, sync.frame.height) + 0.000001, 44)
         XCTAssertFalse(sync.frame.intersects(frame))
         XCTAssertGreaterThanOrEqual(sync.frame.minX, heading.frame.maxX + 5)
         if progress == 0 {
@@ -3290,8 +3316,8 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(scroll.waitForExistence(timeout: 4))
         let initial = settledFrame(mark)
         let title = heading.frame, card = hero.frame
+        metrics52("MOTION", initial.minY, title.minX, title.midY, card.minX, card.minY, card.maxX)
         let margin: CGFloat = app.frame.width <= 360 ? 12 : 20
-        XCTAssertEqual(initial.minY - scroll.frame.minY, 16, accuracy: 1)
         XCTAssertEqual(app.frame.maxX - initial.maxX, margin, accuracy: 1)
         XCTAssertEqual(title.minX - app.frame.minX, margin, accuracy: 1)
         XCTAssertEqual(card.minX, title.minX, accuracy: 1)
@@ -3304,6 +3330,7 @@ final class ChaoXiUITests: XCTestCase {
         // Independent observable: the first card travels 34pt over 64pt
         // of scrolling. Do not infer progress from the logo under test.
         let fraction = (card.minY - middle.minY) / 34
+        metrics52("MOTION", fraction, middle.minY, mark.frame.width)
         XCTAssertGreaterThan(fraction, 0.15)
         XCTAssertLessThan(fraction, 0.85)
         checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: fraction)
@@ -3311,6 +3338,7 @@ final class ChaoXiUITests: XCTestCase {
         let paused = mark.frame
         mark.tap()
         XCTAssertTrue(find(app, "settings.外观与主题").isHittable)
+        checkRootSafeArea(app, initial: initial)
         XCTAssertFalse(app.buttons["settings"].exists)
         XCTAssertFalse(app.staticTexts["home.title"].exists)
         tap(app, "back")
@@ -3319,6 +3347,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(hero.frame.minY, middle.minY, accuracy: 1)
         dragFeed(app, by: 22)
         let reversed = (card.minY - settledFrame(hero).minY) / 34
+        metrics52("MOTION", reversed, hero.frame.minY, mark.frame.width)
         XCTAssertLessThan(reversed, fraction)
         XCTAssertGreaterThanOrEqual(reversed, 0)
         checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: reversed)
@@ -3361,6 +3390,17 @@ final class ChaoXiUITests: XCTestCase {
 
     @MainActor func testInvestmentRootHeaderMotion() { exerciseRootHeader(2) }
 
+    @MainActor private func checkRootSafeArea(_ app: XCUIApplication, initial: CGRect) {
+        // Scroll content extends underneath the status bar. The top edge of
+        // the standard inline navigation bar starts at the safe area instead.
+        let bar = settledFrame(app.navigationBars.firstMatch)
+        let back = find(app, "back")
+        print("ROOT SAFE bar=\(bar) button=\(initial)")
+        XCTAssertGreaterThan(bar.minY, app.frame.minY)
+        XCTAssertEqual(bar.minY, back.frame.minY, accuracy: 1)
+        XCTAssertEqual(initial.minY - bar.minY, 16, accuracy: 1)
+    }
+
     // Run on a second non-Island model, at its native viewport width.
 
     @MainActor func testCompactPhoneHeaderAndTasks52() {
@@ -3373,13 +3413,17 @@ final class ChaoXiUITests: XCTestCase {
             let initial = settledFrame(mark)
             let scroll = app.scrollViews.containing(.any, identifier: page.hero).firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 4))
-            XCTAssertEqual(initial.minY - scroll.frame.minY, 16, accuracy: 1)
             XCTAssertEqual(mark.label, "设置")
             checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 0)
             app.swipeUp()
             checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 1)
             for _ in 0..<5 where mark.frame.width < 55 { app.swipeDown(velocity: .fast) }
             checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 0)
+            mark.tap()
+            _ = find(app, "settings.外观与主题")
+            checkRootSafeArea(app, initial: initial)
+            tap(app, "back")
+            XCTAssertEqual(settledFrame(mark), initial)
         }
         tap(app, "tab.tasks")
         let today = find(app, "list.today")

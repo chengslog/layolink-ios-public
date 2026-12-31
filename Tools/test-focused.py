@@ -367,6 +367,29 @@ class RunnerTests(unittest.TestCase):
         with patch.object(x, "compact_model", return_value=""):
             self.assertEqual(self.execute(repair)["outcomes"][x.COMPACT_TEST], ("blocked", "simulator.no-compact-model"))
 
+    def test_release_comparison_isolated_and_pinned(self):
+        scope = dict(SCOPE, groups={"timing": [f.TIMING_TEST]})
+        with self.assertRaisesRegex(ValueError, "repair round"):
+            f.prepare("first", scope, compare_release=True)
+        first = f.prepare("first", scope)
+        repair = f.prepare("repair", scope, [first, receipt(first)], ["timing"], compare_release=True)
+        with patch.object(x.task_timing, "measured", return_value=Path("isolated/ChaoXi.xcodeproj")), \
+                patch.object(x.task_timing, "samples", return_value=[]), patch.object(x.task_timing, "summarize") as summary:
+            result = self.execute(repair)
+        self.assertEqual(f.verdict(repair, result), "REPAIR_ONLY")
+        self.assertEqual(set(result["outcomes"]), {f.TIMING_TEST})
+        self.assertEqual([c.args[1] for c in summary.call_args_list], ["candidate-O", "previous-O"])
+        builds = [c for c in self.commands if c[-1] == "build-for-testing"]
+        self.assertEqual(len(builds), 2)
+        self.assertIn("isolated/ChaoXi.xcodeproj", [Path(p).as_posix() for p in builds[-1]])
+        self.assertTrue(all(x.SIM_FIXTURE in c and "Release" in c for c in builds))
+        self.assertEqual(len(set(self.devices)), 2)
+        self.assertNotIn("compile.upgrade", result["seconds"])
+        del result["seconds"]["tests.comparison"]
+        result["checksum"] = f.checksum(result)
+        with self.assertRaisesRegex(ValueError, "missing stage evidence"):
+            f.inspect(repair, result)
+
     def test_independent_failures_and_early_predecessor_check(self):
         first = f.prepare("first", SCOPE)
         self.fail = {"previous", "device", TRAY}

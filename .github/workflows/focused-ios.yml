@@ -26,7 +26,7 @@ jobs:
             test -d "$developer"
             echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
           fi
-      - name: Read pinned predecessor only for migration
+      - name: Read pinned predecessor for migration or a selected timing comparison
         if: steps.plan.outputs.previous != ''
         # The runner marks the upgrade blocked if checkout fails. Independent UI tests still run.
         continue-on-error: true
