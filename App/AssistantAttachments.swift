@@ -163,14 +163,34 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
         var choose: ((Kind) -> Void)?
         var restoreFocus: (() -> Void)?
 
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            guard let menu, isEnabled, generation != nil else { return nil }
+            let result = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+            result.preferredMenuElementOrder = .fixed
+            return result
+        }
+
+        private func triggerPreview() -> UITargetedPreview? {
+            guard window != nil else { return nil }
+            let shape = UIPreviewParameters()
+            shape.visiblePath = UIBezierPath(ovalIn: bounds)
+            shape.backgroundColor = .clear
+            return UITargetedPreview(view: self, parameters: shape)
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            triggerPreview()
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+            triggerPreview()
+        }
+
         override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
-            // The glass pull-down morph reserves a control-sized area at
-            // its trailing edge. Keep that area and breathing room above
-            // the button without changing the button's frame or hit area.
-            let clearance: CGFloat
-            if #available(iOS 26.0, *) { clearance = bounds.height + 20 }
-            else { clearance = 8 }
-            return CGPoint(x: bounds.midX, y: bounds.minY - clearance)
+            CGPoint(x: bounds.midX, y: bounds.minY - 8)
         }
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
