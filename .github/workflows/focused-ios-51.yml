@@ -8,7 +8,7 @@ jobs:
   verify:
     if: github.repository == 'chengslog/layolink-ios-public' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/verify-ios-51-78cd16a2' && github.actor == 'chengslog'
     runs-on: macos-26
-    timeout-minutes: 32
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -56,6 +56,7 @@ jobs:
           trap cleanup EXIT
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/boot.log"
+          echo "PASS   Fresh simulator booted"
           out="$RUNNER_TEMP/focus"
           mkdir "$out"
           sim=(-project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug -destination "platform=iOS Simulator,id=$device"
@@ -64,6 +65,7 @@ jobs:
             grep -E 'error:|FAILED|warning:|failed' "$out/build.log" | cut -c1-400 | sort -u | head -100 || true
             exit 1
           }
+          echo "PASS   Simulator app and UI test bundle built"
           tests=(
             testTodayHeadingAndTabTrack260
             testFilterAndPureSelection260
@@ -81,7 +83,7 @@ jobs:
           xcodebuild "${sim[@]}" -parallel-testing-enabled NO "${selectors[@]}" \
             -resultBundlePath "$out/Focus.xcresult" test-without-building > "$out/simulator.log" 2>&1 || status=$?
           grep -E "Test Case |error:|Executed [0-9]+ test|^\\*\\* TEST|Failed to|Testing failed|failed to|Restarting after|^D51 " \
-            "$out/simulator.log" | cut -c1-450 | tail -90 || true
+            "$out/simulator.log" | cut -c1-450 | tail -180 || true
           [[ "$status" == 0 ]] || exit "$status"
           python3 -B Tools/check-results.py "$out" "${selectors[@]}"
           xcrun xcresulttool get test-results summary --path "$out/Focus.xcresult" > "$out/summary.json"

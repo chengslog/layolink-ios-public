@@ -2073,7 +2073,13 @@ final class ChaoXiUITests: XCTestCase {
         var previous: CGRect?
         for (id, title) in commands {
             let item = find(app,id)
-            let rect = item.frame
+            let rect = settledFrame(item)
+            print("D51 MENU \(id) \(rect) anchor \(add)")
+            // Collect all geometry discrepancies in a single run. XCTest
+            // still records each one as a failure, including a short row.
+            let previousFailureMode = continueAfterFailure
+            continueAfterFailure = true
+            defer { continueAfterFailure = previousFailureMode }
             XCTAssertTrue(item.isHittable && item.isEnabled && !item.isSelected)
             XCTAssertEqual(item.label, title)
             XCTAssertTrue(app.frame.contains(rect))
@@ -2268,14 +2274,24 @@ final class ChaoXiUITests: XCTestCase {
         let app = boot()
         tap(app, "today.all")
         let filter = find(app, "filter")
-        XCTAssertEqual(settledFrame(filter).width, 44, accuracy: 1)
+        let back = find(app, "back")
+        let baseline = settledFrame(filter)
+        print("D51 FILTER \(baseline) back \(back.frame)")
+        continueAfterFailure = true
+        XCTAssertEqual(baseline.width, 44, accuracy: 1)
         XCTAssertEqual(filter.frame.height, 44, accuracy: 1)
-        XCTAssertEqual(filter.frame.midY, find(app, "back").frame.midY, accuracy: 1)
+        XCTAssertEqual(filter.frame.midY, back.frame.midY, accuracy: 1)
+        continueAfterFailure = false
         filter.tap()
         tap(app, "filter.project:project-0")
         let strip = find(app, "filter.current")
         XCTAssertTrue(strip.label.contains("产品发布"))
+        print("D51 ACTIVE FILTER \(filter.frame)")
+        continueAfterFailure = true
         XCTAssertEqual(filter.frame.width, 44, accuracy: 1)
+        XCTAssertEqual(filter.frame.height, 44, accuracy: 1)
+        XCTAssertEqual(filter.frame.midY, baseline.midY, accuracy: 1)
+        continueAfterFailure = false
         let row = find(app, "task.todo-0"), check = find(app, "check.todo-0")
         let second = find(app, "task.todo-1")
         let y = settledFrame(row).midY, nextY = settledFrame(second).midY

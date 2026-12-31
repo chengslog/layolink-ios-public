@@ -480,8 +480,13 @@ struct TaskPage: View {
                 }
                 .contentShape(Circle())
         }
+        // A toolbar menu otherwise adds its own indicator to the 44 pt label.
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .menuActionDismissBehavior(.enabled)
+        .frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)
+        .contentShape(Circle())
         .toolbarGlass(in: Circle())
         .accessibilityLabel("筛选")
         .accessibilityValue(activeFilter ? "已筛选，" + filterName : "全部")

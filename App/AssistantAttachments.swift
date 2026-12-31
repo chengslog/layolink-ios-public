@@ -215,10 +215,22 @@ struct AssistantComposer<Content: View>: View {
     // menu at the plus, including keyboard and VoiceOver cancellation.
     private var addButton: some View {
         Menu {
-            Button { open(.photos) } label: { Label("照片", systemImage: "photo") }.cxID("assistant.photo")
-            Button { open(.camera) } label: { Label("拍照", systemImage: "camera") }.cxID("assistant.camera")
-            Button { open(.file) } label: { Label("文件", systemImage: "doc") }.cxID("assistant.document")
-            Button { open(.link) } label: { Label("链接", systemImage: "link") }.cxID("assistant.link")
+            Button { open(.photos) } label: {
+                Label("照片", systemImage: "photo")
+                Text("从相册多选")
+            }.accessibilityLabel("照片").cxID("assistant.photo")
+            Button { open(.camera) } label: {
+                Label("拍照", systemImage: "camera")
+                Text("拍好后确认使用")
+            }.accessibilityLabel("拍照").cxID("assistant.camera")
+            Button { open(.file) } label: {
+                Label("文件", systemImage: "doc")
+                Text("可多选文档和图片")
+            }.accessibilityLabel("文件").cxID("assistant.document")
+            Button { open(.link) } label: {
+                Label("链接", systemImage: "link")
+                Text("读取网页正文")
+            }.accessibilityLabel("链接").cxID("assistant.link")
         } label: {
             Image(systemName: "plus").font(.system(size: 18, weight: .medium))
                 .foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(Circle())
