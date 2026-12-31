@@ -299,8 +299,62 @@ for step in range(65):
     scale = optical / height
     clearance = diameter/2 - max(((x-335.5)**2+(y-372)**2)**.5*scale for x,y in points)
     assert abs(height*scale-optical) < .001 and clearance >= 9
+    assert abs(width*scale - optical*598.77/672.34) < .001
     assert 744 * scale + optical/4 <= diameter
 print("PASS   65 root settings diameters, uncropped 32→22pt ink and >=9pt radial clearance")
+
+# The narrowest outer stroke is only 2.32 source units wide (0.33 px
+# even at 32 pt @3x). Derive the high-contrast screenshot reference from
+# the original even-odd path, independently of simulator measurements.
+def check_brand_ink():
+    from itertools import product
+    from math import ceil, floor
+    from statistics import median
+
+    contours = [[(float(x), float(y)) for x, y in re.findall(rb"[LM]([\d.]+) ([\d.]+)", part)]
+                for part in original.split(b"Z") if part]
+    assert len(contours) == 160 and sum(map(len, contours)) == 2205
+
+    def strong_width(size, density, dx, dy):
+        scale = size * density / height
+        ox, oy = dx - 335.5 * scale, dy - 372 * scale
+        # Integrate the exact horizontal span at 20 subrows per device pixel.
+        subrows, cuts = 20, {}
+        for polygon in contours:
+            for (xa, ya), (xb, yb) in zip(polygon, polygon[1:] + polygon[:1]):
+                if ya > yb:
+                    xa, ya, xb, yb = xb, yb, xa, ya
+                if ya == yb:
+                    continue
+                start, end = (ceil((oy + scale*v)*subrows - .5) for v in (ya, yb))
+                for j in range(start, end):
+                    y = ((j+.5)/subrows - oy)/scale
+                    x = ox + scale * (xa + (y-ya) * (xb-xa) / (yb-ya))
+                    cuts.setdefault(j, []).append(x)
+        coverage = {}
+        for j, crossings in cuts.items():
+            crossings.sort()
+            assert len(crossings) % 2 == 0
+            for start, end in zip(crossings[::2], crossings[1::2]):
+                for x in range(floor(start), ceil(end)):
+                    cell = (x, j//subrows)
+                    span = min(end, x+1) - max(start, x)
+                    coverage[cell] = coverage.get(cell, 0) + span/subrows
+        columns = [x for (x, y), area in coverage.items() if area >= 105/255]
+        return (max(columns) - min(columns) + 1) / density
+
+    phases = (0, .25, .5, .75)
+    for size in (32, 27, 22):
+        widths = [strong_width(size, density, x, y)
+                  for density, x, y in product((2, 3), phases, phases)]
+        expected = 26 + (52/3 - 26) * ((32 - size)/10)
+        assert max(abs(w - expected) for w in widths) <= 1.5
+        if size != 27:
+            assert abs(median(widths) - expected) < .001
+
+
+check_brand_ink()
+print("PASS   160 contours, 2x/3x high-contrast settings widths at 96 subpixel placements")
 assert header.count("frame(width: diameter, height: diameter)") == 2
 assert "frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)" in files["Panels.swift"]
 assert ".glassEffect(.regular.interactive(!still), in: .circle)" in header

@@ -779,12 +779,29 @@ final class ChaoXiUITests: XCTestCase {
         let bounds = app.frame
         let point = app.coordinate(withNormalizedOffset: .zero)
         let x = bounds.width * 0.42
-        let y = frame.minY - bounds.minY - 18
+        let top = frame.minY - bounds.minY
         if belowNavigation {
             let barEnd = app.navigationBars.firstMatch.frame.maxY - bounds.minY
+            // Tap the middle of the unobscured backdrop. A title editor
+            // extends its selection affordances above the first text line.
+            let y = (barEnd + top) / 2
             metrics52("CARD", barEnd, y, frame.minY, frame.height)
-            XCTAssertGreaterThan(y, barEnd)
+            XCTAssertGreaterThan(y - barEnd, 22)
+            XCTAssertGreaterThan(top - y, 22)
+            let began = ProcessInfo.processInfo.systemUptime
+            point.withOffset(CGVector(dx: x, dy: y)).tap()
+            let tapped = ProcessInfo.processInfo.systemUptime
+            // Await the disappearance on the element itself. An XCTest
+            // predicate waiter can expire while a large AX snapshot resolves.
+            let closed = card.waitForNonExistence(timeout: 8)
+            let elapsed = ProcessInfo.processInfo.systemUptime - tapped
+            metrics52("EXIT", CGFloat(tapped - began), CGFloat(elapsed), closed ? 1 : 0,
+                      card.exists ? 1 : 0, CGFloat(app.keyboards.count), CGFloat(app.alerts.count))
+            XCTAssertTrue(closed)
+            XCTAssertFalse(card.exists)
+            return
         }
+        let y = top - 18
         XCTAssertGreaterThan(y, 48)
         point.withOffset(CGVector(dx: x, dy: y)).tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
@@ -3127,6 +3144,7 @@ final class ChaoXiUITests: XCTestCase {
         let title = find(app, "task.title")
         title.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         title.typeText("Edited")
+        XCTAssertTrue((title.value as? String)?.contains("Edited") == true)
         dismissCard(app, belowNavigation: true)
         let restored = find(app, target)
         XCTAssertTrue(restored.label.contains("Edited"))
@@ -3342,7 +3360,12 @@ final class ChaoXiUITests: XCTestCase {
         let ink = painted.height
         metrics52("INK", progress, painted.width, ink, 32 - 10 * progress, painted.midX, painted.midY)
         XCTAssertEqual(ink, 32 - 10 * progress, accuracy: 2)
-        XCTAssertEqual(painted.width, (32 - 10 * progress) * 598.77 / 672.34, accuracy: 2)
+        // check-appearance integrates all 160 vector contours at 2x and 3x.
+        // The extreme strokes are subpixel; high-contrast ink spans less than
+        // the full 598.77-unit mathematical path verified separately there.
+        let collapsedInk: CGFloat = 52.0 / 3.0
+        let strongWidth = 26 + (collapsedInk - 26) * progress
+        XCTAssertEqual(painted.width, strongWidth, accuracy: 1.5)
         let sync = find(app, "home.sync")
         XCTAssertTrue(sync.label.contains("连接异常"))
         XCTAssertEqual(app.buttons.matching(identifier: "home.sync").count, 1)

@@ -129,120 +129,58 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "ce7aa54602a6cc13dd977aded118871c532fa8de637104363adc9e85cd6ac7b1",
-  "created": 1798735774,
-  "nonce": "dc2fbf115e0c452ebd799c05555d8927",
+  "inputs": "3544894804d82c1e24f743bb579c9870a6fa3f8be67ca54c7529ca8f2bb9743d",
+  "created": 1798741276,
+  "nonce": "da450e36bad1485cab2b80f60e795d1c",
   "checks": {
-    "testCenteredEmptyListAndReturnFromLeft": [
-      "failed/testCenteredEmptyListAndReturnFromLeft.failed",
-      "expanded/title-and-history"
-    ],
     "testLongTaskListInteraction52": [
-      "failed/testLongTaskListInteraction52.failed",
-      "expanded/title-and-history"
-    ],
-    "testSelectionInbox": [
-      "failed/testSelectionInbox.failed",
-      "touch/swipe-selection"
+      "failed/testLongTaskListInteraction52.failed"
     ],
     "testTasksRootHeaderMotion": [
-      "failed/testTasksRootHeaderMotion.failed",
-      "touch/root-header"
+      "failed/testTasksRootHeaderMotion.failed"
     ],
     "testTodayRootHeaderMotion": [
-      "failed/testTodayRootHeaderMotion.failed",
-      "touch/root-header"
+      "failed/testTodayRootHeaderMotion.failed"
     ],
     "testCompactPhoneHeaderAndTasks52": [
       "failed/testCompactPhoneHeaderAndTasks52.failed"
     ],
-    "testSelectionProject": [
-      "failed/testSelectionProject.failed",
-      "touch/swipe-selection"
-    ],
-    "testTaskMenusAndEditing": [
-      "expanded/title-and-history"
-    ],
-    "testTaskPageRoundTrips": [
-      "expanded/title-and-history"
-    ],
-    "testFilterAndPureSelection260": [
-      "expanded/title-and-history"
-    ],
-    "testSwipeAndOrder": [
-      "expanded/title-and-history"
-    ],
-    "testSelectionLogbook": [
-      "expanded/title-and-history",
-      "touch/swipe-selection"
-    ],
-    "testEveningAndLogbook": [
-      "expanded/title-and-history"
-    ],
     "testInvestmentRootHeaderMotion": [
-      "touch/root-header"
+      "failed/testInvestmentRootHeaderMotion.failed"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow": [
-      "touch/root-header"
-    ],
-    "testRootHeaderShortContentAndHealthyStatus": [
-      "touch/root-header"
-    ],
-    "testSelectionToday": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionUpcoming": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionAnytime": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionSomeday": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionArea": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionTag": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionTodayPreview": [
-      "touch/swipe-selection"
-    ],
-    "testTaskPageTiming52": [
-      "touch/timing"
+      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed"
     ]
   },
   "history": {
-    "testCenteredEmptyListAndReturnFromLeft.failed": [
-      "serial-boot-isolation",
-      "row-snapshots-and-safe-insets"
-    ],
     "testCompactPhoneHeaderAndTasks52.failed": [
       "serial-boot-isolation",
-      "row-snapshots-and-safe-insets"
+      "row-snapshots-and-safe-insets",
+      "native-ink-and-reference-bounds"
+    ],
+    "testInvestmentRootHeaderMotion.failed": [
+      "native-ink-and-reference-bounds"
     ],
     "testLongTaskListInteraction52.failed": [
       "serial-boot-isolation",
-      "row-snapshots-and-safe-insets"
+      "row-snapshots-and-safe-insets",
+      "native-ink-and-reference-bounds"
     ],
-    "testSelectionInbox.failed": [
-      "serial-boot-isolation",
-      "row-snapshots-and-safe-insets"
-    ],
-    "testSelectionProject.failed": [
-      "row-snapshots-and-safe-insets"
+    "testRootHeaderLargeTypeDarkAndNarrow.failed": [
+      "native-ink-and-reference-bounds"
     ],
     "testTasksRootHeaderMotion.failed": [
       "serial-boot-isolation",
-      "row-snapshots-and-safe-insets"
+      "row-snapshots-and-safe-insets",
+      "native-ink-and-reference-bounds"
     ],
     "testTodayRootHeaderMotion.failed": [
       "serial-boot-isolation",
-      "row-snapshots-and-safe-insets"
+      "row-snapshots-and-safe-insets",
+      "native-ink-and-reference-bounds"
     ]
   },
-  "hypothesis": "native-ink-and-reference-bounds",
-  "compareRelease": true,
-  "key": "13aab6355313bb54bdccdbdeeccd570caffda444f04ae66df8fc10ab82ee9b97"
+  "hypothesis": "path-coverage-and-card-exit",
+  "compareRelease": false,
+  "key": "108a92b4c2162f9db8b463e678b12aa520eb5099d40fe2d02e61395ccdfad2a1"
 }
