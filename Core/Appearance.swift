@@ -123,8 +123,12 @@ enum AppTheme: String, CaseIterable, Identifiable {
         let heroChartUp: UInt32
         let heroChartDown: UInt32
         // Lines & borders
-        let specularTopEdge: UInt32
-        let specularTopAlpha: Double
+        let cardHairlineStroke: UInt32
+        let cardHairlineAlpha: Double
+        let cardEditingFocusStroke: UInt32
+        let cardEditingFocusAlpha: Double
+        let cardShadow: UInt32
+        let cardShadowAlpha: Double
         let hairlineDivider: UInt32
         let hairlineAlpha: Double
         let borderInput: UInt32
@@ -185,6 +189,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         let dockIconActive: UInt32
         let dockActiveHalo: UInt32
         let dockActiveHaloAlpha: Double
+        let dockActiveHaloEffective: UInt32
+        let dockActiveHaloRim: UInt32
+        let dockActiveHaloRimAlpha: Double
+        let dockActiveHaloReduceTransparencyBg: UInt32
+        let dockActiveHaloReduceTransparencyBorder: UInt32
         let starlightAiOrbFg: UInt32
         let starlightAiOrbReduceTransparencyFg: UInt32
 
@@ -218,8 +227,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
     private static let airLight = Palette(
         name: "晨雾玻璃",
         bgCanvas: 0xEEF3FA, bgCanvasGlow: 0xDFE9FA, bgCanvasTail: 0xF6F8FC,
-        bgCardEffective: 0xFAFCFE, bgCardTint: 0xFFFFFF, bgCardAlpha: 0.70,
-        bgHeroEffective: 0xFBFDFE, bgHeroTint: 0xFFFFFF, bgHeroAlpha: 0.76,
+        bgCardEffective: 0xFAFCFE, bgCardTint: 0xFFFFFF, bgCardAlpha: 0.78,
+        bgHeroEffective: 0xFBFDFE, bgHeroTint: 0xFFFFFF, bgHeroAlpha: 0.82,
         bgSubtle: 0xFFFFFF, bgSubtleAlpha: 0.62, bgFocusRow: 0xFFFFFF, bgFocusAlpha: 0.78, reduceTransparencyCardBg: 0xFFFFFF,
         heroInkPrimary: 0x111827, heroInkSecondary: 0x4B5565, heroInkMuted: 0x596374, heroInkIcon: 0x596374,
         heroDivider: 0x111827, heroDividerAlpha: 0.08,
@@ -227,7 +236,9 @@ enum AppTheme: String, CaseIterable, Identifiable {
         heroMarketUpBg: 0xFDE8EA, heroMarketUpFg: 0xB41D2D,
         heroMarketDownBg: 0xE6F0FD, heroMarketDownFg: 0x1850B2,
         heroChartUp: 0xC22737, heroChartDown: 0x1D5BC4,
-        specularTopEdge: 0xFFFFFF, specularTopAlpha: 0.95,
+        cardHairlineStroke: 0x111827, cardHairlineAlpha: 0.08,
+        cardEditingFocusStroke: 0x4A41D9, cardEditingFocusAlpha: 0.34,
+        cardShadow: 0x0F172A, cardShadowAlpha: 0.04,
         hairlineDivider: 0x111827, hairlineAlpha: 0.08,
         borderInput: 0x7A8496,
         inkPrimary: 0x111827, inkSecondary: 0x4B5565, inkMuted: 0x596374, inkPlaceholder: 0x5E687A,
@@ -252,7 +263,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         dockBgTint: 0xFFFFFF, dockBgAlpha: 0.36, dockBgEffective: 0xF4F7FC,
         dockRim: 0xFFFFFF, dockRimAlpha: 0.94,
         dockIcon: 0x455063, dockIconActive: 0x111827,
-        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.62,
+        dockActiveHalo: 0x111827, dockActiveHaloAlpha: 0.095,
+        dockActiveHaloEffective: 0xDEE2E8,
+        dockActiveHaloRim: 0xFFFFFF, dockActiveHaloRimAlpha: 0.86,
+        dockActiveHaloReduceTransparencyBg: 0xE4E7F2,
+        dockActiveHaloReduceTransparencyBorder: 0x7A8496,
         starlightAiOrbFg: 0x463DD4, starlightAiOrbReduceTransparencyFg: 0x463DD4
     )
 
@@ -268,7 +283,9 @@ enum AppTheme: String, CaseIterable, Identifiable {
         heroMarketUpBg: 0x3B1F27, heroMarketUpFg: 0xFF8E9A,
         heroMarketDownBg: 0x1B2D47, heroMarketDownFg: 0x7CC0FF,
         heroChartUp: 0xFF7B89, heroChartDown: 0x6CB4FF,
-        specularTopEdge: 0xFFFFFF, specularTopAlpha: 0.16,
+        cardHairlineStroke: 0x13151B, cardHairlineAlpha: 0.075,
+        cardEditingFocusStroke: 0x5248E8, cardEditingFocusAlpha: 0.34,
+        cardShadow: 0x0F172A, cardShadowAlpha: 0.035,
         hairlineDivider: 0x13151B, hairlineAlpha: 0.07,
         borderInput: 0x828894,
         inkPrimary: 0x13151B, inkSecondary: 0x4E5461, inkMuted: 0x5D6472, inkPlaceholder: 0x646B7A,
@@ -293,7 +310,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         dockBgTint: 0xFFFFFF, dockBgAlpha: 0.54, dockBgEffective: 0xF2F4F8,
         dockRim: 0xFFFFFF, dockRimAlpha: 0.96,
         dockIcon: 0x4E5461, dockIconActive: 0x13151B,
-        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.72,
+        dockActiveHalo: 0x111827, dockActiveHaloAlpha: 0.10,
+        dockActiveHaloEffective: 0xDCDEE3,
+        dockActiveHaloRim: 0xFFFFFF, dockActiveHaloRimAlpha: 0.88,
+        dockActiveHaloReduceTransparencyBg: 0xE4E7F2,
+        dockActiveHaloReduceTransparencyBorder: 0x828894,
         starlightAiOrbFg: 0x463DD4, starlightAiOrbReduceTransparencyFg: 0x463DD4
     )
 
@@ -310,7 +331,9 @@ enum AppTheme: String, CaseIterable, Identifiable {
         heroMarketUpBg: 0x3B1F27, heroMarketUpFg: 0xFF8E9A,
         heroMarketDownBg: 0x1B2D47, heroMarketDownFg: 0x7CC0FF,
         heroChartUp: 0xFF7B89, heroChartDown: 0x6CB4FF,
-        specularTopEdge: 0xFFFFFF, specularTopAlpha: 0.22,
+        cardHairlineStroke: 0xFFFFFF, cardHairlineAlpha: 0.10,
+        cardEditingFocusStroke: 0xA59EFF, cardEditingFocusAlpha: 0.42,
+        cardShadow: 0x000000, cardShadowAlpha: 0.18,
         hairlineDivider: 0xFFFFFF, hairlineAlpha: 0.08,
         borderInput: 0x687285,
         inkPrimary: 0xF1F5FC, inkSecondary: 0xA8B4C8, inkMuted: 0x8B98AE, inkPlaceholder: 0x8D9AB0,
@@ -335,7 +358,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         dockBgTint: 0x283042, dockBgAlpha: 0.44, dockBgEffective: 0x19202D,
         dockRim: 0xFFFFFF, dockRimAlpha: 0.38,
         dockIcon: 0xA4B1C6, dockIconActive: 0xFFFFFF,
-        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.22,
+        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.19,
+        dockActiveHaloEffective: 0x454A55,
+        dockActiveHaloRim: 0xFFFFFF, dockActiveHaloRimAlpha: 0.42,
+        dockActiveHaloReduceTransparencyBg: 0x31394D,
+        dockActiveHaloReduceTransparencyBorder: 0x687285,
         starlightAiOrbFg: 0xFFFFFF, starlightAiOrbReduceTransparencyFg: 0xFFFFFF
     )
 
@@ -351,7 +378,9 @@ enum AppTheme: String, CaseIterable, Identifiable {
         heroMarketUpBg: 0x3B1F27, heroMarketUpFg: 0xFF8E9A,
         heroMarketDownBg: 0x1B2D47, heroMarketDownFg: 0x7CC0FF,
         heroChartUp: 0xFF808E, heroChartDown: 0x74B8FF,
-        specularTopEdge: 0xFFFFFF, specularTopAlpha: 0.08,
+        cardHairlineStroke: 0xFFFFFF, cardHairlineAlpha: 0.08,
+        cardEditingFocusStroke: 0xACA6FF, cardEditingFocusAlpha: 0.42,
+        cardShadow: 0x000000, cardShadowAlpha: 0.20,
         hairlineDivider: 0xFFFFFF, hairlineAlpha: 0.06,
         borderInput: 0x747B89,
         inkPrimary: 0xECEFF4, inkSecondary: 0xAEB5C2, inkMuted: 0x959DAC, inkPlaceholder: 0x98A0AF,
@@ -376,7 +405,11 @@ enum AppTheme: String, CaseIterable, Identifiable {
         dockBgTint: 0x2C3240, dockBgAlpha: 0.44, dockBgEffective: 0x21262F,
         dockRim: 0xFFFFFF, dockRimAlpha: 0.38,
         dockIcon: 0xA4ACB9, dockIconActive: 0xFFFFFF,
-        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.21,
+        dockActiveHalo: 0xFFFFFF, dockActiveHaloAlpha: 0.18,
+        dockActiveHaloEffective: 0x494D54,
+        dockActiveHaloRim: 0xFFFFFF, dockActiveHaloRimAlpha: 0.40,
+        dockActiveHaloReduceTransparencyBg: 0x31394D,
+        dockActiveHaloReduceTransparencyBorder: 0x747B89,
         starlightAiOrbFg: 0xFFFFFF, starlightAiOrbReduceTransparencyFg: 0xFFFFFF
     )
 

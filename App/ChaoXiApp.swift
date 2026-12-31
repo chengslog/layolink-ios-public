@@ -214,7 +214,7 @@ struct RootView: View {
                     }
                     if displayDock {
                         VStack(spacing: 10) {
-                            if app.assistantOpen && (app.toast != nil || app.undo != nil) {
+                            if app.assistantOpen && app.spokenConversation == nil && (app.toast != nil || app.undo != nil) {
                                 NoticeBar()
                             }
                             ActionDock(voice: voice, dock: dock, viewportHeight: g.size.height - dock.bottom, viewportWidth: g.size.width)
@@ -310,7 +310,8 @@ struct RootView: View {
         @Bindable var model = app
         let reserveEditor = app.assistantReservesSpace
         let homeLayout = DockLayout.home(bottom: dock.bottom, assistant: reserveEditor, barHeight: dock.homeHeight)
-        let floating = displayDock || app.editor != nil || app.taskDraft?.existing == true || app.activePanel
+        // The selection toolbar replaces the orbs without changing the scrollable extent.
+        let floating = displayDock || app.isSelecting || app.editor != nil || app.taskDraft?.existing == true || app.activePanel
         let detail = DockLayout.detail(
             bottom: floating ? dock.bottom : dock.editorBottom, floating: floating,
             assistant: reserveEditor, editing: editing || app.isSelecting, barHeight: dock.homeHeight)

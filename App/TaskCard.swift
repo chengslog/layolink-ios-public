@@ -209,7 +209,12 @@ extension TaskPage {
                 bubbleButton("arrow13", "移动", enabled: allowed)
             }.cxID("selection.move")
             Button {
-                let ids = bulk ? app.selection : Set([app.taskDraft?.id].compactMap { $0 })
+                if bulk {
+                    guard pick, app.selection.isSubset(of: selectableIDs) else { return }
+                    deletionReview = TaskDeletionReview(book: book, selection: app.selection)
+                    return
+                }
+                let ids = Set([app.taskDraft?.id].compactMap { $0 })
                 if !ids.isEmpty
                     && app.perform(
                         "已移入最近删除",
@@ -228,13 +233,13 @@ extension TaskPage {
                 } else {
                     Mark("trash13", 19, allowed ? .danger : .disabledInk).hitArea()
                 }
-            }.accessibilityLabel("删除").cxID("selection.delete")
+            }.accessibilityLabel("删除").accessibilityFocused($deleteFocused).cxID("selection.delete")
             IconTap("more", "更多操作", size: 19, color: allowed ? .action : .disabledInk) { panel = bulk ? .bulkMore : .more }.cxID(
                 "selection.more")
         }.disabled(!allowed)
             .padding(.horizontal, 9).padding(.vertical, 2).glassBar()
             .chromeIdentity(bulk ? "bottomChrome" : "editControls")
-            .padding(.bottom, inline ? 4 : bottom + 4)
+            .padding(.bottom, inline || bulk ? 4 : bottom + 4)
             .opacity(panel != nil && panel != .more && panel != .bulkMore ? 0 : 1)
             .frame(maxWidth: .infinity)
     }
@@ -248,10 +253,7 @@ extension TaskPage {
 
 private extension View {
     func taskSurface(_ radius: CGFloat = CXRadius.card) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return plate(radius)
-            .overlay { shape.stroke(Color.sky.opacity(0.14), lineWidth: 1).allowsHitTesting(false) }
-            .shadow(color: Color.shadowCool.opacity(0.14), radius: 24, y: 12)
+        plate(radius, editing: true)
             .accessibilityElement(children: .contain).cxID("task.card")
     }
 }

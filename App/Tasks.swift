@@ -157,7 +157,7 @@ struct TodayView: View {
     var closingGroups: [TaskBucket]?
     private let scope = TaskScope.list(.today)
     var body: some View {
-        HomeFeed(title: "今天", trackHeaderAnchor: true) { _ in
+        HomeFeed(title: "今天", coupledToday: true) { _ in
             InvestmentOverview(home: true)
             ShortcutReviewLink()
             HomeGroup(topInset: 6, bottomInset: 9) { todayBlock }
@@ -500,10 +500,7 @@ struct TaskLine: View {
             && app.drag == nil && !app.assistantOpen && !app.showMenu
     }
     private func toggle() {
-        if selecting {
-            onSelect?()
-            return
-        }
+        guard !selecting, !app.isSelecting else { return }
         if let onComplete { onComplete(row); return }
         app.perform(row.done ? "已恢复待办" : "已移入日志") { w in w.toggle(row.id, now: app.now) }
     }
@@ -513,13 +510,16 @@ struct TaskLine: View {
         let hasSubtitle = context.nonempty != nil || due != nil || (simple && row.startDate == app.day.eveningStart)
         let completed = onComplete == nil ? row.done : app.isCompleted(row)
         HStack(spacing: 0) {
-            Button(action: toggle) { TaskTick(done: selecting ? selected : completed, muted: !selecting && completed, overdue: overdue).hitArea() }
-                .padding(.leading, -12)
-                .accessibilityLabel((selecting ? (selected ? "取消选择" : "选择") : (completed ? "重开" : "完成")) + row.title)
-                .accessibilityValue(selecting ? (selected ? "已选中" : "未选中") : (completed ? "已完成" : "未完成"))
-                .accessibilityAddTraits(selecting && selected ? .isSelected : [])
-                .cxID((simple ? "home." : "") + "check." + row.id)
-            Button(action: selecting ? (onSelect ?? onEdit) : onEdit) {
+            Button(action: toggle) {
+                TaskTick(done: completed, muted: completed, overdue: overdue).hitArea()
+            }
+            .padding(.leading, -12)
+            .opacity(selecting ? 0.38 : 1)
+            .disabled(selecting).allowsHitTesting(!selecting)
+            .accessibilityLabel((selecting ? "完成状态，" : (completed ? "重开" : "完成")) + row.title)
+            .accessibilityValue(completed ? "已完成" : "未完成")
+            .cxID((simple ? "home." : "") + "check." + row.id)
+            Button { if !selecting { onEdit() } } label: {
                 HStack(spacing: 4) {
                     if let planLabel {
                         Text(planLabel).cx(12, .medium).monospacedDigit()
@@ -557,42 +557,59 @@ struct TaskLine: View {
                         }
                     }
                     Spacer(minLength: 2)
-                    if selecting {
-                        ZStack {
-                            Circle().strokeBorder(selected ? Color.sky : Color.faint, lineWidth: 1.6)
-                            if selected { Circle().fill(Color.sky).padding(4) }
-                        }.frame(width: 22, height: 22)
-                    } else if !simple && !showStar {
-                        ForEach(Array((row.tags ?? []).prefix(3)), id: \.self) { id in
-                            if let item = app.workspace.group(.tags, id: id) {
-                                Circle().fill(Color(tag: item.color)).frame(width: 7, height: 7)
-                            }
-                        }
-                        if overdue { Mark("flag13", 15, .danger) }
-                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).frame(
                     minHeight: hasSubtitle ? 56 : 45
                 ).contentShape(Rectangle())
-            }.accessibilityAddTraits(selecting && selected ? .isSelected : [])
-                .accessibilityValue(selecting ? (selected ? "已选中" : "未选中") : "")
-                .accessibilityHint(selecting ? (selected ? "取消选择" : "选择") : "编辑待办")
-                .cxID((simple ? "home." : "") + "task." + row.id)
-            if showStar && !selecting && !row.done && !app.day.contains(row.startDate) {
-                IconTap("starOutline", "添加到今天", size: 17, color: .faint) {
-                    app.perform("已安排在今天") { w in
-                        try w.batch([row.id]) {
-                            $0.startDate = app.day.start
-                            $0.someday = false
+            }
+            .disabled(selecting).allowsHitTesting(!selecting)
+            .accessibilityHint(selecting ? "在右侧圆钮选择" : "编辑待办")
+            .cxID((simple ? "home." : "") + "task." + row.id)
+            .background {
+                TouchReader(
+                    active: canSwipe, onSlide: { dx in offset = max(-84, min(84, dx * 0.72)) },
+                    onRelease: { dx in
+                        withAnimation(motionReduced ? nil : LayoMotion.gestureSettle) { offset = 0 }
+                        if dx > 52 { onSchedule?() } else if dx < -52 { onSelect?() }
+                    },
+                    acceptsSlide: { $0.x >= 28 })
+            }
+            // Keep the same trailing slot in both modes so long text never reflows on entry.
+            if !simple {
+                ZStack(alignment: .trailing) {
+                    if selecting, let onSelect {
+                        Button(action: onSelect) {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 23, weight: .medium))
+                                .foregroundStyle(selected ? Color.action : Color.borderInput)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel((selected ? "取消选择" : "选择") + row.title)
+                        .accessibilityValue(selected ? "已选中" : "未选中")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .cxID("selection.row." + row.id)
+                    } else if showStar {
+                        if !row.done && !app.day.contains(row.startDate) { addToToday }
+                    } else {
+                        HStack(spacing: 2) {
+                            ForEach(Array((row.tags ?? []).prefix(3)), id: \.self) { id in
+                                if let item = app.workspace.group(.tags, id: id) {
+                                    Circle().fill(Color(tag: item.color)).frame(width: 7, height: 7)
+                                }
+                            }
+                            if overdue { Mark("flag13", 15, .danger) }
+                        }.allowsHitTesting(false)
                     }
                 }
+                .frame(width: 44, height: 44, alignment: .trailing)
+            } else if showStar && !row.done && !app.day.contains(row.startDate) {
+                addToToday
             }
         }.padding(.trailing, simple ? 0 : 3)
             .background {
                 if selecting && selected {
-                    let shape = RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
-                    shape.fill(Color.sky.opacity(0.11))
-                        .overlay { shape.stroke(Color.borderAccent, lineWidth: 0.8) }
+                    RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous)
+                        .fill(Color.action.opacity(0.11))
                         .padding(.horizontal, -10)
                 }
             }
@@ -600,20 +617,23 @@ struct TaskLine: View {
             .background(alignment: offset > 0 ? .leading : .trailing) {
                 if offset != 0 { Mark(offset > 0 ? "date" : "multi18", 19).opacity(min(1, abs(offset) / 42)) }
             }
-            .background {
-                TouchReader(
-                    active: canSwipe, onSlide: { dx in offset = max(-84, min(84, dx * 0.72)) },
-                    onRelease: { dx in
-                        withAnimation(motionReduced ? nil : LayoMotion.gestureSettle) { offset = 0 }
-                        if dx > 52 { onSchedule?() } else if dx < -52 { onSelect?() }
-                    })
-            }
             .onChange(of: canSwipe) { _, value in if !value { offset = 0 } }
             .accessibilityElement(children: .contain)
             .accessibilityActions {
-                if let onSchedule { Button("选择时间", action: onSchedule) }
-                if let onSelect { Button("多选", action: onSelect) }
+                if canSwipe, let onSchedule { Button("选择时间", action: onSchedule) }
+                if canSwipe, let onSelect { Button("多选", action: onSelect) }
             }
             .geometryGroup()
+    }
+
+    private var addToToday: some View {
+        IconTap("starOutline", "添加到今天", size: 17, color: .faint) {
+            app.perform("已安排在今天") { w in
+                try w.batch([row.id]) {
+                    $0.startDate = app.day.start
+                    $0.someday = false
+                }
+            }
+        }
     }
 }

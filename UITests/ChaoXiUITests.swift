@@ -2065,21 +2065,276 @@ final class ChaoXiUITests: XCTestCase {
     }
 
     @MainActor private func tray(_ app:XCUIApplication) {
-        tap(app,"assistant.attach")
         let add = find(app,"assistant.attach").frame
-        var edge = add.minY
-        for id in ["assistant.attach.done","assistant.link","assistant.document","assistant.photo"] {
+        tap(app,"assistant.attach")
+        XCTAssertFalse(app.descendants(matching:.any)["assistant.attach.done"].exists)
+        let commands = [("assistant.photo", "照片"), ("assistant.camera", "拍照"),
+                        ("assistant.document", "文件"), ("assistant.link", "链接")]
+        var previous: CGRect?
+        for (id, title) in commands {
             let item = find(app,id)
             let rect = item.frame
-            print("TRAY \(id) \(rect) anchor \(add)")
-            XCTAssertTrue(item.isHittable && item.isEnabled)
-            XCTAssertEqual(rect.minX,add.minX,accuracy:1)
+            XCTAssertTrue(item.isHittable && item.isEnabled && !item.isSelected)
+            XCTAssertEqual(item.label, title)
+            XCTAssertTrue(app.frame.contains(rect))
             XCTAssertGreaterThanOrEqual(rect.height,43.5)
-            XCTAssertLessThanOrEqual(rect.maxY,edge + 1)
-            XCTAssertLessThanOrEqual(edge - rect.maxY,id == "assistant.attach.done" ? 15 : 2)
-            edge = rect.minY
+            XCTAssertLessThanOrEqual(rect.maxY,add.minY + 1)
+            if let previous {
+                XCTAssertEqual(previous.minX, rect.minX, accuracy: 1)
+                XCTAssertGreaterThanOrEqual(rect.minY, previous.maxY - 1)
+            }
+            previous = rect
         }
     }
+    @MainActor private func cancelTray(_ app: XCUIApplication) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.14)).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["assistant.link"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(find(app, "assistant.attach").isHittable)
+    }
+
+    @MainActor private func openSavedChat(_ app: XCUIApplication, draft: Bool = true) {
+        tap(app,"assistant.open")
+        XCTAssertTrue(find(app, "assistant.empty").exists)
+        XCTAssertFalse(app.buttons["assistant.send"].exists)
+        tap(app, "assistant.history")
+        tap(app, draft ? "assistant.history.draft" : "assistant.history.open")
+    }
+
+    @MainActor func testVoiceReturnsToSameChat260() {
+        // No microphone permission or text inference is required for this UI boundary.
+        let app = boot(extraArguments: ["-DailyFixture", "-ThreadFixture", "-CompactFixture"])
+        openSavedChat(app, draft: false)
+        tray(app)
+        tap(app, "assistant.link")
+        let url = find(app, "link.url")
+        url.tap()
+        url.typeText("https://example.org/voice-return")
+        tap(app, "link.read")
+        XCTAssertTrue(find(app, "assistant.send").wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        for end in ["speech.close", "speech.text"] {
+            tap(app, "assistant.live")
+            XCTAssertTrue(find(app, "speech.page").exists)
+            XCTAssertEqual(find(app, "speech.captions").value as? String, "关闭")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+            for id in ["assistant.input", "assistant.attach", "assistant.mic", "assistant.send",
+                       "assistant.history", "assistant.thread", "assistant.attachment.preview"] {
+                XCTAssertFalse(app.descendants(matching: .any)[id].exists, id)
+            }
+            let controls = ["speech.mute", "speech.text", "speech.close"].map { find(app, $0) }
+            for button in controls {
+                XCTAssertTrue(button.isHittable && button.frame.height >= 44 && button.frame.width >= 44)
+            }
+            XCTAssertFalse(controls[0].frame.intersects(controls[1].frame))
+            XCTAssertFalse(controls[1].frame.intersects(controls[2].frame))
+            tap(app, "speech.mute")
+            XCTAssertEqual(find(app, "speech.mute").value as? String, "开启")
+            tap(app, "speech.captions")
+            XCTAssertEqual(find(app, "speech.captions").value as? String, "开启")
+            tap(app, end)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+            XCTAssertTrue(find(app, "assistant.attachment.preview").exists)
+            XCTAssertEqual(find(app, "assistant.input").value as? String, "今天下午去图书馆")
+            XCTAssertTrue(app.staticTexts["Sample message 24"].exists)
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "听写中断")).firstMatch.exists)
+        }
+        tap(app, "assistant.close")
+        tap(app, "assistant.open")
+        XCTAssertTrue(find(app, "assistant.empty").exists)
+        XCTAssertFalse(app.buttons["assistant.attachment.preview"].exists)
+        XCTAssertFalse(app.buttons["assistant.send"].exists)
+        XCTAssertFalse(app.staticTexts["Sample message 24"].exists)
+    }
+
+    @MainActor func testStarStartsFresh260() {
+        let app = boot(extraArguments:["-DailyFixture", "-ThreadFixture"])
+        for _ in 0..<2 {
+            tap(app, "assistant.open")
+            XCTAssertTrue(find(app, "assistant.empty").exists)
+            XCTAssertFalse(app.staticTexts["Sample message 24"].exists)
+            XCTAssertFalse(app.buttons["assistant.send"].exists)
+            XCTAssertFalse(app.buttons["assistant.attachment.preview"].exists)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+            tap(app, "assistant.history")
+            XCTAssertEqual(app.buttons.matching(identifier: "assistant.history.open").count, 1)
+            tap(app, "assistant.close")
+        }
+        openSavedChat(app, draft: false)
+        XCTAssertEqual(find(app, "assistant.input").value as? String, "今天下午去图书馆")
+        XCTAssertTrue(app.staticTexts["Sample message 24"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testShortReplyAndMore260() {
+        let app = boot(extraArguments: ["-DailyFixture"])
+        tap(app, "assistant.open")
+        XCTAssertEqual(find(app, "assistant.empty").label, "新对话")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        find(app, "assistant.input").typeText("Why?")
+        tap(app, "assistant.send")
+        let question = find(app, "assistant.reuse")
+        let thread = find(app, "assistant.thread")
+        XCTAssertTrue(app.staticTexts["今天下午去图书馆。"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(app.descendants(matching: .any)["assistant.more.note"].exists)
+        let start = settledFrame(question)
+        XCTAssertTrue(thread.frame.contains(start))
+        thread.swipeUp()
+        XCTAssertEqual(settledFrame(question).minY, start.minY, accuracy: 0.5)
+        thread.swipeDown()
+        XCTAssertEqual(settledFrame(question).minY, start.minY, accuracy: 0.5)
+        tap(app, "assistant.more")
+        let note = find(app, "assistant.more.note")
+        XCTAssertTrue(note.isHittable && note.isEnabled)
+        XCTAssertEqual(note.label, "整理为手记草稿")
+    }
+
+    @MainActor func testAttachmentsStayInChat260() {
+        let app = boot(extraArguments: ["-DailyFixture"])
+        openSavedChat(app)
+        let input = find(app,"assistant.input")
+        for index in 1...2 {
+            tray(app)
+            tap(app,"assistant.link")
+            let url = find(app,"link.url")
+            url.tap()
+            url.typeText("https://example.org/\(index)")
+            tap(app,"link.read")
+            let previews = app.buttons.matching(identifier: "assistant.attachment.preview")
+            XCTAssertTrue(previews.element(boundBy: index - 1).waitForExistence(timeout: 6))
+            XCTAssertEqual(previews.count,index)
+            XCTAssertTrue(find(app, "assistant.send").wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        }
+        XCTAssertEqual(input.value as? String,"今天下午去图书馆")
+        XCTAssertFalse(app.buttons["丢弃材料"].exists)
+        let strip = find(app, "assistant.attachments")
+        XCTAssertLessThanOrEqual(strip.frame.maxY, input.frame.minY + 1)
+        strip.swipeRight()
+        let remove = app.buttons.matching(identifier: "assistant.attachment.remove")
+        remove.element(boundBy: 0).tap()
+        XCTAssertEqual(remove.count, 1)
+        tray(app)
+        tap(app,"assistant.camera")
+        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if permission.waitForExistence(timeout: 2) {
+            let deny = permission.buttons.matching(NSPredicate(format: "label IN %@", ["不允许", "Don’t Allow", "Don't Allow"])).firstMatch
+            if deny.exists { deny.tap() }
+        }
+        let close = find(app, "assistant.camera.close")
+        XCTAssertTrue(close.isHittable && close.frame.height >= 44 && close.frame.width >= 44)
+        close.tap()
+        XCTAssertEqual(input.value as? String,"今天下午去图书馆")
+        XCTAssertEqual(remove.count, 1)
+        tray(app)
+        cancelTray(app)
+        XCTAssertEqual(remove.count, 1)
+        app.buttons.matching(identifier: "assistant.attachment.preview").firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Daily sample"].waitForExistence(timeout: 4))
+        app.buttons["关闭"].firstMatch.tap()
+        sendAttachment(app)
+    }
+
+    @MainActor func testTodayHeadingAndTabTrack260() {
+        let app = boot(extraArguments: ["-Scene49", "today"])
+        let mark = find(app, "settings")
+        let origin = settledFrame(mark)
+        let header = homeHeading(app, "今天")
+        let large = settledFrame(header)
+        XCTAssertEqual(large.midY, origin.midY, accuracy: 1)
+        XCTAssertEqual(app.frame.maxX - origin.maxX, 20, accuracy: 1)
+        app.swipeUp()
+        XCTAssertLessThan(settledFrame(header).height, large.height)
+        XCTAssertEqual(mark.frame.midY, origin.midY, accuracy: 0.5)
+        XCTAssertEqual(mark.frame.midX, origin.midX, accuracy: 0.5)
+        XCTAssertEqual(find(app, "home.subtitle").frame.minX, header.frame.minX, accuracy: 1)
+        app.swipeDown()
+        XCTAssertEqual(settledFrame(header).midY, origin.midY, accuracy: 1)
+        let today = find(app, "tab.today"), tasks = find(app, "tab.tasks")
+        @MainActor func center(_ element: XCUIElement) -> XCUICoordinate {
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+        center(tasks).press(forDuration: 0.15, thenDragTo: center(tasks).withOffset(CGVector(dx: 0, dy: -66)))
+        XCTAssertTrue(today.isSelected)
+        center(today).press(forDuration: 0.15, thenDragTo: center(tasks))
+        XCTAssertTrue(tasks.wait(for: \.isSelected, toEqual: true, timeout: 4))
+        for target in ["assistant.open", "add"] {
+            center(tasks).press(forDuration: 0.15, thenDragTo: center(find(app, target)))
+            XCTAssertTrue(tasks.isSelected)
+            XCTAssertTrue(today.isHittable)
+            XCTAssertFalse(app.descendants(matching: .any)["assistant.input"].exists)
+            XCTAssertFalse(app.descendants(matching: .any)["task.card"].exists)
+        }
+    }
+
+    @MainActor func testFilterAndPureSelection260() {
+        let app = boot()
+        tap(app, "today.all")
+        let filter = find(app, "filter")
+        XCTAssertEqual(settledFrame(filter).width, 44, accuracy: 1)
+        XCTAssertEqual(filter.frame.height, 44, accuracy: 1)
+        XCTAssertEqual(filter.frame.midY, find(app, "back").frame.midY, accuracy: 1)
+        filter.tap()
+        tap(app, "filter.project:project-0")
+        let strip = find(app, "filter.current")
+        XCTAssertTrue(strip.label.contains("产品发布"))
+        XCTAssertEqual(filter.frame.width, 44, accuracy: 1)
+        let row = find(app, "task.todo-0"), check = find(app, "check.todo-0")
+        let second = find(app, "task.todo-1")
+        let y = settledFrame(row).midY, nextY = settledFrame(second).midY
+        let completion = check.value as? String
+        XCTAssertEqual(completion, "未完成")
+        tap(app, "selection.start")
+        XCTAssertEqual(find(app, "selection.count").label, "已选 0")
+        XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
+        XCTAssertEqual(settledFrame(second).midY, nextY, accuracy: 0.5)
+        XCTAssertFalse(check.isEnabled)
+        check.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertEqual(find(app, "selection.count").label, "已选 0")
+        tap(app, "selection.row.todo-0")
+        XCTAssertEqual(check.value as? String, completion)
+        XCTAssertEqual(find(app, "selection.count").label, "已选 1")
+        tap(app, "selection.delete")
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "共 3 项")).firstMatch
+            .waitForExistence(timeout: 3))
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(find(app, "selection.row.todo-0").isSelected)
+        tap(app, "selection.all")
+        XCTAssertEqual(find(app, "selection.all").label, "取消全选")
+        tap(app, "selection.all")
+        XCTAssertEqual(find(app, "selection.count").label, "已选 0")
+        tap(app, "selection.all")
+        tap(app, "selection.more")
+        tap(app, "selection.clear")
+        XCTAssertEqual(find(app, "selection.count").label, "已选 0")
+        tap(app, "selection.done")
+        XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
+        XCTAssertEqual(settledFrame(second).midY, nextY, accuracy: 0.5)
+        XCTAssertEqual(check.value as? String, completion)
+        tap(app, "filter.clear")
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(filter.value as? String, "全部")
+
+        // Repeat the corrected gestures here so this focused run needs no
+        // unrelated order/stock screenshots from testSwipeAndOrder.
+        let normal = settledFrame(row)
+        let left = row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        let right = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        left.press(forDuration: 0.04, thenDragTo: right, withVelocity: .slow, thenHoldForDuration: 0.06)
+        XCTAssertTrue(find(app, "schedule.evening").isHittable)
+        XCTAssertFalse(app.buttons["selection.done"].exists)
+        tap(app, "panel.close")
+        XCTAssertEqual(settledFrame(row).midY, normal.midY, accuracy: 0.5)
+        right.press(forDuration: 0.04, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0.06)
+        XCTAssertTrue(find(app, "selection.row.todo-0").isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["schedule.evening"].exists)
+        XCTAssertEqual(settledFrame(row).midY, normal.midY, accuracy: 0.5)
+        tap(app, "selection.done")
+        let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: 16, dy: settledFrame(row).midY - app.frame.minY))
+        edge.press(forDuration: 0.04, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.7, dy: 0)))
+        XCTAssertTrue(find(app, "today.all").isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["schedule.evening"].exists)
+        XCTAssertFalse(app.buttons["selection.done"].exists)
+    }
+
     @MainActor func testDailyAudio() {
         let app = boot(extraArguments:["-AudioFixture"])
         tap(app,"assistant.open")
@@ -2103,7 +2358,9 @@ final class ChaoXiUITests: XCTestCase {
     }
 
     @MainActor private func sendAttachment(_ app:XCUIApplication) {
-        XCTAssertTrue(app.buttons["丢弃材料"].waitForExistence(timeout:18))
+        XCTAssertTrue(app.buttons["assistant.attachment.preview"].waitForExistence(timeout:18))
+        XCTAssertTrue(find(app,"assistant.send").wait(for: \.isEnabled, toEqual: true, timeout: 18))
+        XCTAssertFalse(app.buttons["丢弃材料"].exists)
         tap(app,"assistant.send")
         let send = app.buttons["确认发送"].firstMatch
         XCTAssertTrue(send.waitForExistence(timeout:5))

@@ -1,0 +1,118 @@
+name: Focused iOS 51 verification
+on:
+  push:
+    branches: [verify-ios-51-78cd16a2]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'chengslog/layolink-ios-public' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/verify-ios-51-78cd16a2' && github.actor == 'chengslog'
+    runs-on: macos-26
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check input boundaries and build the unsigned device app
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B Tools/check-public.py
+          if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" != 26.* ]]; then
+            developer="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -1)/Contents/Developer"
+            export DEVELOPER_DIR="$developer"
+            echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 26.* ]]
+          xcodebuild -quiet -project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/device" \
+            ONLY_ACTIVE_ARCH=NO CODE_SIGN_ENTITLEMENTS= CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
+            > "$RUNNER_TEMP/device.log" 2>&1 || {
+            grep -E 'error:|FAILED|warning:|failed' "$RUNNER_TEMP/device.log" | cut -c1-400 | sort -u | head -100 || true
+            exit 1
+          }
+          app="$RUNNER_TEMP/device/Build/Products/Debug-iphoneos/ChaoXi.app"
+          test -f "$app/ChaoXi"
+          test -f "$app/PlugIns/StudioShare.appex/StudioShare"
+          test ! -e "$app/_CodeSignature"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.9.14
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 51
+          echo "PASS   Unsigned iOS device build and share extension 0.9.14 (51)"
+      - name: Build and run exactly six UI cases on a disposable simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          pair="$(xcrun simctl list -j | python3 -B Tools/simulator.py)"
+          read -r kind runtime <<< "$pair"
+          echo "Simulator $kind $runtime"
+          device="$(xcrun simctl create "ChaoXi-Test-$$" "$kind" "$runtime")"
+          [[ "$device" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]
+          cleanup() {
+            xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+            xcrun simctl delete "$device" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b > "$RUNNER_TEMP/boot.log"
+          out="$RUNNER_TEMP/focus"
+          mkdir "$out"
+          sim=(-project ChaoXi.xcodeproj -scheme ChaoXi -configuration Debug -destination "platform=iOS Simulator,id=$device"
+            -derivedDataPath "$out/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+          xcodebuild -quiet "${sim[@]}" build-for-testing > "$out/build.log" 2>&1 || {
+            grep -E 'error:|FAILED|warning:|failed' "$out/build.log" | cut -c1-400 | sort -u | head -100 || true
+            exit 1
+          }
+          tests=(
+            testTodayHeadingAndTabTrack260
+            testFilterAndPureSelection260
+            testAttachmentsStayInChat260
+            testVoiceReturnsToSameChat260
+            testShortReplyAndMore260
+            testStarStartsFresh260
+          )
+          [[ "${#tests[@]}" == 6 ]]
+          selectors=()
+          for name in "${tests[@]}"; do
+            selectors+=("-only-testing:ChaoXiUITests/ChaoXiUITests/$name")
+          done
+          status=0
+          xcodebuild "${sim[@]}" -parallel-testing-enabled NO "${selectors[@]}" \
+            -resultBundlePath "$out/Focus.xcresult" test-without-building > "$out/simulator.log" 2>&1 || status=$?
+          grep -E "Test Case |error:|Executed [0-9]+ test|^\\*\\* TEST|Failed to|Testing failed|failed to|Restarting after|^D51 " \
+            "$out/simulator.log" | cut -c1-450 | tail -90 || true
+          [[ "$status" == 0 ]] || exit "$status"
+          python3 -B Tools/check-results.py "$out" "${selectors[@]}"
+          xcrun xcresulttool get test-results summary --path "$out/Focus.xcresult" > "$out/summary.json"
+          python3 - "$out" "${tests[@]}" <<'PY'
+          import collections,json,pathlib,re,sys
+          path=pathlib.Path(sys.argv[1])
+          log=(path/'simulator.log').read_text(errors='replace')
+          cases=re.findall(r"Test Case .* (test\w+)\]' (passed|skipped|failed)",log)
+          assert collections.Counter(cases)==collections.Counter((test,'passed') for test in sys.argv[2:]),cases
+          result=json.loads((path/'summary.json').read_bytes())
+          counts={key:result.get(key,0) for key in ('totalTestCount','passedTests','failedTests','skippedTests','expectedFailures')}
+          print('Test report',counts)
+          assert (counts['totalTestCount'],counts['passedTests'],counts['failedTests'],counts['skippedTests'],counts['expectedFailures'])==(6,6,0,0,0)
+          PY
+      - name: Read only the original public build 50 for upgrade verification
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: 375feb0722649ca26d55a97e183586bb0ee9bfdc
+          path: Build/Previous
+      - name: Verify in-place upgrade, reopen, protected history and drafts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C Build/Previous rev-parse HEAD)" = 375feb0722649ca26d55a97e183586bb0ee9bfdc
+          status=0
+          bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade > "$RUNNER_TEMP/upgrade.log" 2>&1 || status=$?
+          grep -E 'PASS |Install com\.|error:|Error:|Exception:|FAILED|Fixture milestones|Missing upgrade evidence|^com.apple.CoreSimulator' \
+            "$RUNNER_TEMP/upgrade.log" | cut -c1-450 | tail -50 || true
+          [[ "$status" == 0 ]] || exit "$status"
+          for stage in seed upgrade reopen; do
+            grep -Fq "PASS   Upgrade simulator $stage" "$RUNNER_TEMP/upgrade.log"
+          done
+          grep -Fq "PASS   Reopen 51" "$RUNNER_TEMP/upgrade.log"

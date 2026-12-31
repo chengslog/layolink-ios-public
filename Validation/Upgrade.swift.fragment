@@ -7,7 +7,11 @@ import CryptoKit
     let parent = archive.file.deletingLastPathComponent()
     let stage = ProcessInfo.processInfo.environment["UPGRADE_STAGE"]!
     let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
-    precondition(build == (stage == "seed" ? "49" : "50"))
+#if UPGRADE_CURRENT
+    precondition(build == "51" && (stage == "upgrade" || stage == "reopen"))
+#else
+    precondition(build == "50" && stage == "seed")
+#endif
     precondition(archive.file.lastPathComponent.hasPrefix("ui-") && sample.source == "preview-only")
     let defaults = UserDefaults.standard
     let presetKey = "layolink.local.theme"
@@ -47,7 +51,16 @@ import CryptoKit
         local.pairedID = "synthetic-pair"
         local.link = LinkState(address:"https://example.invalid",enabled:false,device:"fixture",
             epoch:"era",cursor:"cursor",rev:4,next:5,view:Data(),pending:bytes)
-        local.workInProgress = ["task":bytes,"assistant-text":bytes]
+        var draft = StudioDraft()
+        draft.cards = [AssistantCard(kind:.task, values:["标题":"Fixture task"])]
+        draft.material = "Fixture OCR"
+        draft.source = "Fixture image"
+        draft.image = png
+        draft.request = "Fixture request"
+        local.assistant = [AssistantMessage(role:"user",text:"Fixture prompt"),
+                           AssistantMessage(role:"assistant",text:"Fixture reply")]
+        local.workInProgress = ["task":bytes, "assistant-text":try JSONEncoder().encode("Fixture draft"),
+                                "studio":try JSONEncoder().encode(draft)]
         try archive.save(local)
         try archive.fallback.save(local)
         try archive.linkRecovery.save(local)
@@ -64,17 +77,59 @@ import CryptoKit
     let pos = try w.position("stock-0")
     let result = try JSONEncoder().encode([pos.quantity,pos.cost,pos.realized,Double(pos.trades)])
     if stage == "seed" { try result.write(to:held) }
-    guard w.local == expected, pos.trades > 0, try Data(contentsOf:held) == result,
+    var primary = expected
+#if UPGRADE_CURRENT
+    let slotFile = parent.appendingPathComponent("fixture.ids")
+    let originalDraft = try JSONDecoder().decode(StudioDraft.self, from:expected.workInProgress!["studio"]!)
+    precondition(originalDraft.cards.first?.title == "Fixture task" && originalDraft.material == "Fixture OCR"
+                 && originalDraft.image == png && originalDraft.source == "Fixture image"
+                 && originalDraft.request == "Fixture request")
+    precondition(expected.assistant?.map { $0.text } == ["Fixture prompt","Fixture reply"])
+    if stage == "reopen" {
+        let ids = try JSONDecoder().decode([UUID].self, from:Data(contentsOf:slotFile))
+        precondition(ids.count == 2 && ids[0] != ids[1])
+        let previous = AssistantThread(id:ids[0],messages:expected.assistant!,input:"Fixture draft",studio:originalDraft)
+        primary.conversations = AssistantArchive(current:ids[1],saved:[previous])
+        primary.assistant = nil
+        primary.workInProgress?["studio"] = nil
+        primary.workInProgress?["assistant-text"] = nil
+    }
+#endif
+    guard w.local == primary, pos.trades > 0, try Data(contentsOf:held) == result,
           try Data(contentsOf:image) == png, try Data(contentsOf:archive.stagedTransfer) == bytes,
           try Secret.pairing.read() == "synthetic-pair", try Secret.linkToken.read() == "synthetic-local"
     else { throw CocoaError(.fileReadCorruptFile) }
     for disk in [archive,archive.fallback,archive.linkRecovery] {
-        try disk.verify(expected)
+        try disk.verify(disk.file == archive.file ? primary : expected)
         if stage != "seed" {
             let json = try JSONSerialization.jsonObject(with:Data(contentsOf:disk.file)) as! [String:Any]
             precondition(json["privateGeneration"] != nil)
+            precondition(json["assistant"] == nil && json["conversations"] == nil)
+            let publicDrafts = json["workInProgress"] as? [String:Any]
+            precondition(publicDrafts?["studio"] == nil && publicDrafts?["assistant-text"] == nil)
         }
     }
+#if UPGRADE_CURRENT
+    let app = try AppStore(sample:sample,archive:archive,now:now)
+    if stage == "upgrade" {
+        precondition(app.workspace.local.conversations == nil && app.assistantSession == expected.assistant)
+        precondition(app.assistantInput == "Fixture draft" && app.studio == originalDraft)
+        let previousID = app.assistantID
+        precondition(app.openAssistantFromStar() && previousID != app.assistantID)
+        precondition(app.savedConversations.count == 1 && app.savedConversations.first?.id == previousID)
+        precondition(app.assistantInput.isEmpty && app.assistantSession.isEmpty && app.studio == StudioDraft())
+        try JSONEncoder().encode([previousID,app.assistantID]).write(to:slotFile,options:.atomic)
+    } else {
+        precondition(app.assistantID == primary.conversations?.current && app.savedConversations.count == 1)
+        precondition(app.assistantInput.isEmpty && app.assistantSession.isEmpty && app.studio == StudioDraft())
+        let messageID = app.savedConversations[0].id
+        precondition(app.openAssistantFromStar() && app.savedConversations.count == 1)
+        precondition(app.openConversation(messageID) && app.assistantID == messageID)
+        precondition(app.assistantInput == "Fixture draft" && app.assistantSession == expected.assistant)
+        precondition(app.studio == originalDraft && app.savedConversations.isEmpty)
+        try archive.verify(app.workspace.local)
+    }
+#endif
     if stage == "reopen" {
         try Secret.pairing.save("")
         try Secret.linkToken.save("")

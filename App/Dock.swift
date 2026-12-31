@@ -62,7 +62,7 @@ struct ActionDock: View {
     private var entryMargin: CGFloat { max(0,min(42,viewportWidth * 0.08) - 14) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Namespace private var selectionMotion
+    @GestureState private var tabContact: DockTrack.Contact?
     @State private var waiting: Task<Void, Never>?
     @GestureState private var touching = false
     @State private var tracking = false
@@ -71,22 +71,25 @@ struct ActionDock: View {
     @State private var cancelledShift: CGSize = .zero
     @Environment(\.scenePhase) private var scene
     @State private var recording = false
-    @State private var continuous = false
-    @State private var spokenTurns: [String] = []
-    @State private var muted = false
+    @State private var returningFromSpeech = false
     @State private var finishing = false
+    @State private var attachmentReader = AssistantAttachmentReader()
+    @AccessibilityFocusState private var composerFocused: Bool
     @State private var attachments = false
     @State private var importing = false
     @State private var take = ConversationTake()
-    @State private var silence: Task<Void,Never>?
     @State private var include = false
     @State private var referencePrompt: String?
     private var outboundReferences: String {
         guard [.plan,.compatible].contains(app.studioOptions.provider) else { return "" }
         var lines: [String] = []
         let selection = include ? app.assistantContext.selection : nil
-        let material = app.studio.outboundMaterial(selection: selection)
-        if !material.isEmpty { lines.append("引用内容\n" + material) }
+        let plan = app.studio.materialPlan(selection: selection)
+        if !plan.text.isEmpty {
+            if plan.parts.contains(where: { $0.item.extracted }) { lines.append("已提取文字，仅发送以下文字。") }
+            if plan.clipped { lines.append("已按 12,000 字上限截取。") }
+            lines.append("引用内容\n" + plan.text)
+        }
         for card in app.revisionCards {
             let values = card.values.keys.sorted().map { $0 + " " + card[$0] }
             lines.append(card.kind.rawValue + " · " + values.joined(separator:"，"))
@@ -95,13 +98,15 @@ struct ActionDock: View {
         let service = app.studioOptions.provider == .compatible ? app.prefs.endpoint : "ChatGPT"
         return ([service,app.assistantInput] + lines).joined(separator:"\n\n")
     }
-    @State private var authorizing = false
+    @State private var permissionAttempt: UUID?
+    private var authorizing: Bool { permissionAttempt != nil }
     @State private var showHistory = false
     @State private var confirmClearHistory = false
-    @State private var verifying = false
+    private var verifying: Bool { unlockAttempt != nil }
     @State private var unlockAttempt: UUID?
     @State private var voiceReport = ""
     @FocusState private var typing: Bool
+    @State private var focusedChat: UUID?
     @Environment(\.cxReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     private var orbDiameter: CGFloat { DockLayout.orbDiameter(for: viewportWidth) }
@@ -114,11 +119,22 @@ struct ActionDock: View {
     var body: some View {
         VStack(alignment: left ? .leading : .trailing, spacing: 0) {
             if typingNow {
-                conversation
-                    .accessibilityHidden(continuous).allowsHitTesting(!continuous)
-                    .overlay { if continuous { livePanel } }
-                    .background { Horizon(tab: app.tab, detail: true) }
-                    .padding(.horizontal, -sideInset)
+                Group {
+                    if let speech = app.spokenConversation {
+                        // The text hierarchy is removed, including its keyboard,
+                        // attachment controls and all VoiceOver targets.
+                        AssistantVoicePage(id: speech.id, voice: voice) {
+                            returningFromSpeech = true
+                            voiceReport = ""
+                        }.id(speech.id)
+                    } else {
+                        conversation.id(app.assistantID)
+                            .accessibilityHidden(app.spokenConversation != nil)
+                            .allowsHitTesting(app.spokenConversation == nil)
+                    }
+                }
+                .background { Horizon(tab: app.tab, detail: true) }
+                .padding(.horizontal, -sideInset)
             } else {
                 // Zero-shrink stable floating Liquid Glass 3-Tab capsule + solid sparkles AI orb + prominent + orb.
                 HStack(spacing: DockLayout.orbSpacing) {
@@ -166,7 +182,7 @@ struct ActionDock: View {
             }
         }
         .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.glassMorph, value: holdingVoice)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.65), trigger: recording && !continuous) { _, active in active }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.65), trigger: recording) { _, active in active }
         .sensoryFeedback(.warning, trigger: confirmClearHistory) { _, opening in opening }
         .onDisappear {
             unlockAttempt = nil
@@ -175,7 +191,7 @@ struct ActionDock: View {
         .onChange(of: scene) { _, phase in
             if phase == .background { unlockAttempt = nil }
             if phase == .active && voiceReport.contains("语音识别") { voiceReport = VoiceInput.permissionStatus }
-            if phase != .active {
+            if phase != .active && app.spokenConversation == nil {
                 if !holdingVoice { interruptSpeech() }
                 abortTouch()
             }
@@ -188,21 +204,46 @@ struct ActionDock: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: RunLoop.main)) { _ in
             interruptSpeech()
         }
-        .onChange(of:voice.transcript) { _, text in
-            silence?.cancel()
-            guard continuous, recording, !muted, !text.isEmpty else { return }
-            silence = Task { @MainActor in
-                do { try await Task.sleep(for:.milliseconds(1500)) } catch { return }
-                finishSpeech(send:true)
-            }
-        }
         .onChange(of:voice.completedToken) { _, token in
-            if token != nil && typingNow && recording && !finishing { finishSpeech(send:continuous) }
+            if token != nil && typingNow && recording && !finishing { finishDictation() }
+        }
+        .onChange(of: app.studioGeneration) { _, _ in
+            attachmentReader.reset()
+            if app.assistantOpen { app.studio.suspendReads() }
+            permissionAttempt = nil
+            attachments = false
+            importing = false
+            referencePrompt = nil
+        }
+        .onChange(of: app.chatRequiresUnlock) { _, locked in
+            guard locked, app.assistantOpen else { return }
+            attachmentReader.reset()
+            app.studio.suspendReads()
+            if app.assistantBusy { app.stopStudio() }
+            referencePrompt = nil
+            confirmClearHistory = false
+            permissionAttempt = nil
+            abandonResult()
+            dismissKeyboard()
+        }
+        .onChange(of: app.assistantID) { _, _ in
+            // Selection sheets, alerts and unsent take state belong to the prior chat.
+            abandonResult()
+            referencePrompt = nil
+            showHistory = false
+            attachments = false
+            importing = false
+            confirmClearHistory = false
+            include = false
+            returningFromSpeech = false
+            voiceReport = ""
+            unlockAttempt = nil
         }
         .onChange(of: app.voicePhase, initial: true) { _, phase in
             if phase == .inactive {
                 // An external close must not rearm the same finger before lift.
-                continuous = false
+                focusedChat = nil
+                returningFromSpeech = false
                 attachments = false
                 abortTouch()
                 dismissKeyboard()
@@ -227,7 +268,7 @@ struct ActionDock: View {
             if left { plusButton.targetFrame("dock.plus") }
             if app.drag == nil {
                 Button {
-                    if !verifySharedChat() { activateKeyboard() }
+                    if !verifySharedChat(fromStar: true) { app.openAssistantFromStar() }
                 } label: {
                     starlightAiOrb
                 }
@@ -242,62 +283,106 @@ struct ActionDock: View {
     }
 
     private var threeTabGlassCapsule: some View {
-        let activeFg: Color = reduceTransparency ? .action : .dockIconActive
-        let idleFg: Color = reduceTransparency ? .inkSecondary : .dockIcon
-        let lensFill: Color = reduceTransparency ? .surfaceTint : .dockActiveHalo
-        let innerHeight = max(40, dock.homeHeight - DockLayout.capsulePadding * 2)
-        return HStack(spacing: 0) {
-            ForEach(AppTab.allCases) { tab in
-                let selected = app.tab == tab
-                Button {
-                    guard app.isRoot, !app.showMenu, !app.assistantOpen, app.drag == nil else { return }
-                    app.switchTab(tab)
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: tab.symbol)
-                            .accessibilityHidden(true)
-                            .font(.system(size: 16, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? activeFg : idleFg)
-                        Text(tab.rawValue)
-                            .cx(11, selected ? .semibold : .medium, capped: true)
-                            .foregroundStyle(selected ? activeFg : idleFg)
-                            .lineLimit(1)
+        GeometryReader { proxy in
+            let track = DockTrack(size: proxy.size)
+            ZStack(alignment: .leading) {
+                dockLens(track)
+                HStack(spacing: 0) {
+                    ForEach(AppTab.allCases) { tab in
+                        tabButton(tab, track: track)
                     }
-                    .frame(maxWidth: .infinity, minHeight: innerHeight, maxHeight: innerHeight)
-                    .background {
-                        if selected {
-                            let lens = Capsule()
-                                .fill(lensFill)
-                                .overlay {
-                                    if reduceTransparency {
-                                        Capsule().stroke(Color.action, lineWidth: 1)
-                                    } else {
-                                        Capsule().stroke(Color.white.opacity(colorScheme == .dark ? 0.34 : 0.92), lineWidth: 0.7)
-                                    }
-                                }
-                            if reduceMotion { lens.transition(.opacity) }
-                            else { lens.matchedGeometryEffect(id: "selection", in: selectionMotion) }
-                        }
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityShowsLargeContentViewer { Label(tab.rawValue, systemImage: tab.symbol) }
-                // The decorative checkmark.circle in the Tasks tab must not
-                // announce a selection when a different tab is active.
-                .accessibilityLabel(tab.rawValue)
-                .cxID("tab." + tab.testID)
-                .accessibilityRemoveTraits(selected ? [] : .isSelected)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                .padding(.horizontal, DockLayout.capsulePadding)
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .contentShape(Capsule())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($tabContact) { value, contact, _ in
+                        contact = track.contact(start: value.startLocation, current: value.location, previous: contact)
+                    }
+                    .onEnded { value in
+                        let final = track.contact(start: value.startLocation, current: value.location, previous: tabContact)
+                        if let destination = final?.destination { chooseTab(destination) }
+                    }
+            )
         }
-        .padding(DockLayout.capsulePadding)
         .frame(maxWidth: .infinity).frame(height: dock.homeHeight)
         .dockGlass(in: Capsule())
         .chromeIdentity("bottomChrome")
-        .animation(reduceMotion ? LayoMotion.reducedFade : LayoMotion.tabLens, value: app.tab)
         .sensoryFeedback(.selection, trigger: app.tab)
+        .sensoryFeedback(.selection, trigger: tabContact?.candidate) { old, new in
+            tabContact?.dragging == true && old != nil && new != nil && old != new
+        }
+    }
+
+    private func chooseTab(_ tab: AppTab) {
+        guard app.isRoot, !app.showMenu, !app.assistantOpen, app.drag == nil, app.tab != tab else { return }
+        app.switchTab(tab)
+    }
+
+    private func dockLens(_ track: DockTrack) -> some View {
+        let dragging = tabContact?.dragging == true
+        let pressed = tabContact?.origin == app.tab && tabContact?.candidate == app.tab
+        let lifted = (dragging || pressed) && !reduceMotion
+        let x = dragging ? (tabContact?.center ?? track.center(app.tab)) : track.center(app.tab)
+        let lensFill: Color = reduceTransparency ? .opaqueDockHalo : .dockActiveHalo
+        return Capsule()
+            .fill(lensFill)
+            .overlay {
+                if reduceTransparency {
+                    Capsule().strokeBorder(Color.opaqueDockHaloBorder, lineWidth: 1)
+                } else {
+                    Capsule().strokeBorder(Color.dockActiveHaloRim, lineWidth: lifted ? 1.2 : 0.7)
+                    if lifted, let point = tabContact?.highlight {
+                        // Keep the same outer Liquid Glass surface. A second
+                        // overlapping glass shape could merge with the track.
+                        Capsule().fill(RadialGradient(colors: [.white.opacity(0.26), .white.opacity(0.08), .clear],
+                                                       center: UnitPoint(x: point.x, y: point.y),
+                                                       startRadius: 0, endRadius: track.slot * 0.75))
+                    }
+                }
+            }
+            .frame(width: track.slot, height: track.innerHeight)
+            .scaleEffect(lifted ? (dragging ? 1.07 : 1.04) : 1)
+            .animation(reduceMotion ? nil : LayoMotion.microTap, value: lifted)
+            .offset(x: x - track.slot / 2)
+            .frame(width: track.size.width, height: track.size.height, alignment: .leading)
+            .clipShape(Capsule())
+            .animation(reduceMotion ? .easeOut(duration: 0.14) : LayoMotion.tabLens, value: app.tab)
+            .animation(dragging ? nil : (reduceMotion ? .easeOut(duration: 0.14) : LayoMotion.tabLens), value: dragging)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func tabButton(_ tab: AppTab, track: DockTrack) -> some View {
+        let selected = app.tab == tab
+        let pointed = tabContact?.candidate == tab
+        let dragging = tabContact?.dragging == true
+        let focused = pointed && dragging
+        let pressed = pointed && tabContact?.origin == tab && !dragging
+        let scale: CGFloat = focused ? 1.04 : (pressed ? (selected ? 1.04 : 0.94) : 1)
+        let foreground: Color = selected || focused ? .dockIconActive : (reduceTransparency ? .inkSecondary : .dockIcon)
+        return Button { chooseTab(tab) } label: {
+            VStack(spacing: 2) {
+                Image(systemName: tab.symbol)
+                    .accessibilityHidden(true)
+                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                Text(tab.rawValue)
+                    .cx(11, selected ? .semibold : .medium, capped: true)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(foreground)
+            .scaleEffect(reduceMotion ? 1 : scale)
+            .animation(reduceMotion ? nil : LayoMotion.microTap, value: scale)
+            .frame(width: track.slot, height: max(44, track.innerHeight))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Label(tab.rawValue, systemImage: tab.symbol) }
+        .accessibilityLabel(tab.rawValue)
+        .cxID("tab." + tab.testID)
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // Solid full SF Symbols `sparkles` multi-star cluster (19-20pt, WCAG AA >= 4.5:1 across all presets & modes).
@@ -350,8 +435,7 @@ struct ActionDock: View {
         withAnimation(reduceMotion ? nil : LayoMotion.glassMorph) { app.newItem() }
     }
     private func abandonResult() {
-        take.cancel(mute:continuous && muted)
-        silence?.cancel()
+        take.cancel()
         recording = false
         finishing = false
         voice.cancel()
@@ -365,18 +449,17 @@ struct ActionDock: View {
         if holdingVoice { app.cancelVoiceHold() }
         abandonResult()
     }
-    private func verifySharedChat() -> Bool {
+    private func verifySharedChat(fromStar: Bool = false) -> Bool {
         guard app.chatRequiresUnlock else { return false }
         guard !verifying, let request = app.beginAuthentication() else { return true }
         tracking = false
-        verifying = true
-        let attempt = UUID()
+        let attempt = UUID(), generation = app.studioGeneration
         unlockAttempt = attempt
         Task { @MainActor in
-            defer { verifying = false }
+            defer { if unlockAttempt == attempt { unlockAttempt = nil } }
             guard await app.authorizeFunds(request), unlockAttempt == attempt,
-                scene != .background, !app.chatRequiresUnlock else { return }
-            activateKeyboard()
+                scene != .background, !app.chatRequiresUnlock, generation == app.studioGeneration else { return }
+            if fromStar { app.openAssistantFromStar() } else { activateKeyboard() }
         }
         return true
     }
@@ -439,7 +522,7 @@ struct ActionDock: View {
                 return
             }
             activateKeyboard()
-            if recording { finishSpeech(send: false) }
+            if recording { finishDictation() }
             return
         }
         if app.showMenu {
@@ -462,10 +545,14 @@ struct ActionDock: View {
     private func submit() {
         attachments = false
         abandonResult()
-        guard !importing, !app.assistantBusy, app.assistantInput.nonempty != nil else { return }
+        guard !importing, !app.assistantBusy, app.assistantInput.nonempty != nil,
+              app.studio.materialPlan(selection: nil).canSubmit else { return }
         let references = outboundReferences
         if !references.isEmpty {
-            if continuous { leaveLive(focusInput: false) }
+            guard !app.isLocked else {
+                app.notice("请先解锁，再核对引用内容。")
+                return
+            }
             referencePrompt = references
             dismissKeyboard()
             return
@@ -483,31 +570,19 @@ struct ActionDock: View {
         voiceReport = ""
         dismissKeyboard()
         showHistory = false
-        let phrase = app.assistantInput
-        let provider = app.studioOptions.provider
-        let context = continuous && app.studioOptions.context
-        app.submitStudio(include:include,spoken:context ? spokenTurns : [])
-        // Local responses can finish between two SwiftUI renders.
-        if continuous {
-            let id = take.id
-            Task { @MainActor in
-                while app.assistantBusy && id == take.id {
-                    try? await Task.sleep(for:.milliseconds(100))
-                }
-                guard id == take.id, continuous, !muted, typingNow, scene == .active else { return }
-                if app.assistantInput.isEmpty && app.message == nil && app.studio.cards.isEmpty {
-                    if context && provider != .local && provider == app.studioOptions.provider && app.report.text.isEmpty,
-                       let answer = app.assistantReply?.reply.nonempty {
-                        spokenTurns = Array((spokenTurns + [String(phrase.prefix(500)) + "\n" + String(answer.prefix(800))]).suffix(4))
-                    }
-                    beginSpeech()
-                }
-                else { leaveLive(focusInput: app.studio.cards.isEmpty) }
-            }
-        }
+        app.submitStudio(include: include)
+    }
+    private func enterConversationVoice() {
+        guard !recording, !importing, !authorizing, scene == .active else { return }
+        abandonResult()
+        voiceReport = ""
+        dismissKeyboard()
+        composerFocused = false
+        app.enterSpeech()
     }
     private func beginSpeech() {
-        guard typingNow || holdingVoice, !importing, !app.assistantBusy, !finishing, !authorizing, scene == .active else { continuous = false; return }
+        guard typingNow || holdingVoice, app.spokenConversation == nil, !importing,
+              !app.assistantBusy, !finishing, !authorizing, scene == .active else { return }
         showHistory = false
         attachments = false
         voiceReport = ""
@@ -516,51 +591,41 @@ struct ActionDock: View {
         guard voice.live else {
             voiceReport = VoiceInput.denied ? VoiceInput.permissionStatus :
                 (app.prefs.useSpeech ? voice.hint : "听写未开启，可继续打字")
-            continuous = false
             typing = typingNow
             return
         }
-        take.begin(live:continuous)
+        take.begin(live:false)
         recording = true
         dismissKeyboard()
     }
     private func interruptSpeech() {
         if holdingVoice { abortTouch(); return }
-        guard recording || continuous else { return }
-        if recording { app.assistantInput += voice.transcript }
+        guard recording else { return }
+        app.assistantInput += voice.transcript
         abandonResult()
-        continuous = false
         voiceReport = "听写中断，已保留文字"
     }
-    private func finishSpeech(send: Bool) {
+    private func finishDictation() {
         guard recording, !finishing else { return }
         finishing = true
-        silence?.cancel()
-        let id = take.id
+        let id = take.id, generation = app.studioGeneration
         let token = voice.endCapture()
         Task { @MainActor in
-            guard let result = await voice.finish(token), typingNow else {
-                if id == take.id { abandonResult(); continuous = false }
+            guard let result = await voice.finish(token), typingNow, app.spokenConversation == nil,
+                  generation == app.studioGeneration else {
+                if id == take.id { abandonResult() }
                 return
             }
-            guard let completed = take.finish(id,draft:app.assistantInput,text:result.text,final:result.final,send:send && result.failure == nil) else { return }
+            guard let completed = take.finish(id, draft: app.assistantInput, text: result.text,
+                                              final: result.final, send: false) else { return }
             recording = false
             finishing = false
             app.assistantInput = completed.draft
-            if let error = result.failure { voiceReport = error; leaveLive() }
-            else if result.text.isEmpty || (send && continuous && !completed.send) {
-                voiceReport = result.text.isEmpty ? "没听清，请重试" : "听写未完成，请核对后发送"
-                leaveLive()
-            } else if completed.send { submit() }
-            else { typing = true }
+            if let error = result.failure { voiceReport = error }
+            else if result.text.isEmpty { voiceReport = "没听清，请重试" }
+            typing = true
+            composerFocused = true
         }
-    }
-    private func leaveLive(focusInput: Bool = true) {
-        if recording { app.assistantInput += voice.transcript }
-        abandonResult()
-        continuous = false
-        muted = false
-        if focusInput { typing = true } else { dismissKeyboard() }
     }
     private var composerGemColor: Color { Color.btnStrongBg }
     private func control(_ symbol:String, _ label:String, blue:Bool = false, action:@escaping () -> Void) -> some View {
@@ -572,23 +637,22 @@ struct ActionDock: View {
         }.accessibilityLabel(label)
     }
     private var shouldFocusComposer: Bool {
-        app.assistantOpen && typingNow && !typing && app.studio.cards.isEmpty
-            && !continuous && !recording && !finishing && !app.assistantBusy
+        app.assistantOpen && typingNow && !typing && (returningFromSpeech || (app.assistantID != focusedChat && app.studio.cards.isEmpty))
+            && app.spokenConversation == nil && !recording && !finishing && !app.assistantBusy
             && !showHistory && !attachments && !importing && scene == .active
     }
 
     private var assistantEntry: some View {
-        HStack(spacing:0) {
+        AssistantComposer(reader: attachmentReader, recording: recording, include: $include, presented: $attachments,
+                          focusInput: { typing = true; composerFocused = true }) {
             if recording { control("xmark","取消本次听写") { abandonResult(); typing = true }.cxID("speech.cancel") }
-            else { control("plus","添加附件") { showHistory = false
-                voiceReport = ""
-                withAnimation(reduceMotion ? nil : LayoMotion.glassMorph) { attachments.toggle() } }.disabled(app.assistantBusy).cxID("assistant.attach") }
             ZStack {
                 TextField(inputHint: typeSize.isAccessibilitySize && viewportWidth <= 360 ? "输入…" : "告诉叠应…",text:Binding(get:{ app.assistantInput },set:{ if !recording { if app.failedText.isEmpty { app.studioFailure = nil }; app.assistantInput = $0 } }),axis:.vertical)
                     .textFieldStyle(.plain).lineLimit(1...5).cx(17).focused($typing)
                     .fixedSize(horizontal:false,vertical:true).frame(minHeight:44,alignment:.center)
-                    .onChange(of:app.assistantInput) { _, _ in if attachments { attachments = false } }
+                    .accessibilityFocused($composerFocused)
                     .disabled(recording).opacity(recording ? 0 : 1)
+                    .accessibilityHidden(recording)
                     .accessibilityLabel("告诉叠应").cxID("assistant.input")
                     .task { @MainActor in
                         // Keep draft reviews keyboard-free. For text entry, wait out the
@@ -598,7 +662,10 @@ struct ActionDock: View {
                         do { try await Task.sleep(for: .milliseconds(reduceMotion ? 160 : 380)) }
                         catch { return }
                         guard !Task.isCancelled, app.studioGeneration == session, shouldFocusComposer else { return }
+                        focusedChat = app.assistantID
+                        returningFromSpeech = false
                         typing = true
+                        composerFocused = true
                     }
                 if recording && voice.meter == nil { Text("正在连接麦克风…").cx(13) }
                 if recording, let meter = voice.meter {
@@ -614,51 +681,43 @@ struct ActionDock: View {
                     .cxID("assistant.stop")
             } else if finishing { ProgressView().padding() }
             else if recording {
-                control("checkmark","停止并编辑",blue:true) { finishSpeech(send:false) }.cxID("speech.edit")
+                control("checkmark","停止并编辑",blue:true) { finishDictation() }.cxID("speech.edit")
             } else {
-                control("mic","单次听写") { beginSpeech() }.cxID("assistant.mic")
-                if app.assistantInput.nonempty == nil {
-                    control("waveform","连续语音",blue:true) { continuous = true; muted = false; beginSpeech() }.cxID("assistant.live")
-                } else {
-                    control("arrow.up","发送",blue:true) { submit() }.cxID("assistant.send")
+                control("mic","听写") { beginSpeech() }.cxID("assistant.mic")
+                control("waveform","语音对话",blue: app.assistantInput.nonempty == nil) { enterConversationVoice() }
+                    .cxID("assistant.live")
+                if app.assistantInput.nonempty != nil {
+                    control("arrow.up","发送",blue:true) { submit() }
+                        .disabled(!app.studio.materialPlan(selection: nil).canSubmit).cxID("assistant.send")
                 }
             }
-        }.padding(.horizontal,6).padding(.vertical,4)
-            .modifier(ComposerGlass()).chromeIdentity("aiOrb")
+        }.modifier(ComposerGlass()).chromeIdentity("aiOrb")
             .padding(.horizontal,entryMargin)
             .layoutPriority(1)
     }
-    private var livePanel: some View {
-        VStack(spacing:22) {
-            Spacer()
-            Text(app.studioOptions.provider == .local ? "本机听写 · 仅在本机整理" :
-                 "连续听写 · 停顿后发送至 " + (app.studioOptions.provider == .plan ? "ChatGPT" : "兼容接口"))
-                .cx(13, .medium).foregroundStyle(Color.inkSecondary).multilineTextAlignment(.center)
-            TimelineView(.animation(minimumInterval:1/30,paused:reduceMotion || muted)) { tick in
-                let phase = reduceMotion || muted ? 0 : sin(tick.date.timeIntervalSinceReferenceDate * 2)
-                let level = reduceMotion ? 0 : voice.meter?.levels.last ?? 0
-                Circle().fill(LinearGradient(colors:[composerGemColor,composerGemColor.opacity(0.64),.white,composerGemColor.opacity(0.32)],
-                    startPoint:.topLeading,endPoint:.bottomTrailing))
-                    .frame(width:188,height:188).scaleEffect(CGFloat(1 + phase * 0.05 + level * 0.13))
-                    .saturation(muted ? 0 : 1).shadow(color:composerGemColor.opacity(0.18),radius:24)
+    private var assistantMore: some View {
+        Menu {
+            if let message = app.assistantSession.last(where: { $0.role == "assistant" }),
+               let answer = message.text.nonempty {
+                Button("整理为手记草稿") {
+                    guard !app.isLocked, !app.assistantBusy, app.studio.cards.isEmpty else { return }
+                    let used = app.studio.suppliedMaterial(to: message)
+                    app.studio.cards = [AssistantCard(kind: .note,
+                        values: ["标题": String(answer.prefix(30)), "正文": answer,
+                                 "来源": used ? app.studio.attachmentSource : ""],
+                        original: used ? app.studio.reviewedMaterial : "", external: true)]
+                    app.persistAttachments()
+                }.disabled(!app.studio.cards.isEmpty || app.isLocked).cxID("assistant.more.note")
             }
-            Text(muted ? "已静音" : app.assistantBusy ? app.studioProgress : voice.transcript.nonempty ?? app.assistantReply?.reply ?? "正在听…")
-                .lineLimit(5).multilineTextAlignment(.center).padding(.horizontal)
-            Spacer()
-            HStack {
-                if app.assistantBusy {
-                    Button("停止") { app.stopStudio("已停止，输入已保留。"); leaveLive() }
-                }
-                Button("切换文字") { leaveLive() }.padding().frame(maxWidth:.infinity).toolbarGlass(in: Capsule(), clear: true)
-                control(muted ? "mic.slash" : "mic",muted ? "恢复" : "静音") {
-                    muted.toggle()
-                    if muted { app.assistantInput += voice.transcript; abandonResult() }
-                    else if app.assistantInput.nonempty != nil { leaveLive() }
-                    else { beginSpeech() }
-                }.disabled(app.assistantBusy)
-                control("xmark","返回聊天") { leaveLive() }.cxID("speech.close")
-            }.padding()
-        }.frame(maxWidth:.infinity,maxHeight:.infinity).background { Horizon(tab: app.tab, detail: true) }
+            if app.studio.consumed == true && app.studio.hasMaterial {
+                Button("再次附带上次材料") {
+                    app.studio.consumed = nil
+                    app.persistAttachments()
+                }.disabled(app.isLocked).cxID("assistant.more.reuse")
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium)).frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("更多操作").cxID("assistant.more")
     }
     private var historyToggle: some View {
         Button {
@@ -674,6 +733,54 @@ struct ActionDock: View {
         .accessibilityLabel("会话记录")
         .cxID("assistant.history")
     }
+    @ViewBuilder private var conversationHistory: some View {
+        let saved = app.savedConversations
+        let past = saved.filter { !$0.isDraft }
+        let drafts = saved.filter(\.isDraft)
+        let active = !app.assistantSession.isEmpty
+        let canClear = active || app.studio != StudioDraft() || !saved.isEmpty ||
+            app.assistantInput.nonempty != nil || app.workspace.local.assistantLog?.isEmpty == false
+        HStack {
+            Text("会话记录 · \(past.count + (active ? 1 : 0))").cx(14, .medium).monospacedDigit()
+            Spacer()
+            if canClear {
+                Button("清空会话", role: .destructive) { confirmClearHistory = true }
+                    .hitArea(64, 44).cxID("assistant.history.clear")
+            }
+        }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                if active {
+                    Button("返回当前对话") { showHistory = false }.hitArea(80, 44)
+                }
+                ForEach(past) { item in historyEntry(item) }
+                if !active && past.isEmpty { NoRows(title: "暂无会话") }
+                if !drafts.isEmpty {
+                    Text("未发送的草稿").cx(13, .semibold).foregroundStyle(Color.muted)
+                    ForEach(drafts) { item in historyEntry(item) }
+                }
+            }.flexStart()
+        }.frame(maxHeight: .infinity).scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+    }
+    private func historyEntry(_ item: AssistantThread) -> some View {
+        Button {
+            if app.openConversation(item.id) { focusedChat = item.id; showHistory = false }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).lineLimit(2).cx(16, .medium)
+                if let last = item.messages.last {
+                    Text(last.date.formatted(date: .abbreviated, time: .shortened))
+                        .cx(12).foregroundStyle(Color.muted)
+                }
+            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.accessibilityHint(item.isDraft ? "恢复未发送的草稿" : "打开并继续此对话")
+            .cxID(item.isDraft ? "assistant.history.draft" : "assistant.history.open")
+    }
+
+    private var conversationLocked: Bool {
+        app.chatRequiresUnlock || (app.isLocked &&
+            (showHistory || app.studio.cards.contains { $0.kind.financial || $0.securityCard }))
+    }
     @ViewBuilder private var conversation: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 7) {
@@ -686,12 +793,16 @@ struct ActionDock: View {
                         }.foregroundStyle(Color.action)
                     } else if !app.prefs.useSpeech || !VoiceInput.granted {
                         Button("启用听写") {
-                            authorizing = true
+                            let attempt = UUID(), generation = app.studioGeneration
+                            permissionAttempt = attempt
                             Task { @MainActor in
-                                defer { authorizing = false }
-                                if await VoiceInput.authorize() {
+                                defer { if permissionAttempt == attempt { permissionAttempt = nil } }
+                                let authorized = await VoiceInput.authorize()
+                                guard permissionAttempt == attempt, generation == app.studioGeneration,
+                                      app.assistantOpen, !app.chatRequiresUnlock else { return }
+                                if authorized {
                                     app.change { $0.useSpeech = true }
-                                    voiceReport = "已开启，请点麦克风或连续语音"
+                                    voiceReport = "已开启，请点听写或语音对话"
                                 } else { voiceReport = VoiceInput.permissionStatus }
                             }
                         }.disabled(authorizing).foregroundStyle(Color.action)
@@ -700,7 +811,7 @@ struct ActionDock: View {
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.badge, style: .continuous))
             }
-            if app.isLocked && (showHistory || app.studio.cards.contains(where: { $0.kind.financial || $0.securityCard })) {
+            if conversationLocked {
                 Button("解锁后查看会话和账务草稿") {
                     if app.prefs.useBiometrics {
                         if let request = app.beginAuthentication() { Task { _ = await app.authorizeFunds(request) } }
@@ -708,32 +819,15 @@ struct ActionDock: View {
                 }.padding(.vertical,12)
                 Spacer()
             } else if showHistory {
-                if !app.assistantSession.isEmpty || !app.studio.cards.isEmpty {
-                    HStack {
-                        Text("会话记录 · \(app.assistantSession.count)").cx(12, .medium).monospacedDigit()
-                            .foregroundStyle(Color.muted)
-                        Spacer()
-                        Button("清空会话") {
-                            confirmClearHistory = true
-                        }.cx(12.5, .medium).foregroundStyle(Color.danger).hitArea(64, 44).cxID("assistant.history.clear")
-                    }.padding(.bottom, 2)
-                }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(app.assistantSession) { m in
-                            ConversationBubble(text:m.text,mine:m.role == "user").textSelection(.enabled)
-                        }
-                        if app.assistantSession.isEmpty { NoRows(title: "暂无会话") }
-                    }.flexStart()
-                }.frame(maxHeight: .infinity).defaultScrollAnchor(.bottom).softScrollEdge(bottomSoft: false)
+                conversationHistory
             } else {
-                AssistantDeck(attachments:$attachments,working:$importing,menuInset:entryMargin + 6)
+                AssistantDeck(working: $importing, hasPageReference: include)
                     .disabled(recording)
             }
-            if !attachments && !app.assistantBusy && app.studioFailure == nil && !app.failedText.isEmpty {
+            if !conversationLocked && !attachments && !app.assistantBusy && app.studioFailure == nil && !app.failedText.isEmpty {
                 Button("恢复暂存输入") { swapFailedInput() }.cxID("assistant.restore")
             }
-            if !attachments, let failure = app.studioFailure {
+            if !conversationLocked, !attachments, let failure = app.studioFailure {
                 HStack {
                     Text(failure).cx(13).foregroundStyle(Color.warn).flexStart()
                     if !app.failedText.isEmpty {
@@ -746,21 +840,16 @@ struct ActionDock: View {
                     }
                 }
             }
-            if !showHistory {
-                if app.assistantContext.selection?.nonempty != nil {
-                    Button { include.toggle() } label: {
-                        HStack(spacing: 4) {
-                            if include { Mark("check", 11, .sky) }
-                            Text(include ? "已引用" : "引用正文").cx(11, include ? .semibold : .medium)
-                                .foregroundStyle(include ? Color.sky : Color.muted)
-                        }
-                        .padding(.horizontal, 9).frame(minHeight: 26)
-                        .background(include ? Color.surfaceTint : Color.surfaceControl, in: Capsule())
-                        .hitArea(48)
-                    }.disabled(app.assistantBusy || recording)
+            if !conversationLocked && !showHistory {
+                if app.assistantContext.selection?.nonempty != nil && !include {
+                    Button { include = true } label: {
+                        Label("引用正文", systemImage: "text.quote").cx(13, .medium)
+                            .padding(.horizontal, 9).frame(minHeight: 32)
+                            .background(Color.surfaceControl, in: Capsule()).hitArea(64, 44)
+                    }.disabled(app.assistantBusy || recording || app.isLocked)
                 }
             }
-            assistantEntry.disabled(importing)
+            if !conversationLocked && !showHistory { assistantEntry.disabled(importing) }
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -787,7 +876,11 @@ struct ActionDock: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !showHistory && (app.assistantSession.contains(where: { $0.role == "assistant" }) ||
+                                       (app.studio.consumed == true && app.studio.hasMaterial)) {
+                        assistantMore.disabled(importing || recording || app.assistantBusy || app.isLocked)
+                    }
                     historyToggle.disabled(importing || recording || app.assistantBusy)
                 }
             }
@@ -824,7 +917,5 @@ struct ActionDock: View {
             .onChange(of:app.assistantBusy) { _, busy in
                 if !busy && app.studioFailure == nil { include = false }
             }
-            .onChange(of:app.studioGeneration) { _,_ in referencePrompt = nil; spokenTurns = [] }
-            .onChange(of:continuous) { _, live in if !live { spokenTurns = [] } }
     }
 }

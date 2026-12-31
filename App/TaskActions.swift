@@ -66,7 +66,6 @@ extension TaskPage {
                 }
             }
         case .check(let key): checkboard(key)
-        case .filter: filterBoard
         case .more: extraBoard
         case .convert: if let draft = app.taskDraft { conversionBoard(draft) }
         case .search: searchBoard
@@ -81,25 +80,6 @@ extension TaskPage {
         case .bulkMove:
             BatchMoveBoard(orderedIDs: selectedRows.map(\.id), dismiss: closeBoard, finish: finishBatch)
         default: folderBoard(kind)
-        }
-    }
-    var filterBoard: some View {
-        Floating("筛选", icon: "rows22", dismiss: closeBoard) {
-            ForEach(filterOptions, id: \.0) { key, name in
-                let icon =
-                    key.hasPrefix("area:")
-                    ? "folder" : key.hasPrefix("project:") ? "project13" : key.isEmpty ? "rows22" : "tag13"
-                let area = key.hasPrefix("area:") ? book.group(.areas, id: String(key.dropFirst(5))) : nil
-                let option = Choice(name, icon: area?.icon(.areas) ?? icon, color: area?.directoryTint ?? .muted,
-                                    checked: key == (filter ?? "")) {
-                    filter = key.nonempty
-                    closeBoard()
-                }
-                if let kind = Directory.allCases.first(where: { key.hasPrefix($0.key + ":") }),
-                    let item = book.group(kind, id: String(key.dropFirst(kind.key.count + 1))) {
-                    option.cxID("filter." + key).folderSwipe(kind, item, active: active, panel: true)
-                } else { option }
-            }
         }
     }
     private func ownerBoard(_ draft: TaskDraft) -> some View {
@@ -249,6 +229,10 @@ extension TaskPage {
     }
     private var bulkBoard: some View {
         Floating("已选 \(app.selection.count) 项", icon: "multi18", dismiss: closeBoard) {
+            Choice("清空选择", icon: "X") {
+                app.selection = []
+                closeBoard()
+            }.cxID("selection.clear")
             Choice("添加标签", icon: "tag13") { panel = .bulkTags }.cxID("batch.tags")
             Choice("复制", icon: "copy18") {
                 if app.perform("已复制待办", { $0.duplicate(app.selection, orderedIDs: selectedRows.map(\.id)) }) { finishBatch() }

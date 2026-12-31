@@ -1,6 +1,5 @@
 import SwiftUI
 import Charts
-import PhotosUI
 import UniformTypeIdentifiers
 
 // Use resolved colors for text actions instead of a platform opacity
@@ -18,33 +17,6 @@ private struct StudioInlineAction: ButtonStyle {
     }
 }
 
-// Ask the system for a private import copy. A provider-backed file may
-// otherwise still be downloading or require coordinated in-place access.
-private struct AssistantDocumentPicker: UIViewControllerRepresentable {
-    let finish: (URL?) -> Void
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private var completion: ((URL?) -> Void)?
-        init(_ completion: @escaping (URL?) -> Void) { self.completion = completion }
-        private func complete(_ url: URL?) {
-            let deliver = completion
-            completion = nil
-            deliver?(url)
-        }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            complete(urls.first)
-        }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { complete(nil) }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator(finish) }
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes:[.image,.pdf,.plainText,.text],asCopy:true)
-        picker.allowsMultipleSelection = false
-        picker.delegate = context.coordinator
-        return picker
-    }
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
-}
-
 struct ConversationBubble: View {
     let text:String
     let mine:Bool
@@ -57,7 +29,6 @@ struct ConversationBubble: View {
 }
 
 struct AssistantDeck: View {
-    @Binding var attachments: Bool
     @Environment(AppStore.self) private var app
     @State private var lastSave: SavedEntries?
     @State private var reediting: AssistantCard?
@@ -72,7 +43,6 @@ struct AssistantDeck: View {
     }
     @State private var replacement: ArticleReplacement?
     @State private var file = false
-    @State private var photo: PhotosPickerItem?
     @State private var edit: UUID?
     @State private var page = 0
     @State private var plan = ""
@@ -85,11 +55,7 @@ struct AssistantDeck: View {
     @State private var cleared: [AssistantCard] = []
     @State private var clear = false
     @Binding var working: Bool
-    let menuInset: CGFloat
-    @State private var picking = false
-    @State private var camera = false
-    @State private var link = false
-    @State private var address = ""
+    let hasPageReference: Bool
     @State private var readID: UUID?
     @State private var readTask: Task<(String,Data?),Error>?
     @State private var sharedIDs: [UUID] = []
@@ -141,13 +107,10 @@ struct AssistantDeck: View {
                     } else { app.revealFigures() }
                 }
             }
-            if !app.studio.material.isEmpty && cards.isEmpty {
-                Button("丢弃材料",role:.destructive) { clear = true }
-            }
             if !sharedIDs.isEmpty {
                 HStack {
                     Button("导入最早分享 · 待处理 \(sharedIDs.count)") { importShare() }
-                        .disabled(working || app.assistantBusy || !cards.isEmpty || !app.studio.material.isEmpty || !app.assistantInput.isEmpty)
+                        .disabled(working || app.assistantBusy || !cards.isEmpty || !app.studio.pendingAttachments.isEmpty || !app.assistantInput.isEmpty)
                     Spacer()
                     Button("移除",role:.destructive) { removeShare = true }.disabled(working)
                 }.cx(13)
@@ -158,9 +121,10 @@ struct AssistantDeck: View {
             if cards.count > 1 { batchControls(proxy) }
             ScrollView {
                 VStack(alignment:.leading,spacing:10) {
-                    if thread.isEmpty && cards.isEmpty && app.assistantReply == nil && app.studio.material.isEmpty && !app.assistantBusy {
+                    if app.assistantSession.isEmpty && app.studio == StudioDraft() && app.assistantReply == nil &&
+                        app.assistantInput.nonempty == nil && !hasPageReference && !app.assistantBusy && app.studioFailure == nil {
                         VStack(alignment:.leading,spacing:8) {
-                            Text("今天想安排什么？").cx(17,.semibold)
+                            Text("新对话").cx(17, .semibold).accessibilityAddTraits(.isHeader).cxID("assistant.empty")
                             Text("输入日程生成待办，或输入“每日简报”查看本机简报。草稿确认后才会保存。").cx(15)
                                 .foregroundStyle(Color.muted)
                         }.padding(.vertical,16)
@@ -168,7 +132,6 @@ struct AssistantDeck: View {
                     ForEach(thread) { message in
                         chatRow(message).allowsHitTesting(!app.assistantBusy)
                     }
-                    if !app.studio.material.isEmpty { material.id("material") }
                     VStack(alignment:.leading,spacing:10) {
                     if app.assistantBusy {
                         if !app.sendingText.isEmpty {
@@ -207,15 +170,6 @@ struct AssistantDeck: View {
                         if answer.action != nil { Button("核对草稿") { app.actOnAnswer() }.cxID("assistant.review") }
                     }
                     if !app.report.text.isEmpty { report }
-                    else if let answer = app.assistantReply, cards.isEmpty && answer.action == nil,
-                            app.assistantContext.section != nil || !app.studio.material.isEmpty ||
-                            app.studio.request.contains("手记") || app.studio.request.contains("笔记") {
-                        Button("整理为手记草稿") {
-                            app.studio.cards = [AssistantCard(kind:.note,
-                                values:["标题":String(answer.reply.prefix(30)),"正文":answer.reply,"来源":app.studio.source],
-                                original:app.studio.material,external:true)]
-                        }
-                    }
                     if !cards.isEmpty {
                         Color.clear.frame(height:1).id("draft.start")
                         deck.disabled(app.assistantBusy)
@@ -227,11 +181,12 @@ struct AssistantDeck: View {
                         }
                     }
                     }
-                    }.frame(maxWidth:.infinity,minHeight:(!thread.isEmpty && (app.assistantBusy || app.assistantReply != nil)) ? viewport.size.height : 0,alignment:.topLeading)
+                    }.frame(maxWidth:.infinity,alignment:.topLeading)
                         .id("turn.start")
                     Color.clear.frame(height:1).id("thread.end")
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.cxID("assistant.thread").defaultScrollAnchor(cards.isEmpty && !app.assistantBusy && app.assistantReply == nil ? .bottom : .top).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively).softScrollEdge(bottomSoft: false)
+            }.cxID("assistant.thread").scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively).softScrollEdge(bottomSoft: false)
             .onAppear {
                 if !thread.isEmpty { proxy.scrollTo(cards.isEmpty && app.assistantReply == nil ? "thread.end" : "turn.start",anchor:cards.isEmpty && app.assistantReply == nil ? .bottom : .top) }
             }
@@ -243,7 +198,6 @@ struct AssistantDeck: View {
             .onChange(of:app.studioRun) { _, run in
                 if run != nil { proxy.scrollTo("turn.start",anchor:.top) }
             }
-            .onChange(of:app.studio.material.isEmpty) { _, empty in if !empty { proxy.scrollTo("material",anchor:.center) } }
             .onChange(of:app.assistantSession.last?.id) { _,_ in
                 if app.assistantSession.last?.role == "receipt" { proxy.scrollTo("thread.end",anchor:.bottom) }
                 else if app.assistantReply != nil { proxy.scrollTo("turn.start",anchor:.top) }
@@ -266,52 +220,14 @@ struct AssistantDeck: View {
             }
         }.cx(14).foregroundStyle(Color.ink)
         .onChange(of:app.report.text) { _, _ in reportWithFigures = false }
-        .overlay(alignment:.bottomLeading) {
-            if attachments {
-                ZStack(alignment:.bottomLeading) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { attachments = false }
-                    tools.padding(.leading,menuInset)
-                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                    .transition(.scale(scale:0.82,anchor:.bottomLeading).combined(with:.opacity))
-            }
-        }
         .onDisappear { cancelRead() }
-        .fullScreenCover(isPresented:$camera) {
-            AssistantCamera { data in
-                camera = false
-                if let data { load { try AssistantImport.extract(data,type:.image) } }
-            }.ignoresSafeArea()
-        }
-        .photosPicker(isPresented:$picking,selection:$photo,matching:.images)
-        .sheet(isPresented:$link) {
-            NavigationStack {
-                Form {
-                    TextField(inputHint: "https://",text:$address).keyboardType(.URL).textInputAutocapitalization(.never)
-                        .autocorrectionDisabled().cxID("link.url")
-                    Text("读取网页正文，发送给助手前可核对。")
-                }.navigationTitle("添加链接").navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement:.cancellationAction) { Button("取消") { link = false }.cxID("link.cancel") }
-                        ToolbarItem(placement:.confirmationAction) {
-                            Button("读取") {
-                                let url = address.trimmed
-                                link = false
-                                load(source:url) {
-                                    let article = try await ClippedArticle.read(url)
-                                    return (StudioDraft.clippedMaterial(article.content),nil)
-                                }
-                            }.disabled(address.trimmed.isEmpty).cxID("link.read")
-                        }
-                    }
-            }.presentationDetents([.medium,.large])
-        }
-        .onChange(of:app.assistantBusy) { _, busy in if busy { attachments = false } }
-        .sheet(isPresented:$file) {
-            AssistantDocumentPicker { url in
+        .sheet(isPresented:$file, onDismiss: { articleTarget = nil }) {
+            // An article replacement is intentionally still one file, one
+            // target and one explicit confirmation when existing text changes.
+            AssistantDocumentPicker(multiple: false) { urls in
                 file = false
-                let target = articleTarget
+                guard let target = articleTarget, urls.count == 1, let url = urls.first else { return }
                 articleTarget = nil
-                guard let url else { return }
                 load(article:target) {
                     let properties = try url.resourceValues(forKeys:[.fileSizeKey,.contentTypeKey,.isRegularFileKey])
                     guard properties.isRegularFile == true, let size = properties.fileSize, size <= 10_000_000 else {
@@ -331,14 +247,6 @@ struct AssistantDeck: View {
                     catch { app.message = error.localizedDescription }
                 }
             }
-        }
-        .onChange(of:photo) { _, item in
-            guard let item else { return }
-            load {
-                guard let data = try await item.loadTransferable(type:Data.self) else { throw URLError(.cannotDecodeContentData) }
-                return try AssistantImport.extract(data,type:.image)
-            }
-            photo = nil
         }
         .onChange(of:cards.map(\.id)) { _,_ in page = 0; edit = nil }
         .alert("替换文章正文？", isPresented:Binding(get:{ replacement != nil },set:{ if !$0 { replacement = nil } }),
@@ -362,8 +270,11 @@ struct AssistantDeck: View {
             Button("确认写入 \(selected.count) 项",role:selected.contains(where:{ $0.kind == .delete || $0.kind == .removeTrade }) ? .destructive : nil) {
                 guard selected == confirmationCards, !app.assistantBusy else { return }
                 if selected.contains(where:\.clearing) {
+                    let generation = app.studioGeneration
                     Task { @MainActor in
                         await Task.yield()
+                        guard app.assistantOpen, generation == app.studioGeneration, !app.chatRequiresUnlock,
+                              app.spokenConversation == nil, !app.assistantBusy else { return }
                         if selected == confirmationCards { confirmClear = true }
                     }
                 }
@@ -384,7 +295,7 @@ struct AssistantDeck: View {
                 app.priorCards = []
                 app.report = LocalReport()
                 app.assistantReply = nil
-                if app.studio.parked != nil && app.prefs.keepChat { app.stash(app.studio,key:"studio") }
+                if (app.studio.parked != nil || app.studio.hasMaterial) && app.prefs.keepChat { app.stash(app.studio,key:"studio") }
                 else { app.discard("studio") }
             }
         }
@@ -498,28 +409,42 @@ struct AssistantDeck: View {
     }
     private func importShare() {
         guard let id = sharedIDs.first else { return }
-        let generation = UUID()
-        app.studioGeneration = generation
+        let generation = app.studioGeneration
         let before = app.studio
         let account = app.workspace.local.pairedID
         working = true
         Task {
-            defer { working = false }
+            defer { if generation == app.studioGeneration { working = false } }
             do {
                 let inbox = try ShareInbox.shared()
-                let (text,image,link) = try await Task.detached(priority:.userInitiated) { () throws -> (String,Data?,Bool) in
+                let (text, image, kind, size) = try await Task.detached(priority: .userInitiated) {
+                    () throws -> (String, Data?, SharedCapture.Kind, Int) in
                     let capture = try inbox.get(id)
                     switch capture.kind {
-                    case .text,.link: return (String(decoding:capture.content,as:UTF8.self),nil,capture.kind == .link)
-                    case .photo,.pdf:
-                        let value = try AssistantImport.extract(capture.content,type:capture.kind == .photo ? .image : .pdf)
-                        return (value.0,value.1,false)
+                    case .text, .link:
+                        return (String(decoding: capture.content, as: UTF8.self), nil, capture.kind, capture.content.count)
+                    case .photo, .pdf:
+                        let value = try AssistantImport.extract(capture.content, type: capture.kind == .photo ? .image : .pdf,
+                                                               countBeforeClipping: true)
+                        return (value.0, value.1, capture.kind, capture.content.count)
                     }
                 }.value
-                guard app.studioGeneration == generation, app.studio == before, app.assistantOpen, account == app.workspace.local.pairedID, !app.assistantBusy,
-                      app.studio.material.isEmpty, app.assistantInput.isEmpty, cards.isEmpty else { return }
+                guard app.studioGeneration == generation, app.studio == before, app.assistantOpen,
+                      account == app.workspace.local.pairedID, !app.assistantBusy, !app.chatRequiresUnlock,
+                      app.spokenConversation == nil, app.studio.pendingAttachments.isEmpty,
+                      app.assistantInput.isEmpty, cards.isEmpty else { return }
+                let link = kind == .link
                 if link { app.assistantInput = text }
-                else { app.studio.consumed = nil; app.studio.material = StudioDraft.clippedMaterial(text); app.studio.image = image }
+                else {
+                    var item = StudioAttachment.quote(text, name: "分享的文字")
+                    if kind == .photo || kind == .pdf {
+                        item.kind = kind == .photo ? .photo : .file
+                        item.name = kind == .photo ? "分享的照片" : "分享的文档.pdf"
+                        item.size = size
+                        item.image = image
+                    }
+                    app.studio.setPending([item])
+                }
                 if app.prefs.keepChat {
                     let saved: Bool
                     if link {
@@ -531,7 +456,11 @@ struct AssistantDeck: View {
                     }
                     if saved { try inbox.remove(id); refreshShares() }
                 } else { app.notice("已读取，未开启保稿，请在核对后手动移除分享。") }
-            } catch { app.message = error.localizedDescription }
+            } catch {
+                guard generation == app.studioGeneration, account == app.workspace.local.pairedID,
+                      app.assistantOpen, !app.chatRequiresUnlock, app.spokenConversation == nil else { return }
+                app.message = error.localizedDescription
+            }
         }
     }
     private func cancelRead() {
@@ -541,60 +470,42 @@ struct AssistantDeck: View {
         readID = nil
         working = false
     }
-    private func load(source:String = "", article:UUID? = nil, _ operation: @escaping @Sendable () async throws -> (String,Data?)) {
-        guard !working, app.assistantOpen, !app.assistantBusy else { return }
-        let generation = UUID()
-        app.studioGeneration = generation
-        let before = app.studio
+    private func load(article:UUID, _ operation: @escaping @Sendable () async throws -> (String,Data?)) {
+        guard !working, app.assistantOpen, !app.assistantBusy, !app.chatRequiresUnlock,
+              app.spokenConversation == nil, let original = cards.first(where: { $0.kind == .article && $0.id == article }) else { return }
+        let generation = app.studioGeneration, attempt = UUID()
         let account = app.workspace.local.pairedID
         working = true
-        attachments = false
-        readID = generation
+        readID = attempt
         let task = Task.detached(priority:.userInitiated,operation:operation)
         readTask = task
         Task {
             try? await Task.sleep(for:.seconds(30))
-            guard readID == generation else { return }
+            guard readID == attempt, generation == app.studioGeneration else { return }
             cancelRead()
-            if app.assistantOpen { app.message = "读取材料超时，请重试。" }
+            if app.assistantOpen, account == app.workspace.local.pairedID,
+               !app.chatRequiresUnlock, app.spokenConversation == nil { app.message = "读取材料超时，请重试。" }
         }
         Task {
             let result = await task.result
-            guard readID == generation else { return }
+            guard readID == attempt, generation == app.studioGeneration else { return }
             cancelRead()
-            guard generation == app.studioGeneration, account == app.workspace.local.pairedID,
-                  app.assistantOpen, before == app.studio, !app.assistantBusy else { return }
+            guard account == app.workspace.local.pairedID, app.assistantOpen, !app.assistantBusy,
+                  !app.chatRequiresUnlock, app.spokenConversation == nil, cards.contains(original) else { return }
             do {
-                let (text,image) = try result.get()
-                if let article {
-                    guard let index = app.studio.cards.firstIndex(where:{ $0.kind == .article && $0.id == article }) else { return }
-                    guard text.nonempty != nil else { throw ChaoXiError.invalid("附件没有可用正文。") }
-                    let current = app.studio.cards[index]
-                    let pending = ArticleReplacement(id:article, original:current, text:StudioDraft.clippedMaterial(text),
-                                                     generation:generation)
-                    if current["正文"].nonempty != nil || current["来源"].nonempty != nil { replacement = pending }
-                    else { applyArticle(pending) }
-                    return
-                }
-                app.studio.parkCurrent()
-                app.studio = app.studio.remaining
-                app.remoteCardIDs = []
-                app.explicitRevision = false
-                app.priorCards = []
-                app.report = LocalReport()
-                app.assistantReply = nil
-                app.studio.image = image
-                app.studio.material = StudioDraft.clippedMaterial(text)
-                app.studio.source = source
-                if !source.isEmpty && (app.assistantInput.trimmed == source || app.assistantInput.trimmed.isEmpty) {
-                    app.assistantInput = "总结文章，提取关键数据和风险"
-                }
+                let (text,_) = try result.get()
+                guard text.nonempty != nil else { throw ChaoXiError.invalid("附件没有可用正文。") }
+                let pending = ArticleReplacement(id:article, original:original, text:StudioDraft.clippedMaterial(text),
+                                                 generation:generation)
+                if original["正文"].nonempty != nil || original["来源"].nonempty != nil { replacement = pending }
+                else { applyArticle(pending) }
             } catch { app.message = error.localizedDescription }
         }
     }
     private func applyArticle(_ pending: ArticleReplacement) {
-        guard app.studioGeneration == pending.generation, !app.assistantBusy, app.assistantOpen,
-              let index = app.studio.cards.firstIndex(of:pending.original) else {
+        guard app.studioGeneration == pending.generation, app.assistantOpen, !app.chatRequiresUnlock,
+              app.spokenConversation == nil else { return }
+        guard !app.assistantBusy, let index = app.studio.cards.firstIndex(of:pending.original) else {
             app.message = "文章草稿已变更，请重新选择附件。"
             return
         }
@@ -605,61 +516,6 @@ struct AssistantDeck: View {
         app.studio.cards[index].original = pending.text
         app.studio.cards[index].keepOriginal = false
         if app.prefs.keepChat { app.stash(app.studio,key:"studio") }
-    }
-    private func attachment(_ label:String, _ icon:String, _ id:String, action:@escaping () -> Void) -> some View {
-        Button {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
-            action()
-        } label: {
-            HStack(spacing:12) {
-                Image(systemName:icon).font(.system(size:17,weight:.medium)).frame(width:24)
-                Text(label).cx(16)
-                Spacer(minLength:0)
-            }.padding(.horizontal,14).frame(minHeight:44).contentShape(Rectangle())
-        }.cxID(id)
-    }
-    private var tools: some View {
-        VStack(spacing:0) {
-            attachment("图片","photo","assistant.photo") { picking = true }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                attachment("拍照","camera","assistant.camera") { attachments = false; camera = true }
-            }
-            attachment("文件","doc","assistant.document") { articleTarget = nil; file = true }
-            attachment("链接","link","assistant.link") {
-                address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
-                link = true
-            }
-            Divider().padding(.horizontal,12)
-            Button { attachments = false } label: {
-                Text("完成").cx(15,.medium).frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
-            }.cxID("assistant.attach.done")
-        }.buttonStyle(.plain).foregroundStyle(Color.primary)
-            .frame(width:152).fixedSize(horizontal:false,vertical:true)
-            .toolbarGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-            .disabled(working || app.assistantBusy)
-    }
-    private var material: some View {
-        let text = Binding(get: { app.studio.reviewedMaterial }, set: { app.studio.material = StudioDraft.clippedMaterial($0) })
-        return DisclosureGroup("引用材料 · \(text.wrappedValue.count) / 12000 字") {
-            Text("仅发送此处保留的内容，材料不计入保存项。").cx(12).foregroundStyle(Color.muted)
-            if let bytes = app.studio.image, let image = UIImage(data:bytes) {
-                Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:220).accessibilityLabel("附件预览")
-            }
-            TextEditor(text: text).scrollContentBackground(.hidden).frame(height:110).compactFieldStyle().accessibilityLabel("引用材料")
-            if app.studio.consumed == true {
-                Button("材料已停用 · 再次附带") { app.studio.consumed = nil }
-            }
-            if let url = URL(string:app.studio.source), url.scheme == "https" { Link("查看原文",destination:url) }
-            HStack {
-                Menu("分析方式") {
-                    ForEach(["总结","翻译","提取数据与风险","提取待办","记录已成交交易","整理成手记"],id:\.self) { label in
-                        Button(label) { app.studio.consumed = nil; app.assistantInput = label }
-                    }
-                }
-                Spacer()
-                Button("移除材料") { app.studio.material = ""; app.studio.image = nil; app.studio.source = "" }.disabled(!cards.isEmpty)
-            }
-        }
     }
     private var report: some View {
         VStack(alignment:.leading) {
@@ -724,8 +580,11 @@ struct AssistantDeck: View {
             if let problem {
                 Button {
                     page = 0
+                    let generation = app.studioGeneration
                     Task { @MainActor in
                         await Task.yield()
+                        guard app.assistantOpen, generation == app.studioGeneration,
+                              app.spokenConversation == nil, cards.contains(problem) else { return }
                         withAnimation(reduced ? nil : LayoMotion.containerLayout) {
                             if problem.needsCheck && problem.question == nil {
                                 proxy.scrollTo("review." + problem.id.uuidString, anchor: .center)
@@ -1370,26 +1229,6 @@ private struct StudioRow: View {
                 }.presentationDetents([.medium,.large])
             }
     }
-}
-
-private struct AssistantCamera: UIViewControllerRepresentable {
-    let finish: (Data?) -> Void
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let finish: (Data?) -> Void
-        init(_ finish:@escaping (Data?) -> Void) { self.finish = finish }
-        func imagePickerControllerDidCancel(_ picker:UIImagePickerController) { finish(nil) }
-        func imagePickerController(_ picker:UIImagePickerController, didFinishPickingMediaWithInfo info:[UIImagePickerController.InfoKey:Any]) {
-            finish((info[.originalImage] as? UIImage)?.jpegData(compressionQuality:0.86))
-        }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator(finish) }
-    func makeUIViewController(context:Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.delegate = context.coordinator
-        return picker
-    }
-    func updateUIViewController(_ controller:UIImagePickerController,context:Context) {}
 }
 
 private struct SavedTaskLine: View {

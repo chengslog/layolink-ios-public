@@ -477,7 +477,7 @@ struct AssistantGeneralSettings: View {
                 }
                 .disabled(savingSpeech || savingReminder)
 
-                Footnote("听写后可以编辑。连续语音在停顿后发送文字，交易和资金草稿需逐项确认，助手不能下单。")
+                Footnote("听写只生成可编辑文字。语音对话在停顿后发送识别文字，由本机逐轮播报回复。交易和资金草稿需逐项确认，助手不能下单。")
                     .cxID("service.speech.help")
                 if shareUnavailable {
                     Footnote("系统分享不可用。可在助手内粘贴文字、选择图片或导入文件。")

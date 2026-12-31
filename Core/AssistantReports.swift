@@ -29,17 +29,43 @@ struct StudioOptions: Codable, Equatable {
         return matches.first ?? raw
     }
 }
+// Only prior chats live here. The current chat continues to use the v50 protected
+// slots, so existing messages, receipts and unsubmitted work migrate together.
+struct AssistantArchive: Codable, Equatable {
+    var current: UUID
+    var saved: [AssistantThread] = []
+}
+
+extension LocalEdits {
+    mutating func identifyConversation(_ id: UUID) {
+        if conversations == nil { conversations = AssistantArchive(current: id) }
+        else { conversations?.current = id }
+    }
+}
+
+struct AssistantThread: Codable, Equatable, Identifiable {
+    var id: UUID
+    var messages: [AssistantMessage]
+    var input: String
+    var studio: StudioDraft
+    var isDraft: Bool { messages.isEmpty }
+    var hasContent: Bool { !isDraft || input.nonempty != nil || studio != StudioDraft() }
+    var title: String {
+        let label = messages.first(where: { $0.role == "user" })?.text.nonempty
+            ?? input.nonempty ?? studio.cards.first?.title.nonempty
+        let material = studio.allAttachments.first?.name.nonempty ?? studio.source.nonempty
+        return String((label ?? material ?? (isDraft ? "未发送草稿" : "对话")).prefix(48))
+    }
+}
+
 struct StudioDraft: Codable, Equatable {
     var cards: [AssistantCard] = []
     static let materialLimit = 12_000
     static func clippedMaterial(_ text: String) -> String { String(text.prefix(materialLimit)) }
     var material = ""
-    var reviewedMaterial: String { Self.clippedMaterial(material) }
-
-    // Use the same ordered character budget for the confirmation sheet and request.
-    func outboundMaterial(selection: String?) -> String {
-        Self.clippedMaterial([consumed == true ? "" : reviewedMaterial, selection ?? ""].joined(separator: "\n").trimmed)
-    }
+    var attachments: [StudioAttachment]?
+    var reviewedMaterial: String { StudioMaterialPlan(items: allAttachments).text }
+    func outboundMaterial(selection: String?) -> String { materialPlan(selection: selection).text }
     var image: Data?
     var source = ""
     var request = ""
@@ -61,6 +87,13 @@ struct StudioDraft: Codable, Equatable {
         next.parked = parked
         next.earlier = earlier
         next.parkedScopes = parkedScopes
+        // Finishing an older card must not consume the next turn's attachments.
+        if consumed != true {
+            next.attachments = attachments
+            next.material = material
+            next.source = source
+            next.image = image
+        }
         return next
     }
     mutating func recover() {
@@ -76,6 +109,12 @@ struct StudioDraft: Codable, Equatable {
         self = next
     }
     var consumed: Bool?
+    // An explicitly re-used old attachment must not become the source of a
+    // later unrelated answer when the user makes a note from that answer.
+    var materialReplyID: String?
+    func suppliedMaterial(to message: AssistantMessage) -> Bool {
+        message.role == "assistant" && consumed == true && hasMaterial && materialReplyID == message.id
+    }
 }
 extension AssistantCard {
     // Use the existing record source. Historical and handwritten reviews receive no heuristics.
@@ -293,18 +332,24 @@ struct LocalReport {
 extension AppStore {
     var studioOptions: StudioOptions { prefs.studio ?? StudioOptions() }
     func stopStudio(_ reason: String? = nil) {
-        if !sendingText.isEmpty {
+        let spoken = spokenRequest
+        if spoken == nil && !sendingText.isEmpty {
             if assistantInput.isEmpty { assistantInput = sendingText }
             else if reason != nil { failedText = sendingText }
         }
         sendingText = ""
         streamingText = ""
+        studioProgress = ""
         studioRun = nil
         assistantJob?.cancel()
         assistantBusy = false
-        studioFailure = reason
+        spokenRequest = nil
+        if let spoken {
+            if let reason { spokenConversation?.fail(.request(spoken), reason: reason) }
+        } else { studioFailure = reason }
     }
     func isolateStudio() {
+        spokenConversation = nil
         failedText = ""
         studioGeneration = UUID()
         remoteCardIDs = []
@@ -391,13 +436,18 @@ extension AppStore {
                     history[index].linkedTaskID = rowID
                 }
             }
-            if keep { book.local.assistant = history }
-            if keep && (remaining.parked != nil || !remaining.cards.isEmpty) {
+            if keep {
+                book.local.identifyConversation(assistantID)
+                book.local.assistant = history
+            }
+            if keep && (remaining.parked != nil || !remaining.cards.isEmpty || remaining.hasMaterial) {
                 if book.local.workInProgress == nil { book.local.workInProgress = [:] }
                 book.local.workInProgress?["studio"] = try JSONEncoder().encode(remaining)
             } else { book.local.workInProgress?["studio"] = nil }
             if assistantInput.isEmpty { book.local.workInProgress?["assistant-text"] = nil }
-            book.local.assistantLog = Array(([today.iso + " · 确认 " + summary] + (book.local.assistantLog ?? [])).prefix(80))
+            if keep {
+                book.local.assistantLog = Array(([today.iso + " · 确认 " + summary] + (book.local.assistantLog ?? [])).prefix(80))
+            }
         }) else {
             message = operation + "失败，草稿已保留。" + (message ?? "")
             return
@@ -428,7 +478,7 @@ struct ConversationTake {
     }
     mutating func finish(_ token: UUID, draft: String, text: String, final: Bool, send: Bool) -> (draft:String, send:Bool)? {
         guard id == token, mode == .dictation || mode == .continuous else { return nil }
-        let submit = send && text.nonempty != nil && (mode == .dictation || (draft.nonempty == nil && final))
+        let submit = mode == .continuous && send && text.nonempty != nil && draft.nonempty == nil && final
         cancel()
         return (draft + text,submit)
     }

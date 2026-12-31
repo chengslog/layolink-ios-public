@@ -26,6 +26,7 @@ struct LocalArchive {
     private struct PrivatePart: Codable, Equatable {
         var images: [String:Data]?
         var chat: [AssistantMessage]?
+        var conversations: AssistantArchive?
         var history: [String]?
         var drafts: [String:Data]?
     }
@@ -86,6 +87,7 @@ struct LocalArchive {
         let payload = try JSONDecoder().decode(PrivatePart.self,from:data)
         state.receipts = payload.images
         state.assistant = payload.chat
+        state.conversations = payload.conversations
         state.assistantLog = payload.history
         if let drafts = payload.drafts {
             if state.workInProgress == nil { state.workInProgress = [:] }
@@ -104,9 +106,11 @@ struct LocalArchive {
         let id = UUID()
         business.privateGeneration = id
         let drafts = state.workInProgress?.filter { ["assistant-text","studio"].contains($0.key) }
-        let payload = PrivatePart(images:state.receipts,chat:state.assistant,history:state.assistantLog,drafts:drafts)
+        let payload = PrivatePart(images: state.receipts, chat: state.assistant, conversations: state.conversations,
+                                  history: state.assistantLog, drafts: drafts)
         business.receipts = nil
         business.assistant = nil
+        business.conversations = nil
         business.assistantLog = nil
         business.workInProgress?["studio"] = nil
         business.workInProgress?["assistant-text"] = nil

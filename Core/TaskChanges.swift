@@ -434,6 +434,44 @@ struct PlanPeriod: Equatable {
     }
 }
 
+/// Selection is based on data, not the set of mounted cells in a lazy stack.
+struct TaskSelection {
+    static func visible(in groups: [TaskBucket], project: Bool,
+                        folded: (TaskBucket) -> Bool, showsCompleted: (TaskBucket) -> Bool) -> Set<String> {
+        var ids = Set<String>()
+        for group in groups where group.isVisible(project: project) && !folded(group) {
+            ids.formUnion(group.rows.map(\.id))
+            if showsCompleted(group) { ids.formUnion(group.doneRows.map(\.id)) }
+        }
+        return ids
+    }
+
+    static func togglingAll(_ selection: Set<String>, visible: Set<String>) -> Set<String> {
+        selection == visible ? [] : visible
+    }
+}
+
+/// Bind the confirmation to the exact selection *and* the complete deletion set.
+/// Equal totals are not sufficient if a child was moved while the alert was open.
+struct TaskDeletionReview: Equatable {
+    let selection: Set<String>
+    let affected: Set<String>
+
+    init?(book: Workspace, selection: Set<String>) {
+        guard !selection.isEmpty, selection.isSubset(of: Set(book.allTasks.map(\.id))) else { return nil }
+        self.selection = selection
+        affected = book.familyIDs(selection)
+    }
+
+    func commit(in book: inout Workspace, selection current: Set<String>, scope: TaskScope, now: Date) throws {
+        guard Self(book: book, selection: current) == self else {
+            throw ChaoXiError.invalid("选中项或子项已变化，请重新确认删除。")
+        }
+        book.removeTasks(selection, from: scope, now: now)
+        for id in affected { book.local.workInProgress?["edit:" + id] = nil }
+    }
+}
+
 struct TaskBucket: Identifiable {
     let id: String
     let title: String

@@ -1,7 +1,8 @@
 import SwiftUI
+import UIKit
 
 enum TaskPanel: Equatable {
-    case filter, time, deadline, tags, more, repeatRule, detail
+    case time, deadline, tags, more, repeatRule, detail
     case check(String)
     case search
     case owner, convert, bulkMore, bulkTime, bulkMove, bulkTags
@@ -67,6 +68,9 @@ struct TaskPage: View {
     let scope: TaskScope
     var embeddedHome = false
     @State var panel: TaskPanel?
+    @State var deletionReview: TaskDeletionReview?
+    @AccessibilityFocusState var deleteFocused: Bool
+    @AccessibilityFocusState private var filterFocused: Bool
     var filter: String? {
         get { !embeddedHome && active ? app.taskFilter : nil }
         nonmutating set { if !embeddedHome && active { app.taskFilter = newValue } }
@@ -174,7 +178,35 @@ struct TaskPage: View {
             withAnimation(reduceCardMotion ? nil : LayoMotion.containerLayout) { completing = nil }
         }
         .onChange(of: active) { _, _ in clearCompletion() }
-        .onChange(of: pick) { _, _ in clearCompletion() }
+        .onChange(of: pick) { _, _ in
+            clearCompletion()
+            deletionReview = nil
+        }
+        .onChange(of: pick ? selectableIDs : []) { _, ids in
+            if pick { app.selection.formIntersection(ids) }
+        }
+        .onChange(of: app.selection) { _, ids in
+            guard pick else { return }
+            if deletionReview?.selection != ids { deletionReview = nil }
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: "已选 \(ids.count)")
+            }
+        }
+        .onChange(of: deletionReview == nil ? nil : TaskDeletionReview(book: book, selection: app.selection)) { _, live in
+            guard let review = deletionReview, review != live else { return }
+            deletionReview = nil
+            app.notice("选中项或子项已变化，请重新确认删除。")
+            deleteFocused = true
+        }
+        .alert("删除待办？", isPresented: Binding(
+            get: { deletionReview != nil },
+            set: { if !$0 { deletionReview = nil } }
+        ), presenting: deletionReview) { review in
+            Button("取消", role: .cancel) { deleteFocused = true }
+            Button("删除", role: .destructive) { confirmDeletion(review) }
+        } message: { review in
+            Text("共 \(review.affected.count) 项（含子项，已去重）。删除后可撤销，或从最近删除中恢复。")
+        }
         .onChange(of: filter) { _, _ in clearCompletion() }
         .onChange(of: app.folderShortcut, initial: true) { _, request in
             guard active, let request, request.scope == scope else { return }
@@ -245,7 +277,9 @@ struct TaskPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(pick || editing || panel != nil || app.folderReveal != nil || app.showMenu)
         .toolbar {
-            if !pick && (editing || panel != nil || app.folderReveal != nil || app.showMenu) {
+            if pick {
+                ToolbarItem(placement: .topBarLeading) { selectAllButton }
+            } else if editing || panel != nil || app.folderReveal != nil || app.showMenu {
                 ToolbarItem(placement: .topBarLeading) {
                     NativeBackButton()
                 }
@@ -253,8 +287,34 @@ struct TaskPage: View {
             ToolbarItem(placement: .principal) {
                 principalHeader
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                trailingHeader
+            if pick {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { finishBatch() } label: {
+                        Text("完成").font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.action).frame(width: 60, height: 44)
+                    }.cxID("selection.done")
+                }
+            } else if !editing && panel == nil && app.folderReveal == nil && !app.showMenu {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("多选") {
+                        app.selection = []
+                        app.isSelecting = true
+                    }
+                    .disabled(selectableIDs.isEmpty)
+                    .cxID("selection.start")
+                }
+                if let kind, folder != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { panel = .project } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color.ink)
+                        }
+                        .accessibilityLabel(kind.rawValue + "操作").cxID("folder.menu")
+                    }
+                } else {
+                    IsolatedToolbarItem(placement: .topBarTrailing) { filterButton }
+                }
             }
         }
     }
@@ -279,16 +339,14 @@ struct TaskPage: View {
         let empty = noRows ? NoRows(
             title: filter == nil ? "这里还没有待办" : "没有符合条件的待办",
             caption: scope == .list(.logbook) ? "完成的待办会按日期归档" : nil,
-            icon: layoutIcon ?? "yes",
-            actionTitle: filter == nil ? nil : "清除筛选",
-            action: filter == nil ? nil : { filter = nil }) : nil
-        return ResultScroll(empty: empty, tail: pick ? 89 : max(18, adding == nil ? 0 : bottom)) {
+            icon: layoutIcon ?? "yes") : nil
+        return ResultScroll(empty: empty, tail: max(18, adding == nil ? 0 : bottom)) {
             VStack(alignment: .leading, spacing: 0) {
-                if pick {
-                    listControls
-                } else if folder != nil {
+                if folder != nil {
                     VStack(alignment: .leading, spacing: 0) { folderControls }
-                        .taskAnchor(.context)
+                        .disabled(pick).taskAnchor(.context)
+                } else if filter != nil {
+                    activeFilterBar.disabled(pick)
                 }
                 sections {
                     // A notification can open a task outside the current Today filter.
@@ -339,10 +397,11 @@ struct TaskPage: View {
     @ViewBuilder private var principalHeader: some View {
         if pick {
             HStack(spacing: 5) {
-                if let icon = layoutIcon { Mark(icon, 16, selectedToday ? .solar : .action) }
-                Text(title).cx(16, .semibold, capped: true).foregroundStyle(Color.ink).lineLimit(1)
-                Text("已选 \(app.selection.count)").cx(12).monospacedDigit().foregroundStyle(Color.muted)
-            }
+                Text(title).cx(16, .semibold, capped: true).foregroundStyle(Color.ink)
+                    .lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.8)
+                Text("已选 \(app.selection.count)").cx(12, capped: true).monospacedDigit().foregroundStyle(Color.muted)
+                    .lineLimit(1).layoutPriority(1).cxID("selection.count")
+            }.accessibilityElement(children: .contain)
         } else if let folder, let kind {
             let value = app.taskProgress(scope)
             VStack(spacing: 1) {
@@ -379,74 +438,93 @@ struct TaskPage: View {
         }
     }
 
-    @ViewBuilder private var trailingHeader: some View {
-        if pick {
-            Button("完成") { finishBatch() }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.action)
-                .cxID("selection.done")
-        } else if let kind, folder != nil {
-            Button {
-                panel = .project
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color.ink)
-            }
-            .accessibilityLabel(kind.rawValue + "操作")
-            .cxID("folder.menu")
-        } else {
-            filterButton
-        }
-    }
-
     private var filterButton: some View {
         let activeFilter = filter != nil
-        return Button { panel = .filter } label: {
-            HStack(spacing: 4) {
-                Text(filterName)
-                    .cx(13.5, activeFilter ? .semibold : .medium, capped: true)
-                    .foregroundStyle(activeFilter ? Color.action : Color.ink)
-                    .lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(activeFilter ? Color.action : Color.inkSecondary)
+        return Menu {
+            Picker("筛选条件", selection: Binding(get: { filter ?? "" }, set: { value in
+                filter = value.nonempty
+                filterFocused = true
+            })) {
+                ForEach(filterOptions, id: \.0) { key, name in
+                    Text(name).tag(key).cxID("filter." + (key.isEmpty ? "all" : key))
+                }
             }
-            .frame(minWidth: 44, maxWidth: 132)
-            .fixedSize(horizontal: true, vertical: false)
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(activeFilter ? Color.action : Color.ink)
+                .frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if activeFilter {
+                        Circle().fill(Color.action).frame(width: 7, height: 7)
+                            .padding([.top, .trailing], 7).accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Circle())
         }
-        .accessibilityLabel("筛选").accessibilityValue(filterName).cxID("filter")
+        .buttonStyle(.plain)
+        .menuActionDismissBehavior(.enabled)
+        .toolbarGlass(in: Circle())
+        .accessibilityLabel("筛选")
+        .accessibilityValue(activeFilter ? "已筛选，" + filterName : "全部")
+        .accessibilityFocused($filterFocused)
+        .cxID("filter")
     }
+
+    private var activeFilterBar: some View {
+        HStack(spacing: 8) {
+            Text("已筛选 · " + filterName).cx(13, .medium).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(Color.ink).cxID("filter.current")
+            Spacer(minLength: 0)
+            Button {
+                filter = nil
+                filterFocused = true
+            } label: {
+                Label("清除", systemImage: "xmark").cx(13, .medium).foregroundStyle(Color.action).hitArea()
+            }
+            .accessibilityLabel("清除筛选").cxID("filter.clear")
+        }
+        .padding(.horizontal, 12).background(Color.surfaceTint, in: Capsule())
+        .padding(.bottom, 8)
+    }
+
     private func folded(_ group: TaskBucket) -> Bool {
         let closed = group.isFolded(project: isProject, inserting: app.drag?.source == .insert,
                                     toggled: exposed.contains("fold:" + group.id), revealedTask: revealedTask)
         return closed && !(showsCompleted(for: group) && exposed.contains("done-open:" + group.id))
     }
-    private var selectableIDs: Set<String> {
-        var result = Set<String>()
-        for group in buckets where group.isVisible(project: isProject) && !folded(group) {
-            result.formUnion(group.rows.map(\.id))
-            if showsCompleted(for: group) { result.formUnion(group.doneRows.map(\.id)) }
-        }
-        return result
+    var selectableIDs: Set<String> {
+        TaskSelection.visible(in: buckets, project: isProject, folded: folded, showsCompleted: showsCompleted(for:))
     }
-    private var listControls: some View {
+
+    private var selectAllButton: some View {
         let ids = selectableIDs
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button("全选当前可见（\(ids.count)）") { app.selection = ids }
-                    .cx(14, .medium).foregroundStyle(Color.action).hitArea()
-                    .accessibilityHint("筛选后未折叠的全部行，含滚出屏幕项")
-                    .cxID("selection.all")
-                Spacer()
-                Button("清空选择") { app.selection = [] }.cx(14, .medium).foregroundStyle(Color.action).hitArea().disabled(app.selection.isEmpty)
-            }
-            Text("筛选后未折叠的全部行，含滚出屏幕项").cx(11).foregroundStyle(Color.muted).padding(.bottom, 8)
+        let all = !ids.isEmpty && app.selection == ids
+        return Button {
+            app.selection = TaskSelection.togglingAll(app.selection, visible: selectableIDs)
+        } label: {
+            Text(all ? "取消全选" : "全选").font(.system(size: 14, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.9).frame(width: 60, height: 44)
         }
-        .padding(.horizontal, 12).frame(minHeight: 38)
-        .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: CXRadius.field, style: .continuous))
-        .padding(.bottom, 8)
+        .foregroundStyle(Color.action).disabled(ids.isEmpty)
+        .accessibilityHint("筛选后未折叠的全部行，含滚出屏幕项")
+        .cxID("selection.all")
     }
+
+    private func confirmDeletion(_ review: TaskDeletionReview) {
+        guard pick, review.selection.isSubset(of: selectableIDs), app.selection == review.selection else {
+            app.notice("选中项已变化，请重新确认删除。")
+            return
+        }
+        let ids = app.selection
+        if app.perform("已移入最近删除", { workspace in
+            try review.commit(in: &workspace, selection: ids, scope: scope, now: app.now)
+        }) {
+            finishBatch()
+        }
+    }
+
     var filterOptions: [(String, String)] {
         var rows = [("", "全部"), ("direct", "未分配项目"), ("no-tag", "无标签")]
         rows += book.groups(.projects).map { ("project:" + $0.id, $0.name) }
@@ -559,7 +637,7 @@ struct TaskPage: View {
                         Text("\(group.rows.count)").cx(12).monospacedDigit()
                         Spacer()
                     }.foregroundStyle(Color.action).frame(minHeight: 44).contentShape(Rectangle())
-                }.cxID("task.group." + group.id)
+                }.disabled(pick).cxID("task.group." + group.id)
             } else if let period = group.period {
                 planHeading(group, period: period)
             } else if selectedToday && group.id == "evening" {
@@ -809,6 +887,7 @@ struct TaskPage: View {
         searchTerm = ""
     }
     func finishBatch() {
+        deletionReview = nil
         app.isSelecting = false
         app.selection = []
         closeBoard()

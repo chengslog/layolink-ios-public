@@ -97,6 +97,7 @@ struct LocalEdits: Codable, Equatable {
     var accountProfiles: [String:[String:String]]?
     var accountAnchors: [String:[String:AccountAnchor]]?
     var assistant: [AssistantMessage]?
+    var conversations: AssistantArchive?
     // Stored only in the recoverable file. In-memory copies use the joined representation.
     var privateGeneration: UUID?
     var receipts: [String:Data]?
