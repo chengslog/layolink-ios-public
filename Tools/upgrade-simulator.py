@@ -56,13 +56,21 @@ for build,version,source,stage in [('50','0.9.13',root/'Build/Previous','seed'),
             }''')
     store.write_text(swift+'\n'+(root/'Validation/Upgrade.swift.fragment').read_text('utf8'),encoding='utf8')
     flags = ['SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) UPGRADE_CURRENT'] if stage=='upgrade' else []
+    # Only the two disposable upgrade apps need simulator-local entitlements
+    # for the synthetic Keychain round trip. Never set a signing environment.
     subprocess.run(['xcodebuild','-quiet','-project','ChaoXi.xcodeproj','-scheme','ChaoXi','-configuration','Debug',
-                    '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(copy/'derived'),
-                    'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO',*flags,'build'],
+                    '-sdk','iphonesimulator','-destination','platform=iOS Simulator,id='+device,
+                    '-derivedDataPath',str(copy/'derived'),'CODE_SIGN_IDENTITY=-','DEVELOPMENT_TEAM=',
+                    'PROVISIONING_PROFILE_SPECIFIER=',*flags,'build'],
                     cwd=copy,check=True)
     app=copy/'derived/Build/Products/Debug-iphonesimulator/ChaoXi.app'
     info=plistlib.loads((app/'Info.plist').read_bytes())
     assert (info['CFBundleIdentifier'],info['CFBundleVersion'],info['CFBundleShortVersionString'])==(bundle,build,version)
+    assert info['CFBundleSupportedPlatforms']==['iPhoneSimulator']
+    signing=subprocess.check_output(['codesign','-d','--verbose=2',str(app)],
+                                    stderr=subprocess.STDOUT,text=True).splitlines()
+    assert 'Signature=adhoc' in signing and not any(line.startswith('Authority=') for line in signing)
+    print('PASS   Temporary simulator-only ad hoc identity',build,flush=True)
     print('Install',bundle,version,build,flush=True)
     sim('install',str(app))
     launch(stage)
