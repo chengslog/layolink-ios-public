@@ -150,64 +150,27 @@ private struct AttachmentPresentation: Identifiable {
     let profile: String?
 }
 
-/// UIKit on iOS 26 can expand a pull-down menu over the source button
-/// even with a custom attachment point. Keep the visible plus and its
-/// entire input region together, with a separate menu source rect above it.
+/// Give the native command menu an explicit attachment point. With iOS 26's
+/// default morph, the last action would otherwise occupy the plus button.
 private struct ComposerAttachmentMenu: UIViewRepresentable {
     typealias Kind = AttachmentPresentation.Kind
     let generation: UUID
     let select: (Kind) -> Void
     let restoreFocus: () -> Void
 
-    final class MenuHost: UIView {
-        let trigger = Trigger(frame: .zero)
-        let glyph = UIImageView()
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            glyph.contentMode = .center
-            glyph.isAccessibilityElement = false
-            glyph.isUserInteractionEnabled = false
-            addSubview(glyph)
-            addSubview(trigger)
-        }
-
-        required init?(coder: NSCoder) { return nil }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            // One 44pt region for drawing, hit testing and VoiceOver. Only
-            // the native menu's source rect is offset from this region.
-            glyph.frame = bounds
-            trigger.frame = bounds.offsetBy(dx: 0, dy: -(bounds.height + 8))
-        }
-    }
-
     final class Trigger: UIButton {
         var generation: UUID?
         var choose: ((Kind) -> Void)?
         var restoreFocus: (() -> Void)?
 
-        private var inputRect: CGRect {
-            guard let host = superview else { return bounds }
-            return convert(host.bounds, from: host)
-        }
-
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            inputRect.contains(point)
-        }
-
-        override var accessibilityFrame: CGRect {
-            get { UIAccessibility.convertToScreenCoordinates(inputRect, in: self) }
-            set { super.accessibilityFrame = newValue }
-        }
-
-        override var isHighlighted: Bool {
-            didSet { (superview as? MenuHost)?.glyph.alpha = isHighlighted ? 0.55 : 1 }
-        }
-
         override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
-            CGPoint(x: bounds.midX, y: bounds.maxY)
+            // The glass pull-down morph reserves a control-sized area at
+            // its trailing edge. Keep that area and breathing room above
+            // the button without changing the button's frame or hit area.
+            let clearance: CGFloat
+            if #available(iOS 26.0, *) { clearance = bounds.height + 20 }
+            else { clearance = 8 }
+            return CGPoint(x: bounds.midX, y: bounds.minY - clearance)
         }
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
@@ -223,24 +186,20 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> MenuHost {
-        let host = MenuHost(frame: .zero)
-        let button = host.trigger
-        button.isAccessibilityElement = true
+    func makeUIView(context: Context) -> Trigger {
+        let button = Trigger(frame: .zero)
         button.showsMenuAsPrimaryAction = true
         button.preferredMenuElementOrder = .fixed
         let symbol = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
-        host.glyph.image = UIImage(systemName: "plus", withConfiguration: symbol)
+        button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
         button.accessibilityLabel = "添加附件"
         button.accessibilityIdentifier = "assistant.attach"
-        return host
+        return button
     }
 
-    func updateUIView(_ host: MenuHost, context: Context) {
-        let button = host.trigger
+    func updateUIView(_ button: Trigger, context: Context) {
         button.isEnabled = context.environment.isEnabled
-        host.glyph.tintColor = UIColor(Color.ink)
-        host.alpha = button.isEnabled ? 1 : 0.45
+        button.tintColor = UIColor(Color.ink)
         button.choose = select
         button.restoreFocus = restoreFocus
         guard button.generation != generation else { return }
@@ -265,8 +224,7 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
         ])
     }
 
-    static func dismantleUIView(_ host: MenuHost, coordinator: ()) {
-        let button = host.trigger
+    static func dismantleUIView(_ button: Trigger, coordinator: ()) {
         button.generation = nil
         button.choose = nil
         button.restoreFocus = nil
