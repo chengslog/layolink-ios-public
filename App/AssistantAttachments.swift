@@ -150,9 +150,11 @@ private struct AttachmentPresentation: Identifiable {
     let profile: String?
 }
 
-/// Give the native command menu an explicit attachment point. With iOS 26's
-/// default morph, the last action would otherwise occupy the plus button.
-private struct ComposerAttachmentMenu: UIViewRepresentable {
+/// Keep the same ordered UIKit commands on all OS versions. The iOS 26
+/// pull-down morph covers the source even with a custom attachment point.
+/// Present those actions in a native upward popover there so UIKit can
+/// enforce the source exclusion rect and handle outside taps and dismissal.
+private struct ComposerAttachmentMenu: UIViewControllerRepresentable {
     typealias Kind = AttachmentPresentation.Kind
     let generation: UUID
     let select: (Kind) -> Void
@@ -162,32 +164,6 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
         var generation: UUID?
         var choose: ((Kind) -> Void)?
         var restoreFocus: (() -> Void)?
-
-        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                             configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-            guard let menu, isEnabled, generation != nil else { return nil }
-            let result = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
-            result.preferredMenuElementOrder = .fixed
-            return result
-        }
-
-        private func triggerPreview() -> UITargetedPreview? {
-            guard window != nil else { return nil }
-            let shape = UIPreviewParameters()
-            shape.visiblePath = UIBezierPath(ovalIn: bounds)
-            shape.backgroundColor = .clear
-            return UITargetedPreview(view: self, parameters: shape)
-        }
-
-        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                             previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
-            triggerPreview()
-        }
-
-        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                             previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
-            triggerPreview()
-        }
 
         override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
             CGPoint(x: bounds.midX, y: bounds.minY - 8)
@@ -206,50 +182,156 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> Trigger {
+    final class Host: UIViewController, UIPopoverPresentationControllerDelegate {
         let button = Trigger(frame: .zero)
-        button.showsMenuAsPrimaryAction = true
-        button.preferredMenuElementOrder = .fixed
+        var commands: UIMenu?
+        private var active: UIViewController?
+
+        override func loadView() { view = button }
+
+        func invalidate() {
+            button.generation = nil
+            button.contextMenuInteraction?.dismissMenu()
+            button.menu = nil
+            commands = nil
+            let previous = active
+            active = nil
+            previous?.dismiss(animated: false)
+            button.accessibilityValue = "已收起"
+        }
+
+        @objc func showCommands() {
+            guard let commands, active == nil, button.generation != nil,
+                  button.isEnabled, button.window != nil else { return }
+            let panel = UIViewController()
+            panel.modalPresentationStyle = .popover
+            guard let popover = panel.popoverPresentationController else { return }
+            popover.delegate = self
+            popover.sourceView = button
+            popover.sourceRect = button.bounds
+            popover.permittedArrowDirections = .down
+            popover.canOverlapSourceViewRect = false
+
+            let list = UIStackView()
+            list.axis = .vertical
+            list.distribution = .fillEqually
+            let row = max(50, ceil(UIFont.preferredFont(forTextStyle: .body).lineHeight + 20))
+            for case let action as UIAction in commands.children {
+                var style = UIButton.Configuration.plain()
+                style.baseForegroundColor = .label
+                style.imagePadding = 14
+                style.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18)
+                let item = UIButton(configuration: style, primaryAction: action)
+                item.contentHorizontalAlignment = .leading
+                item.accessibilityIdentifier = action.accessibilityIdentifier
+                item.accessibilityLabel = action.title
+                item.accessibilityHint = action.subtitle
+                list.addArrangedSubview(item)
+            }
+            let height = row * CGFloat(list.arrangedSubviews.count)
+            // Permit scrolling if the software keyboard or large text leaves
+            // insufficient vertical space. Do not compress tap targets.
+            let scroll = UIScrollView()
+            panel.view = scroll
+            scroll.addSubview(list)
+            list.translatesAutoresizingMaskIntoConstraints = false
+            let content = scroll.contentLayoutGuide
+            NSLayoutConstraint.activate([
+                list.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+                list.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+                list.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
+                list.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
+                list.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -16),
+                list.heightAnchor.constraint(equalToConstant: height)
+            ])
+            panel.preferredContentSize = CGSize(width: 224, height: height + 16)
+            active = panel
+            button.accessibilityValue = "已展开"
+            present(panel, animated: true) { [weak self, weak panel] in
+                guard let self, let panel, active === panel else { return }
+                UIAccessibility.post(notification: .screenChanged, argument: list.arrangedSubviews.first)
+            }
+        }
+
+        func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
+        func adaptivePresentationStyle(for controller: UIPresentationController,
+                                       traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
+
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            guard active === presentationController.presentedViewController else { return }
+            active = nil
+            button.accessibilityValue = "已收起"
+            if button.window != nil { button.restoreFocus?() }
+        }
+
+        func perform(_ kind: Kind, ticket: UUID) {
+            guard button.generation == ticket, button.isEnabled, button.window != nil else { return }
+            guard let panel = active else {
+                if commands == nil { button.choose?(kind) }
+                return
+            }
+            guard panel.view.isUserInteractionEnabled, !panel.isBeingDismissed else { return }
+            panel.view.isUserInteractionEnabled = false
+            // The picker must be presented only after the popover is gone.
+            panel.dismiss(animated: true) { [weak self, weak panel] in
+                guard let self, let panel, active === panel else { return }
+                active = nil
+                button.accessibilityValue = "已收起"
+                guard button.generation == ticket, button.isEnabled, button.window != nil else { return }
+                button.choose?(kind)
+            }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Host {
+        let host = Host()
+        let button = host.button
+        if #available(iOS 26.0, *) {
+            button.addTarget(host, action: #selector(Host.showCommands), for: .primaryActionTriggered)
+        } else {
+            button.showsMenuAsPrimaryAction = true
+            button.preferredMenuElementOrder = .fixed
+        }
         let symbol = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
         button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
         button.accessibilityLabel = "添加附件"
         button.accessibilityIdentifier = "assistant.attach"
-        return button
+        return host
     }
 
-    func updateUIView(_ button: Trigger, context: Context) {
+    func updateUIViewController(_ host: Host, context: Context) {
+        let button = host.button
         button.isEnabled = context.environment.isEnabled
         button.tintColor = UIColor(Color.ink)
         button.choose = select
         button.restoreFocus = restoreFocus
         guard button.generation != generation else { return }
-        if button.generation != nil { button.contextMenuInteraction?.dismissMenu() }
+        host.invalidate()
         button.generation = generation
         let ticket = generation
         func command(_ title: String, _ hint: String, _ symbol: String, _ id: String, _ kind: Kind) -> UIAction {
-            let action = UIAction(title: title, subtitle: hint, image: UIImage(systemName: symbol)) { [weak button] _ in
-                guard let button, button.generation == ticket, button.isEnabled, button.window != nil else { return }
-                button.choose?(kind)
+            let action = UIAction(title: title, subtitle: hint, image: UIImage(systemName: symbol)) { [weak host] _ in
+                host?.perform(kind, ticket: ticket)
             }
             action.accessibilityLabel = title
             action.accessibilityHint = hint
             action.accessibilityIdentifier = id
             return action
         }
-        button.menu = UIMenu(children: [
+        let menu = UIMenu(children: [
             command("照片", "从相册多选", "photo", "assistant.photo", .photos),
             command("拍照", "拍好后确认使用", "camera", "assistant.camera", .camera),
             command("文件", "可多选文档和图片", "doc", "assistant.document", .file),
             command("链接", "读取网页正文", "link", "assistant.link", .link)
         ])
+        if #available(iOS 26.0, *) { host.commands = menu }
+        else { button.menu = menu }
     }
 
-    static func dismantleUIView(_ button: Trigger, coordinator: ()) {
-        button.generation = nil
-        button.choose = nil
-        button.restoreFocus = nil
-        button.contextMenuInteraction?.dismissMenu()
-        button.menu = nil
+    static func dismantleUIViewController(_ host: Host, coordinator: ()) {
+        host.invalidate()
+        host.button.choose = nil
+        host.button.restoreFocus = nil
     }
 }
 

@@ -2104,6 +2104,9 @@ final class ChaoXiUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.14)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["assistant.link"].waitForNonExistence(timeout: 3))
         XCTAssertTrue(find(app, "assistant.attach").isHittable)
+        if #available(iOS 26.0, *) {
+            XCTAssertEqual(find(app, "assistant.attach").value as? String, "已收起")
+        }
     }
 
     @MainActor private func openSavedChat(_ app: XCUIApplication, draft: Bool = true) {
