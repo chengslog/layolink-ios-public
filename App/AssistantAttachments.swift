@@ -180,7 +180,6 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
             // the native menu's source rect is offset from this region.
             glyph.frame = bounds
             trigger.frame = bounds.offsetBy(dx: 0, dy: -(bounds.height + 8))
-            trigger.accessibilityFrameInContainerSpace = glyph.frame
         }
     }
 
@@ -196,6 +195,11 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
 
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             inputRect.contains(point)
+        }
+
+        override var accessibilityFrame: CGRect {
+            get { UIAccessibility.convertToScreenCoordinates(inputRect, in: self) }
+            set { super.accessibilityFrame = newValue }
         }
 
         override var isHighlighted: Bool {
