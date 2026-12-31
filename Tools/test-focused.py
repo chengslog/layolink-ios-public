@@ -172,6 +172,12 @@ class PlanTests(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_only_bootstatus_gets_extended_timeout(self):
+        with patch.object(subprocess, "check_output", return_value="ok") as capture:
+            for phase, limit in (("create", 240), ("boot", 240), ("bootstatus", 600), ("delete", 240)):
+                x.output([*x.SIM, phase, "fixture"])
+                self.assertEqual(capture.call_args.kwargs["timeout"], limit)
+
     def test_wrong_zero_extra_duplicate_skipped_and_conflicting_results(self):
         good = line(TRAY, "passed")
         mark = "** TEST EXECUTE SUCCEEDED **"
@@ -223,7 +229,7 @@ class RunnerTests(unittest.TestCase):
             return (SCOPE["previous"] if cwd else HEAD) if cmd[1] == "rev-parse" else ""
         if cmd[:3] == x.SIM + ["list"]:
             return json.dumps({"runtimes": [{"version": "26.5", "isAvailable": True, "identifier": RUNTIME,
-                                             "supportedDeviceTypes": [{"identifier": PHONE}]}]})
+                                             "supportedDeviceTypes": [{"identifier": PHONE}, {"identifier": x.COMPACT_MODELS[0]}]}]})
         if cmd[:3] == x.SIM + ["create"]:
             device = str(uuid.uuid4()).upper()
             self.devices.append(device)
@@ -339,6 +345,27 @@ class RunnerTests(unittest.TestCase):
         done = self.execute(final)
         self.assertEqual(f.verdict(final, done), "ACCEPTED")
         self.assertEqual(len(done["outcomes"]), 10)
+
+    def test_compact_reuses_compilation_and_requires_its_own_destination(self):
+        small = dict(SCOPE, groups={"standard": [VOICE], "compact": [x.COMPACT_TEST]})
+        first = f.prepare("first", small)
+        result = self.execute(first)
+        self.assertEqual(f.verdict(first, result), "ACCEPTED")
+        self.assertEqual(result["environment"]["compactDevice"], x.COMPACT_MODELS[0])
+        builds = [cmd for cmd in self.commands if cmd[-1] == "build-for-testing"]
+        batches = [cmd for cmd in self.commands if cmd[-1] == "test-without-building"]
+        self.assertEqual((len(builds), len(batches), len(self.devices)), (1, 2, 3))
+        self.assertEqual(len({cmd[cmd.index("-derivedDataPath")+1] for cmd in builds+batches}), 1)
+        self.assertEqual(len({cmd[cmd.index("-destination")+1] for cmd in batches}), 2)
+        bad = deepcopy(result)
+        bad["environment"]["compactDevice"] = PHONE
+        bad["checksum"] = f.checksum(bad)
+        with self.assertRaisesRegex(ValueError, "compact destination"):
+            f.inspect(first, bad)
+        repair = f.prepare("repair", small, [first, result], ["compact"])
+        self.assertEqual(f.verdict(repair, self.execute(repair)), "REPAIR_ONLY")
+        with patch.object(x, "compact_model", return_value=""):
+            self.assertEqual(self.execute(repair)["outcomes"][x.COMPACT_TEST], ("blocked", "simulator.no-compact-model"))
 
     def test_independent_failures_and_early_predecessor_check(self):
         first = f.prepare("first", SCOPE)

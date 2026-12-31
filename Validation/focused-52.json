@@ -9,6 +9,9 @@
       "testRootHeaderLargeTypeDarkAndNarrow",
       "testRootHeaderShortContentAndHealthyStatus"
     ],
+    "compact-phone": [
+      "testCompactPhoneHeaderAndTasks52"
+    ],
     "navigation": [
       "testTodayHeadingAndTabTrack260",
       "testStableNavigation49",
@@ -71,6 +74,9 @@
     ],
     "timing": [
       "testTaskPageTiming52"
+    ],
+    "draft-anchor": [
+      "testLongDraftAnchor52"
     ],
     "long-lists": [
       "testLongTaskListInteraction52",

@@ -62,8 +62,11 @@ def inputs():
 
 
 def output(argv, cwd=ROOT):
+    # First boot can include runtime initialization on a small hosted Mac.
+    # Keep other command limits and XCTest assertions unchanged.
+    timeout = 600 if argv[:3] == [*SIM, "bootstatus"] else 240
     return subprocess.check_output(argv, cwd=cwd, encoding="utf8", errors="replace",
-                                   stderr=subprocess.PIPE, timeout=240).strip()
+                                   stderr=subprocess.PIPE, timeout=timeout).strip()
 
 
 def preflight(public=False, base="HEAD"):
@@ -303,10 +306,17 @@ def simulator(pair, lane, times):
     name = "ChaoXi-Test-" + lane + "-" + uuid.uuid4().hex
     device = None
     try:
-        with timed(times, "prepare." + lane):
-            device = str(uuid.UUID(output([*SIM, "create", name, *pair]))).upper()
-            output([*SIM, "boot", device])
-            output([*SIM, "bootstatus", device, "-b"])
+        phase = "create"
+        try:
+            with timed(times, "prepare." + lane):
+                device = str(uuid.UUID(output([*SIM, phase, name, *pair]))).upper()
+                phase = "boot"
+                output([*SIM, phase, device])
+                phase = "bootstatus"
+                output([*SIM, phase, device, "-b"])
+        except ERRORS as error:
+            print("BLOCKED", lane, phase, type(error).__name__, flush=True)
+            raise
         yield device
     finally:
         if device:
@@ -325,16 +335,37 @@ def timed(times, label):
         print("SECONDS", label, times[label], flush=True)
 
 
+COMPACT_TEST = "testCompactPhoneHeaderAndTasks52"
+COMPACT_MODELS = ["com.apple.CoreSimulator.SimDeviceType.iPhone-" + name
+                  for name in ("SE-3rd-generation", "13-mini", "12-mini", "16e", "14", "13", "12")]
+
+
+def compact_model(inventory, runtime):
+    # Keep architecture, OS and build-for-testing output identical. Do not
+    # silently substitute an Island model or constrain a large screen in code.
+    config = next((r for r in inventory.get("runtimes", []) if r.get("identifier") == runtime), {})
+    supported = {d.get("identifier") for d in config.get("supportedDeviceTypes", [])}
+    installed = {d.get("identifier") for d in inventory.get("devicetypes", [])}
+    for model in COMPACT_MODELS:
+        if model in (supported or installed) and (not installed or model in installed):
+            return model
+    return ""
+
+
+def ui_command(folder, device):
+    return [*BUILD, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
+            "-derivedDataPath", str(folder / "ui"), *UNSIGNED]
+
+
 def ui_run(folder, device, tests, batch_size, outcomes, times):
-    cmd = [*BUILD, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
-           "-derivedDataPath", str(folder / "ui"), *UNSIGNED]
+    cmd = ui_command(folder, device)
     with timed(times, "compile.ui"):
         error = compile_target([*cmd, "-quiet", "build-for-testing"], "ui")
         if error:
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
     size = batch_size or len(tests)
-    ordinary = [name for name in tests if name != task_timing.TEST]
+    ordinary = [name for name in tests if name not in (task_timing.TEST, COMPACT_TEST)]
     batches = [ordinary[i:i + size] for i in range(0, len(ordinary), size)]
     if task_timing.TEST in tests:
         # Measure after the other work, with the same already-built UI test binary.
@@ -402,6 +433,9 @@ def migration(folder, device, outcomes, times):
             events.append(line.split(": ", 1)[0])
             if line.startswith("PASS   Upgrade simulator ") and line.split()[-1] in STAGES:
                 print("PASS   Upgrade simulator", line.split()[-1], flush=True)
+            elif re.fullmatch(r"(?:PASS   Temporary simulator-only ad hoc identity [0-9]+|"
+                              r"Install com\.chengslog\.chaoxi [0-9.]+ [0-9]+)", line):
+                print(line, flush=True)
         else:
             error_site(line)
 
@@ -457,7 +491,10 @@ def execute(plan, parallel, batch_size):
         lanes["ui"] = tests
     if lanes:
         try:
-            pair = choose(json.loads(output([*SIM, "list", "-j"])))
+            inventory = json.loads(output([*SIM, "list", "-j"]))
+            pair = choose(inventory)
+            if COMPACT_TEST in tests:
+                environment["compactDevice"] = compact_model(inventory, pair[1])
             environment.update(device=pair[0], runtime=pair[1])
         except ERRORS:
             for names in lanes.values():
@@ -487,7 +524,8 @@ def execute(plan, parallel, batch_size):
                         ui_run(folder, device, tests, batch_size, outcomes, times)
                     else:
                         migration(folder, device, outcomes, times)
-            except ERRORS:
+            except ERRORS as error:
+                print("BLOCKED", "simulator." + lane, type(error).__name__, flush=True)
                 outcomes.update(dict.fromkeys(lanes[lane], ("blocked", "simulator." + lane)))
 
         if parallel and len(lanes) == 2:
@@ -496,6 +534,19 @@ def execute(plan, parallel, batch_size):
         else:
             for lane in lanes:
                 run_lane(lane)
+        if outcomes.get(COMPACT_TEST) == ("blocked", "not-run"):
+            # Both primary simulators have been removed. Reuse the same UI
+            # bundle on another model with exactly one test-without-building.
+            model = environment.get("compactDevice")
+            if not model:
+                outcomes[COMPACT_TEST] = ("blocked", "simulator.no-compact-model")
+            else:
+                try:
+                    with simulator((model, pair[1]), "compact", times) as device:
+                        with timed(times, "tests.compact"):
+                            outcomes.update(test_batch(ui_command(folder, device), [COMPACT_TEST], folder / "compact"))
+                except ERRORS:
+                    outcomes[COMPACT_TEST] = ("blocked", "simulator.compact")
         if (plan["phase"] == "first" and task_timing.TEST in tests and "upgrade" in lanes
                 and "ui" in lanes):
             try:
@@ -507,7 +558,7 @@ def execute(plan, parallel, batch_size):
                 print("COMPARISON", issue, flush=True)
                 if outcomes[task_timing.TEST] == PASSED:
                     outcomes[task_timing.TEST] = ("unverified", issue)
-    if toolchain() != {k: v for k, v in environment.items() if k not in ("device", "runtime")}:
+    if toolchain() != {k: v for k, v in environment.items() if k not in ("device", "runtime", "compactDevice")}:
         raise ValueError("toolchain changed during execution")
     times["wall"] = round(time.monotonic() - start, 3)
     print("SECONDS wall", times["wall"])

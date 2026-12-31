@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 
-from focused_xcode import ROOT, STAGES, inputs, preflight, execute
+from focused_xcode import ROOT, STAGES, COMPACT_MODELS, COMPACT_TEST, inputs, preflight, execute
 from release_versions import VERSION, BUILD
 
 PHASES = ("first", "repair", "final")
@@ -109,7 +109,13 @@ def inspect(plan, result):
         if "upgrade" in outcomes:
             expected.update(["prepare.upgrade", "compile.seed", "compile.upgrade", *("migration." + s for s in STAGES)])
         if any(t.startswith("test") for t in outcomes):
-            expected.update(["prepare.ui", "compile.ui", "tests.1"])
+            expected.update(["prepare.ui", "compile.ui"])
+            if any(t.startswith("test") and t != COMPACT_TEST for t in outcomes):
+                expected.add("tests.1")
+            if COMPACT_TEST in outcomes:
+                require(environment.get("compactDevice") in COMPACT_MODELS
+                        and environment["compactDevice"] != environment.get("device"), "missing compact destination")
+                expected.update(["prepare.compact", "tests.compact"])
         if outcomes.keys() - {"device"}:
             require(environment.get("device") and environment.get("runtime"), "missing destination")
         require(expected <= times.keys() and all(type(t) in (float, int) and t >= 0 for t in times.values()),

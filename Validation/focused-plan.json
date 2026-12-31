@@ -1,5 +1,5 @@
 {
-  "phase": "first",
+  "phase": "repair",
   "scope": {
     "id": "v52",
     "previous": "1f80690add5746e7eefca3bc0ba278ab11a8d9ba",
@@ -10,6 +10,9 @@
         "testInvestmentRootHeaderMotion",
         "testRootHeaderLargeTypeDarkAndNarrow",
         "testRootHeaderShortContentAndHealthyStatus"
+      ],
+      "compact-phone": [
+        "testCompactPhoneHeaderAndTasks52"
       ],
       "navigation": [
         "testTodayHeadingAndTabTrack260",
@@ -74,6 +77,9 @@
       "timing": [
         "testTaskPageTiming52"
       ],
+      "draft-anchor": [
+        "testLongDraftAnchor52"
+      ],
       "long-lists": [
         "testLongTaskListInteraction52",
         "testLongProjectInteraction52",
@@ -104,213 +110,223 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "55c799e51fbb455c32c0bd7977af72ed0491a97afaaf6f6b30cb828568dcfe22",
-  "created": 1798719247,
-  "nonce": "3a095b34b2e84d82a632e46a95f7038a",
+  "inputs": "f8b346bf14fc573e3a35f8c18a5356dbb36e76e0aed6e974f0469a90b5f2f611",
+  "created": 1798720927,
+  "nonce": "188c4a5ed78c4af6924b93f552b89df3",
   "checks": {
-    "device": [
-      "first"
-    ],
     "seed": [
-      "first"
+      "blocked/simulator.upgrade"
     ],
     "upgrade": [
-      "first"
+      "blocked/simulator.upgrade"
     ],
     "reopen": [
-      "first"
+      "blocked/simulator.upgrade"
     ],
     "testAppearanceSelectionAndRelaunch": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testArchiveNavigation49": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testAssistantCalendarDraft": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testAssistantExplicitSelectionAndDraftRecovery": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testAttachmentsStayInChat260": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testBuild50VisualAndNavFixes": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testCenteredEmptyListAndReturnFromLeft": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testChatAnchorAndDismissal": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testChecklistLiftAndOutsideSave": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testCompactColumns49": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testCompactDetailClearance50": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDBatchRequiresExplicitTarget": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDCatalogModes": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDPickerDragDoesNotReorder": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDProjectCardPreservesHeaderAndNote": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDirectoryOrder": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDirectorySwipeAndProtection": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testDismissCardToOriginalRow": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testEveningAndLogbook": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testFilterAndPureSelection260": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testFloatingNavigationAndDetailAdd": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testFundsAndSettings": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testHomeShortcutsClearFixedDock": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testHomeSyncStatusAndReturnToEachTab": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testInlineSwitchAndInbox": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testInvestmentMarketAndVisibility": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testInvestmentRootHeaderMotion": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testInvestmentSearchAndTradeRevision": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testLongProjectInteraction52": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testLongTaskListInteraction52": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testPeriodAndCompanyActions": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testPlanDatesAndDrop": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testProjectCalendarAndCardTools": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testRootHeaderShortContentAndHealthyStatus": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionAnytime": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionArea": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionInbox": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionLogbook": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionProject": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionSomeday": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionTag": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionToday": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionTodayPreview": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSelectionUpcoming": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testShortReplyAndMore260": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testStableNavigation49": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testStarStartsFresh260": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testStudioSingleTaskEditAndUndo": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testSwipeAndOrder": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTaskDirectoryCompactType": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTaskDirectoryRows": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTaskMenusAndEditing": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTaskOrder": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTaskPageRoundTrips": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTaskPageTiming52": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTasksRootHeaderMotion": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTodayAndQuickEntry": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTodayHeadingAndTabTrack260": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTodayOwnerFits": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testTodayRootHeaderMotion": [
-      "first"
+      "blocked/simulator.ui"
     ],
     "testVoiceReturnsToSameChat260": [
-      "first"
+      "blocked/simulator.ui"
+    ],
+    "testCompactPhoneHeaderAndTasks52": [
+      "expanded/compact-phone"
+    ],
+    "testLongDraftAnchor52": [
+      "expanded/draft-anchor"
     ]
   },
-  "history": {},
-  "hypothesis": "",
-  "key": "85f52245aa7f2b43b9ebf42a0ef5f1670675ebb77f9f75881f445b410ec06111"
+  "history": {
+    "simulator.ui": [
+      ""
+    ],
+    "simulator.upgrade": [
+      ""
+    ]
+  },
+  "hypothesis": "serial-boot-isolation",
+  "key": "17258fb98758eaebf04f47543634c9fc24e6639820f4cada872e16eb6f0a44ce"
 }

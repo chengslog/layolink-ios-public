@@ -473,8 +473,15 @@ extension AppStore {
     }
     func accessibleMove(_ src: RowAnchor, label: String, up: Bool) {
         let plan = planLift
+        let expandedProject: Bool
+        if case .directory(.projects, let id) = dragScope {
+            expandedProject = prefs.foldedProjects?.contains(id) != true
+        } else {
+            expandedProject = false
+        }
         let rows = (plan?.anchors ?? liftRows).filter { row in
-            guard row == src || liftFrame(row) != nil else { return false }
+            guard row == src || src.canReorderOffscreen(with: row, expandedProject: expandedProject)
+                    || liftFrame(row) != nil else { return false }
             if case .task = src, case .heading = row { return false }
             // VoiceOver's “上移 / 下移” describes a reorder, not a calendar edit.
             if plan?.changedDay(src, row) != nil { return false }

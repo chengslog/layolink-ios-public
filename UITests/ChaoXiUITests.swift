@@ -3007,6 +3007,36 @@ final class ChaoXiUITests: XCTestCase {
     }
     // TASK_TIMING_TEST_END
 
+    @MainActor func testLongDraftAnchor52() {
+        let app = boot(extraArguments: ["-TaskRows52"])
+        tap(app, "tab.tasks")
+        // The first draft targets the beginning of a long group. The second
+        // targets the ungrouped section below twelve other project sections.
+        for entry in ["list.inbox", "folder.project.load"] {
+            tap(app, entry)
+            _ = find(app, "back")
+            if entry == "list.inbox" {
+                app.swipeUp(velocity: .fast)
+                let first = app.buttons["task.inbox-0"]
+                XCTAssertFalse(first.exists && first.isHittable)
+            } else {
+                XCTAssertTrue(find(app, "task.project-0").isHittable)
+                let last = app.buttons["stage.none"]
+                XCTAssertFalse(last.exists && last.isHittable)
+            }
+            tap(app, "add")
+            let card = find(app, "task.card")
+            let title = find(app, "task.title")
+            XCTAssertTrue(title.isHittable)
+            XCTAssertTrue(app.frame.contains(settledFrame(title)))
+            XCTAssertTrue(find(app, "task.cancel").isHittable)
+            tap(app, "task.cancel")
+            XCTAssertTrue(card.waitForNonExistence(timeout: 4))
+            tap(app, "back")
+            XCTAssertTrue(find(app, entry).isHittable)
+        }
+    }
+
     @MainActor func testLongTaskListInteraction52() {
         let app = boot(extraArguments: ["-TaskRows52"])
         tap(app, "tab.tasks")
@@ -3330,6 +3360,38 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testTasksRootHeaderMotion() { exerciseRootHeader(1) }
 
     @MainActor func testInvestmentRootHeaderMotion() { exerciseRootHeader(2) }
+
+    // Run on a second non-Island model, at its native viewport width.
+
+    @MainActor func testCompactPhoneHeaderAndTasks52() {
+        let app = boot(extraArguments: ["-TestHomeSync", "-TestHomeSyncIssue", "-TestRootScroll"])
+        XCTAssertTrue((375...390).contains(app.frame.width))
+        for page in headerPages {
+            tap(app, page.tab)
+            let title = homeHeading(app, page.title)
+            let mark = find(app, "settings")
+            let initial = settledFrame(mark)
+            let scroll = app.scrollViews.containing(.any, identifier: page.hero).firstMatch
+            XCTAssertTrue(scroll.waitForExistence(timeout: 4))
+            XCTAssertEqual(initial.minY - scroll.frame.minY, 16, accuracy: 1)
+            XCTAssertEqual(mark.label, "设置")
+            checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 0)
+            app.swipeUp()
+            checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 1)
+            for _ in 0..<5 where mark.frame.width < 55 { app.swipeDown(velocity: .fast) }
+            checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 0)
+        }
+        tap(app, "tab.tasks")
+        let today = find(app, "list.today")
+        let before = settledFrame(today)
+        XCTAssertTrue(today.label.contains("今天"))
+        XCTAssertTrue(today.isHittable)
+        today.tap()
+        checkBrowseToolbar(app)
+        XCTAssertTrue(find(app, "task.header-task-0").isHittable)
+        tap(app, "back")
+        XCTAssertEqual(settledFrame(today).midY, before.midY, accuracy: 2)
+    }
 
     @MainActor func testRootHeaderLargeTypeDarkAndNarrow() {
         let app = boot(extraArguments: ["-TestHomeSync", "-TestHomeSyncIssue", "-TestRootScroll",

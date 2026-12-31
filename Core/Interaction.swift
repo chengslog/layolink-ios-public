@@ -468,6 +468,17 @@ enum RowAnchor: Hashable {
     case folder(Directory, String)
     case stock(String)
     case insert
+
+    // VoiceOver moves between model neighbors. A lazy stack does not supply
+    // geometry for the next row just outside its viewport. Only a visible
+    // section or an expanded project can contribute an unmounted neighbor.
+    func canReorderOffscreen(with other: RowAnchor, expandedProject: Bool) -> Bool {
+        switch (self, other) {
+        case (.task(_, let from), .task(_, let to)): return from == to || expandedProject
+        case (.heading, .heading): return true
+        default: return false
+        }
+    }
     var key: String {
         switch self {
         case .task(let id, _): return "todo:" + id
