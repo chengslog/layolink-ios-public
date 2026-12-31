@@ -761,14 +761,16 @@ final class ChaoXiUITests: XCTestCase {
                 stable = 0
             }
             previous = frame
-        } while ProcessInfo.processInfo.systemUptime < deadline
+        } while samples < 3 || ProcessInfo.processInfo.systemUptime < deadline
+        metrics52("SETTLE", CGFloat(samples), CGFloat(stable), previous.minX, previous.minY,
+                  previous.width, previous.height, CGFloat(ProcessInfo.processInfo.systemUptime - baseline))
         XCTFail("Geometry did not settle for \(control.identifier) at \(previous) in \(samples) samples, initial AX lookup \(baseline - started)s", file: file, line: line)
         return previous
     }
     @MainActor private func outside(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.19)).tap()
     }
-    @MainActor private func dismissCard(_ app: XCUIApplication) {
+    @MainActor private func dismissCard(_ app: XCUIApplication, belowNavigation: Bool = false) {
         let card = find(app, "task.card")
         // task.card wraps the whole inline card including any new-task header.
         // Wait for its frame to settle, then tap the empty backdrop above it
@@ -778,6 +780,11 @@ final class ChaoXiUITests: XCTestCase {
         let point = app.coordinate(withNormalizedOffset: .zero)
         let x = bounds.width * 0.42
         let y = frame.minY - bounds.minY - 18
+        if belowNavigation {
+            let barEnd = app.navigationBars.firstMatch.frame.maxY - bounds.minY
+            metrics52("CARD", barEnd, y, frame.minY, frame.height)
+            XCTAssertGreaterThan(y, barEnd)
+        }
         XCTAssertGreaterThan(y, 48)
         point.withOffset(CGVector(dx: x, dy: y)).tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
@@ -1740,20 +1747,59 @@ final class ChaoXiUITests: XCTestCase {
             let i = 4 * (min(height-1,max(0,Int(y))) * width + min(width-1,max(0,Int(x))))
             return (0..<3).map { Int(bytes[i+$0]) }
         }
-        // Exclude the glass rim and shadow. The official template is pure
-        // black or white, so this measures the rendered ink, not its canvas.
-        func markHeight(_ frame: CGRect, dark: Bool) -> CGFloat {
+        enum Ink { case brand(dark: Bool), title }
+        // The outer nodes of the brand can be narrower than one point. Crop
+        // before decoding and preserve each 2x/3x source pixel until the final
+        // conversion to points. No screenshot data is attached to these probes.
+        @MainActor static func nativeInk(_ kind: Ink, in frame: CGRect, app: XCUIApplication) -> CGRect {
+            let bounds = app.frame
+            guard let image = XCUIScreen.main.screenshot().image.cgImage, !bounds.isEmpty else { return .zero }
+            let sx = CGFloat(image.width) / bounds.width, sy = CGFloat(image.height) / bounds.height
+            let crop = CGRect(x: (frame.minX - bounds.minX) * sx, y: (frame.minY - bounds.minY) * sy,
+                              width: frame.width * sx, height: frame.height * sy).integral
+            guard let part = image.cropping(to: crop), part.width >= 5 else { return .zero }
+            let w = part.width, h = part.height
+            var data = [UInt8](repeating: 0, count: w * h * 4)
+            data.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                        bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.interpolationQuality = .none
+                context.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
             let radius = frame.width * 0.4
-            let rows = (Int(frame.minY)..<Int(frame.maxY)).filter { y in
-                (Int(frame.minX)..<Int(frame.maxX)).contains { x in
-                    let dx = CGFloat(x) + 0.5 - frame.midX, dy = CGFloat(y) + 0.5 - frame.midY
-                    guard dx*dx + dy*dy <= radius*radius else { return false }
-                    let pixel = rgb(CGFloat(x), CGFloat(y))
-                    return dark ? pixel.allSatisfy { $0 > 135 } : pixel.allSatisfy { $0 < 120 }
+            var left = w, right = -1, top = h, bottom = -1
+            for y in 0..<h {
+                let dy = (crop.minY + CGFloat(y) + 0.5) / sy + bounds.minY - frame.midY
+                let marginL = 4 * (y*w + 1), marginR = 4 * (y*w + w - 2)
+                for x in 0..<w {
+                    let index = 4 * (y*w + x)
+                    switch kind {
+                    case .brand(let dark):
+                        // Discard the glass rim. Count high-contrast core and
+                        // antialiased black/white ink at the ends of the mark.
+                        let dx = (crop.minX + CGFloat(x) + 0.5) / sx + bounds.minX - frame.midX
+                        guard dx*dx + dy*dy <= radius*radius else { continue }
+                        guard (0..<3).allSatisfy({ dark ? data[index+$0] > 105 : data[index+$0] < 150 }) else { continue }
+                    case .title:
+                        // Compare each scan line with both empty margins. This
+                        // includes colored symbols as well as the title text.
+                        guard (0..<3).contains(where: { channel in
+                            let ink = Int(data[index+channel])
+                            return abs(ink - Int(data[marginL+channel])) > 55 &&
+                                abs(ink - Int(data[marginR+channel])) > 55
+                        }) else { continue }
+                    }
+                    left = min(left, x)
+                    right = max(right, x)
+                    top = min(top, y)
+                    bottom = max(bottom, y)
                 }
             }
-            guard let first = rows.first, let last = rows.last else { return 0 }
-            return CGFloat(last - first + 1)
+            guard left <= right && top <= bottom else { return .zero }
+            return CGRect(x: bounds.minX + (crop.minX + CGFloat(left)) / sx,
+                          y: bounds.minY + (crop.minY + CGFloat(top)) / sy,
+                          width: CGFloat(right - left + 1) / sx, height: CGFloat(bottom - top + 1) / sy)
         }
         func rim(_ frame:CGRect, radii: ClosedRange<Int> = 18...29) -> (Int,Int) {
             var best = 0, peak = 0
@@ -2331,6 +2377,13 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertLessThan(bar.frame.maxX - rect.midX, 64)
         // The folder text is preceded by a 15–18 pt icon and a 5 pt gap.
         XCTAssertEqual(title.frame.midX, bar.frame.midX + (folder ? 11 : 0), accuracy: 3)
+        if !folder {
+            let box = title.frame.insetBy(dx: -14, dy: -3).intersection(bar.frame)
+            let pair = Pixels.nativeInk(.title, in: box, app: app)
+            metrics52("CENTER", bar.frame.midX, pair.minX, pair.midX, pair.maxX, pair.height)
+            XCTAssertGreaterThan(pair.width, 32)
+            XCTAssertEqual(pair.midX, bar.frame.midX, accuracy: 3)
+        }
         XCTAssertLessThan(title.frame.maxX, rect.minX)
         XCTAssertGreaterThan(title.frame.minX, back.frame.maxX)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "selection.start").count, 0)
@@ -2368,8 +2421,9 @@ final class ChaoXiUITests: XCTestCase {
             return
         }
         let id = String(first.identifier.dropFirst("task.".count))
-        let row = find(app, "task." + id)
-        let check = find(app, "check." + id)
+        let row = app.buttons["task." + id]
+        let check = app.buttons["check." + id]
+        XCTAssertTrue(row.exists && check.exists)
         let completed = check.value as? String
         XCTAssertEqual(completed, route == "list.logbook" ? "已完成" : "未完成")
         let y = settledFrame(row).midY
@@ -3057,8 +3111,10 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "selection.all")
         XCTAssertEqual(find(app, "selection.count").label, "已选 120")
         app.swipeUp()
+        // Keep the outside-save point between the navigation bar and the
+        // expanded card, even if the first visible row is partially clipped.
         let checked = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'selection.row.inbox-'"))
-            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY > 170 && $0.frame.midY < 380 }
+            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY > 280 && $0.frame.midY < 380 }
         guard let checked else { XCTFail("No visible selection after scroll"); return }
         XCTAssertTrue(checked.isSelected)
         XCTAssertNotEqual(checked.identifier, "selection.row.inbox-0")
@@ -3071,7 +3127,7 @@ final class ChaoXiUITests: XCTestCase {
         let title = find(app, "task.title")
         title.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         title.typeText("Edited")
-        dismissCard(app)
+        dismissCard(app, belowNavigation: true)
         let restored = find(app, target)
         XCTAssertTrue(restored.label.contains("Edited"))
         XCTAssertEqual(settledFrame(restored).midY, before.midY, accuracy: 2)
@@ -3282,8 +3338,11 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(frame.midY, heading.frame.midY, accuracy: 1)
         XCTAssertTrue(mark.isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "settings").count, 1)
-        let ink = Pixels(app).markHeight(frame, dark: dark)
+        let painted = Pixels.nativeInk(.brand(dark: dark), in: frame, app: app)
+        let ink = painted.height
+        metrics52("INK", progress, painted.width, ink, 32 - 10 * progress, painted.midX, painted.midY)
         XCTAssertEqual(ink, 32 - 10 * progress, accuracy: 2)
+        XCTAssertEqual(painted.width, (32 - 10 * progress) * 598.77 / 672.34, accuracy: 2)
         let sync = find(app, "home.sync")
         XCTAssertTrue(sync.label.contains("连接异常"))
         XCTAssertEqual(app.buttons.matching(identifier: "home.sync").count, 1)

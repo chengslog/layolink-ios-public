@@ -75,6 +75,16 @@
     "timing": [
       "testTaskPageTiming52"
     ],
+    "title-and-history": [
+      "testTaskMenusAndEditing",
+      "testTaskPageRoundTrips",
+      "testFilterAndPureSelection260",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testSwipeAndOrder",
+      "testSelectionLogbook",
+      "testEveningAndLogbook",
+      "testLongTaskListInteraction52"
+    ],
     "reorder-and-status": [
       "testDirectoryOrder",
       "testTaskOrder",

@@ -692,6 +692,16 @@ struct Mark: View {
         self.size = size
         self.color = color
     }
+    // A point-size symbol can extend beyond its square, especially "tray".
+    // In the navigation title the square participates in centering the pair.
+    @ViewBuilder var fitted: some View {
+        if let symbol = Self.symbols[name] {
+            Image(systemName: symbol).resizable().scaledToFit().fontWeight(.light)
+                .foregroundStyle(color).frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            self
+        }
+    }
     var body: some View {
         Group {
             if let symbol = Self.symbols[name] {

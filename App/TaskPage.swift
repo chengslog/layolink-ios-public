@@ -501,13 +501,10 @@ struct TaskPage: View {
             }
         } else {
             HStack(spacing: 5) {
-                if let icon = layoutIcon { Mark(icon, 16, selectedToday ? .solar : .action) }
+                if let icon = layoutIcon { Mark(icon, 16, selectedToday ? .solar : .action).fitted }
                 Text(title).cx(17, .semibold, capped: true).foregroundStyle(Color.ink)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
-            // The frame and the accessibility label cover the full icon/title
-            // pair, including for the three-character inbox title.
-            .frame(minWidth: 96, alignment: .center)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
             .accessibilityAddTraits(.isHeader)
@@ -912,9 +909,9 @@ struct TaskPage: View {
         folder.fold(group.id)
         app.update { w in try w.saveGroup(kind, folder) }
     }
-    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool,
-                      picking: Bool, movable: Bool, actions: TaskPageActions) -> some View {
-        TaskPageLine(
+    @ViewBuilder private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool,
+                                   picking: Bool, movable: Bool, actions: TaskPageActions) -> some View {
+        let content = TaskPageLine(
             row: row, scope: scope, selecting: picking, project: project,
             context: book.rowContext(row, scope: scope, day: app.day),
             planLabel: bucket.period?.rowLabel(for: row),
@@ -924,7 +921,15 @@ struct TaskPage: View {
             if showDivider {
                 Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
             }
-        }.lifted(.task(row.id, bucket.id), row.title, enabled: movable && !row.done)
+        }
+        // History sections never accept reorder gestures. Omit their drag
+        // subscriptions and motion/geometry modifiers entirely. Test the
+        // permanent section capability, never transient selection or focus.
+        if bucket.canMove {
+            content.lifted(.task(row.id, bucket.id), row.title, enabled: movable && !row.done)
+        } else {
+            content
+        }
     }
     // Commit immediately. Only the positions stay frozen while a sequence of taps is in progress.
     private func complete(_ row: TodoItem) {

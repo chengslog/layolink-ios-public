@@ -77,6 +77,16 @@
       "timing": [
         "testTaskPageTiming52"
       ],
+      "title-and-history": [
+        "testTaskMenusAndEditing",
+        "testTaskPageRoundTrips",
+        "testFilterAndPureSelection260",
+        "testCenteredEmptyListAndReturnFromLeft",
+        "testSwipeAndOrder",
+        "testSelectionLogbook",
+        "testEveningAndLogbook",
+        "testLongTaskListInteraction52"
+      ],
       "reorder-and-status": [
         "testDirectoryOrder",
         "testTaskOrder",
@@ -119,101 +129,64 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "3ef5e748f3df75d82c8d809653a87bac3b1e5152c06e5433136ee06d61f17181",
-  "created": 1798729599,
-  "nonce": "47513146b34c4f98805ce567de05b37e",
+  "inputs": "ce7aa54602a6cc13dd977aded118871c532fa8de637104363adc9e85cd6ac7b1",
+  "created": 1798735774,
+  "nonce": "dc2fbf115e0c452ebd799c05555d8927",
   "checks": {
     "testCenteredEmptyListAndReturnFromLeft": [
       "failed/testCenteredEmptyListAndReturnFromLeft.failed",
-      "touch/batch-filter"
-    ],
-    "testFundsAndSettings": [
-      "failed/testFundsAndSettings.failed"
-    ],
-    "testInvestmentRootHeaderMotion": [
-      "failed/testInvestmentRootHeaderMotion.failed"
+      "expanded/title-and-history"
     ],
     "testLongTaskListInteraction52": [
       "failed/testLongTaskListInteraction52.failed",
-      "expanded/reorder-and-status",
-      "touch/long-lists"
-    ],
-    "testRootHeaderLargeTypeDarkAndNarrow": [
-      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed"
-    ],
-    "testRootHeaderShortContentAndHealthyStatus": [
-      "failed/testRootHeaderShortContentAndHealthyStatus.failed"
+      "expanded/title-and-history"
     ],
     "testSelectionInbox": [
       "failed/testSelectionInbox.failed",
       "touch/swipe-selection"
     ],
-    "testStableNavigation49": [
-      "failed/testStableNavigation49.failed"
-    ],
-    "testTaskDirectoryCompactType": [
-      "failed/testTaskDirectoryCompactType.failed"
-    ],
-    "testTaskDirectoryRows": [
-      "failed/testTaskDirectoryRows.failed"
-    ],
     "testTasksRootHeaderMotion": [
-      "failed/testTasksRootHeaderMotion.failed"
-    ],
-    "testTodayHeadingAndTabTrack260": [
-      "failed/testTodayHeadingAndTabTrack260.failed"
+      "failed/testTasksRootHeaderMotion.failed",
+      "touch/root-header"
     ],
     "testTodayRootHeaderMotion": [
-      "failed/testTodayRootHeaderMotion.failed"
+      "failed/testTodayRootHeaderMotion.failed",
+      "touch/root-header"
     ],
     "testCompactPhoneHeaderAndTasks52": [
       "failed/testCompactPhoneHeaderAndTasks52.failed"
     ],
-    "testDirectoryOrder": [
-      "expanded/reorder-and-status"
+    "testSelectionProject": [
+      "failed/testSelectionProject.failed",
+      "touch/swipe-selection"
     ],
-    "testTaskOrder": [
-      "expanded/reorder-and-status",
-      "touch/edit-drag"
+    "testTaskMenusAndEditing": [
+      "expanded/title-and-history"
+    ],
+    "testTaskPageRoundTrips": [
+      "expanded/title-and-history"
+    ],
+    "testFilterAndPureSelection260": [
+      "expanded/title-and-history"
     ],
     "testSwipeAndOrder": [
-      "expanded/reorder-and-status",
-      "touch/batch-filter"
+      "expanded/title-and-history"
     ],
-    "testLongProjectInteraction52": [
-      "expanded/reorder-and-status",
-      "touch/long-lists"
-    ],
-    "testHomeSyncStatusAndReturnToEachTab": [
-      "expanded/reorder-and-status"
+    "testSelectionLogbook": [
+      "expanded/title-and-history",
+      "touch/swipe-selection"
     ],
     "testEveningAndLogbook": [
-      "expanded/reorder-and-status"
+      "expanded/title-and-history"
     ],
-    "testTaskPageTiming52": [
-      "touch/timing"
+    "testInvestmentRootHeaderMotion": [
+      "touch/root-header"
     ],
-    "testArchiveNavigation49": [
-      "touch/long-lists",
-      "touch/edit-drag"
+    "testRootHeaderLargeTypeDarkAndNarrow": [
+      "touch/root-header"
     ],
-    "testChecklistLiftAndOutsideSave": [
-      "touch/edit-drag"
-    ],
-    "testPlanDatesAndDrop": [
-      "touch/edit-drag"
-    ],
-    "testDismissCardToOriginalRow": [
-      "touch/edit-drag"
-    ],
-    "testInlineSwitchAndInbox": [
-      "touch/edit-drag"
-    ],
-    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
-      "touch/edit-drag"
-    ],
-    "testDPickerDragDoesNotReorder": [
-      "touch/edit-drag"
+    "testRootHeaderShortContentAndHealthyStatus": [
+      "touch/root-header"
     ],
     "testSelectionToday": [
       "touch/swipe-selection"
@@ -227,12 +200,6 @@
     "testSelectionSomeday": [
       "touch/swipe-selection"
     ],
-    "testSelectionLogbook": [
-      "touch/swipe-selection"
-    ],
-    "testSelectionProject": [
-      "touch/swipe-selection"
-    ],
     "testSelectionArea": [
       "touch/swipe-selection"
     ],
@@ -242,73 +209,40 @@
     "testSelectionTodayPreview": [
       "touch/swipe-selection"
     ],
-    "testLongDraftAnchor52": [
-      "touch/draft-anchor"
-    ],
-    "testFilterAndPureSelection260": [
-      "touch/batch-filter"
-    ],
-    "testTaskMenusAndEditing": [
-      "touch/batch-filter"
-    ],
-    "testTaskPageRoundTrips": [
-      "touch/batch-filter"
-    ],
-    "testDBatchRequiresExplicitTarget": [
-      "touch/batch-filter"
-    ],
-    "testDirectorySwipeAndProtection": [
-      "touch/batch-filter"
-    ],
-    "testDProjectCardPreservesHeaderAndNote": [
-      "touch/batch-filter"
+    "testTaskPageTiming52": [
+      "touch/timing"
     ]
   },
   "history": {
     "testCenteredEmptyListAndReturnFromLeft.failed": [
-      "serial-boot-isolation"
+      "serial-boot-isolation",
+      "row-snapshots-and-safe-insets"
     ],
     "testCompactPhoneHeaderAndTasks52.failed": [
-      "serial-boot-isolation"
-    ],
-    "testFundsAndSettings.failed": [
-      "serial-boot-isolation"
-    ],
-    "testInvestmentRootHeaderMotion.failed": [
-      "serial-boot-isolation"
+      "serial-boot-isolation",
+      "row-snapshots-and-safe-insets"
     ],
     "testLongTaskListInteraction52.failed": [
-      "serial-boot-isolation"
-    ],
-    "testRootHeaderLargeTypeDarkAndNarrow.failed": [
-      "serial-boot-isolation"
-    ],
-    "testRootHeaderShortContentAndHealthyStatus.failed": [
-      "serial-boot-isolation"
+      "serial-boot-isolation",
+      "row-snapshots-and-safe-insets"
     ],
     "testSelectionInbox.failed": [
-      "serial-boot-isolation"
+      "serial-boot-isolation",
+      "row-snapshots-and-safe-insets"
     ],
-    "testStableNavigation49.failed": [
-      "serial-boot-isolation"
-    ],
-    "testTaskDirectoryCompactType.failed": [
-      "serial-boot-isolation"
-    ],
-    "testTaskDirectoryRows.failed": [
-      "serial-boot-isolation"
+    "testSelectionProject.failed": [
+      "row-snapshots-and-safe-insets"
     ],
     "testTasksRootHeaderMotion.failed": [
-      "serial-boot-isolation"
-    ],
-    "testTodayHeadingAndTabTrack260.failed": [
-      "serial-boot-isolation"
+      "serial-boot-isolation",
+      "row-snapshots-and-safe-insets"
     ],
     "testTodayRootHeaderMotion.failed": [
-      "serial-boot-isolation"
+      "serial-boot-isolation",
+      "row-snapshots-and-safe-insets"
     ]
   },
-  "hypothesis": "row-snapshots-and-safe-insets",
+  "hypothesis": "native-ink-and-reference-bounds",
   "compareRelease": true,
-  "key": "bac22ec99a8d0efc9237e5602e5ffc41cf0ed55c0fa1244dd5ab96b4decc1174"
+  "key": "13aab6355313bb54bdccdbdeeccd570caffda444f04ae66df8fc10ab82ee9b97"
 }

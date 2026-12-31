@@ -171,12 +171,12 @@ class Cases:
         elif re.fullmatch(r"\*\* TEST (?:EXECUTE )?FAILED \*\*", line):
             self.failed = True
         elif re.fullmatch(r"ROOT HEADER progress=[\d.]+ title=" + self.frame + " button=" + self.frame +
-                          " ink=" + self.frame + " sync=" + self.frame, line):
+                          r" ink=[\d.]+ sync=" + self.frame, line):
             print(line, flush=True)
             self.context.append(line)
         elif re.fullmatch(r"ROOT SAFE bar=" + self.frame + " button=" + self.frame, line):
             print(line, flush=True)
-        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO)(?: -?\d{1,6}){1,20}", line):
+        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|SETTLE)(?: -?\d{1,6}){1,20}", line):
             print(line, flush=True)
             self.context.append(line)
         elif re.fullmatch(r"CONTROL [a-zA-Z0-9_.:-]{1,65} " + self.frame, line):
