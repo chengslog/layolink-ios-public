@@ -135,26 +135,70 @@ final class AppStore {
     @ObservationIgnored var linkWake: (() -> Void)?
     // Navigation and interactive back gestures repeatedly evaluate page bodies.
     // Invalidate on every workspace replacement, including undo, sync and profile changes.
-    @ObservationIgnored private var taskParents: Set<String>?
-    @ObservationIgnored private var taskCompletion: [String: Bool]?
+    private struct PageKey: Hashable {
+        let scope: TaskScope
+        let filter: String?
+        let insertion: Insertion?
 
-    func isCompleted(_ row: TodoItem) -> Bool {
-        _ = workspace
-        if taskCompletion == nil {
-            taskCompletion = Dictionary(workspace.allTasks.lazy.map { ($0.id, $0.done) }, uniquingKeysWith: { first, _ in first })
+        // A draft contributes a slot, never its title, notes or check items.
+        // Include everything that determines the slot's identity, date or section.
+        struct Insertion: Hashable {
+            let id: String
+            let before: String?
+            let heading: String?
+            let stage: String?
+            let start: Int64?
+            let deadline: Int64?
+
+            init?(_ draft: TaskDraft?) {
+                guard let draft, !draft.existing else { return nil }
+                id = draft.id
+                before = draft.beforeID
+                heading = draft.item.headingId
+                stage = draft.item.goalStageId
+                start = draft.item.startDate
+                deadline = draft.item.deadline
+            }
         }
-        return taskCompletion?[row.id] ?? row.done
     }
+    private struct RowIndex {
+        var parents = Set<String>()
+        var done: [String: Bool] = [:]
+
+        init(_ rows: [TodoItem]) {
+            done.reserveCapacity(rows.count)
+            for row in rows {
+                if done[row.id] == nil { done[row.id] = row.done }
+                if let parent = row.parentId, row.status != "canceled" { parents.insert(parent) }
+            }
+        }
+    }
+    @ObservationIgnored private var source: Workspace.TaskSource?
+    @ObservationIgnored private var rowIndex: RowIndex?
     @ObservationIgnored private var counts: [TaskScope: (done: Int, total: Int)]?
     @ObservationIgnored private var aliases: [String: String]?
-    @ObservationIgnored private var pageGroups: [TaskScope:[TaskBucket]] = [:]
+    @ObservationIgnored private var pageGroups: [(PageKey, [TaskBucket])] = []
+    @ObservationIgnored private var liftCache: (PageKey, Bool, [RowAnchor], PlanLift?)?
 
+    private func taskSource() -> Workspace.TaskSource {
+        if let source { return source }
+        let result = Workspace.TaskSource(workspace)
+        source = result
+        return result
+    }
+    private func indexedRows() -> RowIndex {
+        // Observe replacements even on a hit, without copying Workspace per row.
+        access(keyPath: \.workspace)
+        if let rowIndex { return rowIndex }
+        let result = RowIndex(taskSource().rows)
+        rowIndex = result
+        return result
+    }
+    func isCompleted(_ row: TodoItem) -> Bool {
+        indexedRows().done[row.id] ?? row.done
+    }
     func hasSubitems(_ id: String) -> Bool {
-        _ = workspace
-        if taskParents == nil {
-            taskParents = Set(workspace.allTasks.compactMap { $0.status == "canceled" ? nil : $0.parentId })
-        }
-        return taskParents?.contains(id) == true
+        indexedRows().parents.contains(id)
     }
     func directoryLabel(_ kind: Directory, _ item: GroupItem) -> String {
         guard kind == .tags else { return item.name }
@@ -163,29 +207,50 @@ final class AppStore {
         return aliases?[item.id] ?? item.name
     }
     func taskProgress(_ scope: TaskScope) -> (done: Int, total: Int, ratio: Double) {
-        let book = workspace, date = day
-        if counts == nil { counts = book.taskProgressIndex(on: date) }
+        access(keyPath: \.workspace)
+        let date = day
+        if counts == nil { counts = workspace.taskProgressIndex(on: date, source: taskSource()) }
         let value = counts?[scope] ?? (done: 0, total: 0)
         return (value.done, value.total, Double(value.done) / Double(max(1, value.total)))
     }
     func pageBuckets(_ scope: TaskScope, filter: String?, adding: TaskDraft?) -> [TaskBucket] {
-        let book = workspace, date = day
-        guard filter == nil, adding == nil else {
-            return book.buckets(scope,day:date,filter:filter,adding:adding)
-        }
-        if let result = pageGroups[scope] { return result }
-        let result = book.buckets(scope,day:date)
-        if pageGroups.count >= 6 { pageGroups.removeAll() }
-        pageGroups[scope] = result
+        access(keyPath: \.workspace)
+        let date = day
+        let key = PageKey(scope: scope, filter: filter, insertion: PageKey.Insertion(adding))
+        if let hit = pageGroups.last(where: { $0.0 == key }) { return hit.1 }
+        let result = workspace.buckets(scope, day: date, filter: filter, adding: adding, source: taskSource())
+        if pageGroups.count >= 6 { pageGroups.removeFirst() }
+        pageGroups.append((key, result))
         return result
+    }
+    func todayPreview() -> [TaskBucket] {
+        Workspace.todayPreview(from: pageBuckets(.list(.today), filter: nil, adding: nil))
+    }
+    func taskTargets(_ scope: TaskScope, filter: String?, preview: Bool) -> (rows: [RowAnchor], plan: PlanLift?) {
+        access(keyPath: \.workspace)
+        access(keyPath: \.day)
+        let key = PageKey(scope: scope, filter: preview ? nil : filter, insertion: nil)
+        if let hit = liftCache, hit.0 == key, hit.1 == preview { return (hit.2, hit.3) }
+        let sections = preview ? todayPreview() : pageBuckets(scope, filter: filter, adding: nil)
+        let plan = scope == .list(.upcoming) ? PlanLift(sections) : nil
+        let rows = plan?.anchors ?? sections.flatMap { group -> [RowAnchor] in
+            guard group.canMove else { return [] }
+            var result: [RowAnchor] = []
+            if case .directory(.projects, _) = scope { result.append(.heading(group.id)) }
+            for row in group.rows where !row.done { result.append(.task(row.id, group.id)) }
+            return result
+        }
+        liftCache = (key, preview, rows, plan)
+        return (rows, plan)
     }
     private(set) var workspace: Workspace {
         didSet {
-            taskParents = nil
-            taskCompletion = nil
+            source = nil
+            rowIndex = nil
             counts = nil
             aliases = nil
             pageGroups.removeAll()
+            liftCache = nil
             let changedProfile = workspace.sample.source != oldValue.sample.source
                 || workspace.local.pairedID != oldValue.local.pairedID
             if changedProfile {
@@ -204,7 +269,7 @@ final class AppStore {
     }
     private(set) var day = DayBoundary(Date()) {
         didSet {
-            if day != oldValue { counts = nil; pageGroups.removeAll() }
+            if day != oldValue { counts = nil; pageGroups.removeAll(); liftCache = nil }
         }
     }
     var tab: AppTab = .today {
@@ -218,6 +283,13 @@ final class AppStore {
     var path: [Screen] = [] {
         didSet {
             if oldValue != path {
+                #if DEBUG && targetEnvironment(simulator)
+                    if case .tasks(let scope) = path.last {
+                        TaskTimingProbe.active?.begin(scope: scope)
+                    } else if case .tasks = oldValue.last {
+                        TaskTimingProbe.active?.begin("back")
+                    }
+                #endif
                 // The native back button, edge swipe and history menu can all pop
                 // the reader via the path binding without calling back().
                 if path.count < oldValue.count, case .record = oldValue.last { activeRecord = nil }
@@ -428,6 +500,10 @@ final class AppStore {
             try self.init(sample: syncFixture ? .empty(at: now) : sample, archive: archive, now: now)
             if test { testClock = now }
             if test && archive.file.lastPathComponent.hasPrefix("ui-") {
+                if args.contains("-TaskRows52") && workspace.sample.source == "preview-only" {
+                    workspace.prepareTaskRows(on: day)
+                    if args.contains("-TaskTiming52") { TaskTimingProbe.start() }
+                }
                 if let n = args.firstIndex(of:"-Scene49"), args.indices.contains(n+1) {
                     if ["today", "tasks", "journal"].contains(args[n+1]) {
                         workspace.prepareLayoutSample(on: day)
@@ -534,6 +610,22 @@ final class AppStore {
                 workspace.local.link = LinkState(
                     address: "https://example.invalid", enabled: true, device: "iPhone", epoch: "fixture",
                     cursor: "one", rev: 1, next: 2, view: Data(), success: now, dirty: false, verified: 1)
+                linkIssue = args.contains("-TestHomeSyncIssue")
+                if args.contains("-TestRootScroll") {
+                    // Exercise each real scroll view, including on tall phones.
+                    let evening = day.eveningStart
+                    workspace.local.tasks = (0..<12).map {
+                        TodoItem(id: "header-task-\($0)", title: "晚间安排 \($0)", status: "todo",
+                                 startDate: evening, order: $0)
+                    }
+                    workspace.local.projects = (0..<12).map {
+                        GroupItem(id: "header-project-\($0)", name: "项目 \($0)", order: $0)
+                    }
+                    workspace.local.companies = (0..<12).map {
+                        Company(id: "header-stock-\($0)", name: "公司 \($0)", code: String(format: "6001%02d", $0),
+                                market: "A", currency: "CNY", status: "holding")
+                    }
+                }
                 linkProgress = LinkProgress(rev: 1, devices: [
                     .init(id: "iPhone", role: "editor", presence: "online", verified: 1),
                     .init(id: "家庭", role: "writer", presence: "online", verified: 1),

@@ -321,6 +321,7 @@ struct RootView: View {
         ZStack(alignment: .topLeading) {
             NavigationStack(path: $model.path) {
                 home(app.tab)
+                    .environment(\.cxPageMargin, PageSpacing.homeMargin(width: width))
                     .environment(\.cxScrollTail, homeTail)
                     .padding(.bottom, homeLayout.reserved)
                     .accessibilityElement(children: app.path.isEmpty ? .contain : .ignore)

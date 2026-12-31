@@ -277,6 +277,11 @@ struct Workspace {
 
     var allTasks: [TodoItem] {
         let originals = sample.things.tasks
+        if local.completions.isEmpty {
+            if local.tasks.isEmpty { return originals }
+            if originals.isEmpty { return local.tasks }
+            return local.tasks + originals
+        }
         return (local.tasks + originals).map { item in
             guard let stamp = local.completions[item.id] else { return item }
             var row = item
@@ -409,19 +414,30 @@ struct Workspace {
         return rows.sorted { arrival($0) > arrival($1) }
     }
 
+    // A snapshot of one workspace revision. Dates and filters are applied by callers.
+    struct TaskSource {
+        let rows: [TodoItem]
+        let projects: [String: GroupItem]
+
+        init(_ book: Workspace) {
+            rows = book.allTasks
+            let items = book.sample.things.projects + book.local.projects
+            projects = Dictionary(items.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
     // Directory badges need membership only. Do not sort the full logbook and every
     // folder each time the navigation stack reveals the directory.
-    func taskProgressIndex(on day: DayBoundary) -> [TaskScope: (done: Int, total: Int)] {
-        let projects = sample.things.projects + local.projects
-        let byID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    func taskProgressIndex(on day: DayBoundary, source: TaskSource? = nil) -> [TaskScope: (done: Int, total: Int)] {
+        let source = source ?? TaskSource(self)
         let lists = TaskList.allCases.filter { $0 != .logbook }
         var counts: [TaskScope: (done: Int, total: Int)] = [:]
         func count(_ scope: TaskScope, done: Bool) {
             counts[scope, default: (0, 0)].total += 1
             if done { counts[scope, default: (0, 0)].done += 1 }
         }
-        for row in allTasks where row.parentId == nil && (row.done || row.status == "todo") {
-            let project = row.projectId.flatMap { byID[$0] }
+        for row in source.rows where row.parentId == nil && (row.done || row.status == "todo") {
+            let project = row.projectId.flatMap { source.projects[$0] }
             if row.done {
                 // Logbook rows are visible entries. Only Today and folders report a done fraction.
                 count(.list(.logbook), done: false)
@@ -442,10 +458,12 @@ struct Workspace {
     }
 
     func tasks(_ scope: TaskScope, on day: DayBoundary) -> [TodoItem] {
-        let projects = sample.things.projects + local.projects
-        let byID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
-        let result = allTasks.filter { item in
-            includes(item, project: byID[item.projectId ?? ""], in: scope, on: day)
+        tasks(scope, on: day, source: TaskSource(self))
+    }
+
+    func tasks(_ scope: TaskScope, on day: DayBoundary, source: TaskSource) -> [TodoItem] {
+        let result = source.rows.filter { item in
+            includes(item, project: source.projects[item.projectId ?? ""], in: scope, on: day)
         }
         if scope == .list(.logbook) {
             return result.sorted { ($0.completedDate ?? 0) > ($1.completedDate ?? 0) }

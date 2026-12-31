@@ -357,28 +357,19 @@ extension AppStore {
         case .folder(let kind, let id): return workspace.group(kind, id: id)?.name ?? kind.rawValue
         case .task(let id, _): return workspace.task(id)?.title ?? "待办"
         case .heading(let key):
-            return workspace.buckets(dragScope, day: day).first { $0.id == key }?.title ?? "分组"
+            return pageBuckets(dragScope, filter: taskFilter, adding: nil).first { $0.id == key }?.title ?? "分组"
         case .insert: return "新建待办"
         }
     }
     private var dragScope: TaskScope { activeScope ?? .list(.today) }
     private var planLift: PlanLift? {
         guard activeScope == .list(.upcoming) else { return nil }
-        return PlanLift(workspace.buckets(dragScope, day: day, filter: taskFilter))
+        return taskTargets(dragScope, filter: taskFilter, preview: false).plan
     }
     var liftRows: [RowAnchor] {
         guard !activePanel else { return [] }
-        if let plan = planLift { return plan.anchors }
         if activeScope != nil || (isRoot && tab == .today) {
-            let sections = isRoot ? workspace.todayPreview(on: day)
-                : workspace.buckets(dragScope, day: day, filter: taskFilter)
-            return sections.flatMap { group -> [RowAnchor] in
-                var result: [RowAnchor] = []
-                guard group.canMove else { return result }
-                if case .directory(.projects, _) = dragScope { result.append(.heading(group.id)) }
-                result += group.rows.filter { !$0.done }.map { .task($0.id, group.id) }
-                return result
-            }
+            return taskTargets(dragScope, filter: taskFilter, preview: isRoot).rows
         }
         if tab == .journal && isRoot { return workspace.companies(holding).map { .stock($0.id) } }
         if tab == .tasks || path.last == .catalog {

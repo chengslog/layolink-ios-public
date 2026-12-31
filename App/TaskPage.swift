@@ -30,10 +30,13 @@ struct TaskCardAnchors: PreferenceKey {
 }
 extension View {
     func taskAnchor(_ region: TaskCardAnchors.Region, when enabled: Bool = true) -> some View {
-        // The row container contributes its own origins without discarding
-        // the entry, selected row and section anchors from its children.
-        transformAnchorPreference(key: TaskCardAnchors.self, value: .bounds) { values, bounds in
-            if enabled { values[region] = bounds }
+        // Keep content identity intact when editing starts. Only the selected
+        // row and section need geometry, and their anchors merge with the list.
+        background {
+            if enabled {
+                Color.clear.anchorPreference(key: TaskCardAnchors.self, value: .bounds) { [region: $0] }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
     }
     func taskSlot(_ id: String, selected: String?, expansion: TaskExpansion?) -> some View {
@@ -45,10 +48,10 @@ extension View {
 
     // Measure both origins so the live displacement never feeds back into
     // the next placement calculation, including during keyboard transitions.
-    func taskRows(_ expansion: TaskExpansion?) -> some View {
-        taskAnchor(.shifted)
+    func taskRows(_ expansion: TaskExpansion?, editing: Bool) -> some View {
+        taskAnchor(.shifted, when: editing)
             .offset(y: -(expansion?.lift ?? 0))
-            .taskAnchor(.resting)
+            .taskAnchor(.resting, when: editing)
             .padding(.horizontal, 32).clipped().padding(.horizontal, -32)
     }
 
@@ -58,6 +61,17 @@ extension View {
             || (includeDone && group.doneRows.contains { $0.id == editingID })
         )
         return taskAnchor(.section, when: selected).opacity(selected && clipped ? 0 : 1)
+    }
+}
+
+// Keep small sections together for card transitions. Large sections only
+// install row views, window gesture sensors and drag frames near the viewport.
+struct TaskRowStack<Content: View>: View {
+    let lazy: Bool
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if lazy { LazyVStack(spacing: 0, content: content) }
+        else { VStack(spacing: 0, content: content) }
     }
 }
 
@@ -278,7 +292,7 @@ struct TaskPage: View {
                 exposed = []
                 completedOverrides = []
                 revealedTask = nil
-                app.selection = app.selection.filter { book.task($0) != nil }
+                if !app.selection.isEmpty { app.selection.formIntersection(book.allTasks.lazy.map(\.id)) }
             }
         }
         .animation(.easeOut(duration: 0.17), value: panel)
@@ -312,14 +326,6 @@ struct TaskPage: View {
                     }.cxID("selection.done")
                 }
             } else if !editing && panel == nil && app.folderReveal == nil && !app.showMenu {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("多选") {
-                        app.selection = []
-                        app.isSelecting = true
-                    }
-                    .disabled(selectableIDs.isEmpty)
-                    .cxID("selection.start")
-                }
                 if let kind, folder != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { panel = .project } label: {
@@ -336,18 +342,11 @@ struct TaskPage: View {
         }
     }
 
-    // Logbook sections can span years. Their rows cannot be reordered, so measuring
-    // only visible dates is safe. Keep editable drop targets in the eager stack.
-    @ViewBuilder private func sections<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        if scope == .list(.logbook) {
-            LazyVStack(spacing: 0, content: content)
-        } else {
-            VStack(spacing: 0, content: content)
-        }
-    }
-
     private func listBody(_ reader: ScrollViewProxy, height: CGFloat) -> some View {
         let groups = closingGroups ?? completing ?? buckets
+        let editingID = active ? app.taskDraft?.id : nil
+        let expanded = visibleExpansion
+        let deferGroups = scope == .list(.logbook) || groups.count > 8
         let entryHeight = TaskCardLayout.entryHeight(body: bodyHeight, available: height - bottom)
         // Keep real stages and the plan timeline available as drop targets.
         let hasStages = isProject && groups.contains { $0.id != "none" || $0.doneCount > 0 }
@@ -360,12 +359,12 @@ struct TaskPage: View {
         return ResultScroll(empty: empty, tail: max(18, adding == nil ? 0 : bottom)) {
             VStack(alignment: .leading, spacing: 0) {
                 if folder != nil {
-                    VStack(alignment: .leading, spacing: 0) { folderControls }
-                        .disabled(pick).taskAnchor(.context)
+                    VStack(alignment: .leading, spacing: 0) { folderControls(groups) }
+                        .disabled(pick).taskAnchor(.context, when: editingID != nil)
                 } else if filter != nil {
                     activeFilterBar.disabled(pick)
                 }
-                sections {
+                TaskRowStack(lazy: deferGroups) {
                     // A notification can open a task outside the current Today filter.
                     if editing, let draft = app.taskDraft, draft.existing,
                        !groups.contains(where: { group in
@@ -373,26 +372,36 @@ struct TaskPage: View {
                                || (showsCompleted(for: group) && group.doneRows.contains { $0.id == draft.id })
                        }) {
                         Color.clear.frame(height: 0)
-                            .taskSlot(draft.id, selected: draft.id, expansion: visibleExpansion)
+                            .taskSlot(draft.id, selected: draft.id, expansion: expanded)
                     }
                     let currentStage = isProject ? groups.firstIndex { !$0.rows.isEmpty } : nil
                     let first = groups.firstIndex { $0.isVisible(project: isProject) }
                     ForEach(Array(groups.enumerated()), id: \.element.id) { number, group in
                         if !noRows && group.isVisible(project: isProject) {
                             section(group, index: number, first: number == first,
-                                    currentStage: currentStage, entryHeight: entryHeight)
+                                    currentStage: currentStage, entryHeight: entryHeight,
+                                    editingID: editingID, expanded: expanded)
                                 .makesRoom(for: .heading(group.id), section: true)
                                 .targetFrame(isProject && active ? "block:" + RowAnchor.heading(group.id).key : "unused")
                         }
                     }
                     if app.drag?.openingSpace == true { Color.clear.frame(height: LiftState.insertionHeight) }
-                }.taskRows(visibleExpansion)
+                }.taskRows(expanded, editing: editingID != nil)
             }.background {
                 if (isProject || planning) && active { InsertScroller(app: app) }
             }
         }.targetFrame(active && (isProject || planning) ? "insertion.viewport" : "unused")
             .task(id: revealKey(groups, height: height, card: entryHeight)) {
-                guard adding != nil, groups.contains(where: { $0.entryIndex != nil }) else { return }
+                guard adding != nil, let group = groups.first(where: { $0.entryIndex != nil }) else { return }
+                // A new slot can belong to a still-unmounted project section or month.
+                if deferGroups && app.hotspots[RowAnchor.heading(group.id).key] == nil {
+                    reader.scrollTo(group.id)
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                }
+                if group.rows.count + group.doneRows.count > 16 {
+                    reader.scrollTo("task.entry.host")
+                }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 reader.scrollTo("task.entry.reveal")
@@ -452,6 +461,7 @@ struct TaskPage: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .cxID("task.page.title")
         }
     }
 
@@ -555,7 +565,7 @@ struct TaskPage: View {
         return rows
     }
     var filterName: String { filterOptions.first { $0.0 == filter }?.1 ?? "全部" }
-    @ViewBuilder private var folderControls: some View {
+    @ViewBuilder private func folderControls(_ groups: [TaskBucket]) -> some View {
         if let folder, let kind {
             if let notes = folder.notes?.nonempty ?? folder.goal?.title.nonempty {
                 Button { app.editor = .editGroup(kind, folder.id) } label: {
@@ -592,7 +602,7 @@ struct TaskPage: View {
             }
             if isProject {
                 let folded = app.prefs.foldedProjects?.contains(folder.id) == true
-                let hasCompleted = buckets.contains { $0.doneCount > 0 }
+                let hasCompleted = groups.contains { $0.doneCount > 0 }
                 HStack(spacing: 10) {
                     Button {
                         revealedTask = nil
@@ -700,13 +710,15 @@ struct TaskPage: View {
             }
         }
     }
-    private func section(_ group: TaskBucket, index: Int, first: Bool, currentStage: Int?, entryHeight: CGFloat) -> some View {
+    private func section(_ group: TaskBucket, index: Int, first: Bool, currentStage: Int?, entryHeight: CGFloat,
+                         editingID: String?, expanded: TaskExpansion?) -> some View {
         let projectGroup = isProject
         let showingDone = showsCompleted(for: group)
         let collapsed = folded(group)
-        let editingID = app.taskDraft?.id
-        let visibleDone = showingDone ? group.doneRows : []
-        let hasVisibleRows = !group.rows.isEmpty || !visibleDone.isEmpty
+        let slots = TaskSlots(group: group, showDone: showingDone)
+        let hasVisibleRows = !group.rows.isEmpty || (showingDone && !group.doneRows.isEmpty)
+        let picking = pick
+        let movable = active && group.canMove
         return VStack(spacing: 0) {
             sectionHeader(group, index: index, current: currentStage == index, collapsed: collapsed)
                 .taskSectionAnchor(group, editingID: editingID, clipped: clippedSection, includeDone: showingDone)
@@ -714,25 +726,18 @@ struct TaskPage: View {
                 // the entry slot supplies it; empty dates stay compact.
                 .padding(.bottom, collapsed || !hasVisibleRows || group.entryIndex == 0 ? 0 : TaskCardLayout.groupGap)
             if !collapsed {
-                ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
-                    if group.entryIndex == index { entrySlot(entryHeight) }
-                    let nextRowID: String? = index + 1 < group.rows.count
-                        ? group.rows[index + 1].id
-                        : visibleDone.first?.id
-                    let showDivider = nextRowID != nil && nextRowID != visibleExpansion?.id && group.entryIndex != index + 1
-                    line(row, bucket: group, project: projectGroup, showDivider: showDivider)
-                        .padding(.leading, projectGroup ? 22 : 0)
-                        .taskSlot(row.id, selected: editingID, expansion: visibleExpansion)
-                        .id(group.id + "-row:" + row.id)
-                }
-                if group.entryIndex == group.rows.count { entrySlot(entryHeight) }
-                ForEach(Array(visibleDone.enumerated()), id: \.element.id) { index, row in
-                    let nextRowID = index + 1 < visibleDone.count ? visibleDone[index + 1].id : nil
-                    let showDivider = nextRowID != nil && nextRowID != visibleExpansion?.id
-                    line(row, bucket: group, project: projectGroup, showDivider: showDivider)
-                        .padding(.leading, projectGroup ? 22 : 0)
-                        .taskSlot(row.id, selected: editingID, expansion: visibleExpansion)
-                        .id(group.id + "-done-row:" + row.id)
+                TaskRowStack(lazy: group.rows.count + group.doneRows.count > 16) {
+                    ForEach(slots) { slot in
+                        if let row = slot.row {
+                            let divider = slot.nextID != nil && slot.nextID != expanded?.id
+                            line(row, bucket: group, project: projectGroup, showDivider: divider,
+                                 picking: picking, movable: movable)
+                                .padding(.leading, projectGroup ? 22 : 0)
+                                .taskSlot(row.id, selected: editingID, expansion: expanded)
+                        } else {
+                            entrySlot(entryHeight)
+                        }
+                    }
                 }
             }
         }.background(alignment: .leading) {
@@ -857,9 +862,10 @@ struct TaskPage: View {
         folder.fold(group.id)
         app.update { w in try w.saveGroup(kind, folder) }
     }
-    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool) -> some View {
+    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool,
+                      picking: Bool, movable: Bool) -> some View {
         TaskLine(
-            row: row, scope: scope, simple: false, selecting: pick, showStar: project,
+            row: row, scope: scope, simple: false, selecting: picking, showStar: project,
             context: book.rowContext(row, scope: scope, day: app.day),
             onEdit: { openRow(row) }, onSchedule: { quickSchedule(row) },
             onSelect: {
@@ -871,16 +877,15 @@ struct TaskPage: View {
             if showDivider {
                 Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
             }
-        }.lifted(.task(row.id, bucket.id), row.title, enabled: active && bucket.canMove && !row.done)
-            .background {
-                // Completed rows cannot be dragged, but the editor still needs their return position.
-                if active && row.done { Color.clear.targetFrame("todo:" + row.id) }
-            }
+        }.lifted(.task(row.id, bucket.id), row.title, enabled: movable && !row.done)
     }
     // Commit immediately. Only the positions stay frozen while a sequence of taps is in progress.
     private func complete(_ row: TodoItem) {
+        #if DEBUG && targetEnvironment(simulator)
+            TaskTimingProbe.active?.begin("update")
+        #endif
         guard active, let current = book.task(row.id) else { return }
-        let snapshot = completing ?? (embeddedHome ? book.todayPreview(on: app.day) : buckets)
+        let snapshot = completing ?? (embeddedHome ? app.todayPreview() : buckets)
         if app.perform(current.done ? "已恢复待办" : "已移入日志", { $0.toggle(current.id, now: app.now) }) {
             completing = snapshot
             completionEvent = UUID()

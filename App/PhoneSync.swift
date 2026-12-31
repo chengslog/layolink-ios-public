@@ -240,8 +240,13 @@ struct HomeSyncButton: View {
                             .foregroundStyle(status.tone.foreground)
                     }
                 } else { Circle().fill(status.tone.foreground).frame(width: 6, height: 6) }
-                Text(text).cx(11, .medium, capped: true).monospacedDigit()
-                    .foregroundStyle(status.tone.foreground).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text(text).fixedSize()
+                    Text(status.compactCaption ?? (text.hasPrefix("已同步") ? "已同步" : "上次同步"))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .cx(11, .medium, capped: true).monospacedDigit()
+                .foregroundStyle(status.tone.foreground)
             }
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(status.tone.background, in: Capsule()).hitArea()
@@ -251,7 +256,6 @@ struct HomeSyncButton: View {
         .accessibilityHint("打开同步与数据")
         .accessibilityShowsLargeContentViewer { Text(text) }
         .cxID("home.sync")
-        .padding(.vertical, -12)
     }
 }
 

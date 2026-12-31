@@ -1,0 +1,11 @@
+{
+  "id": "v51",
+  "previous": "375feb0722649ca26d55a97e183586bb0ee9bfdc",
+  "groups": {
+    "today-tabs": ["testTodayHeadingAndTabTrack260"],
+    "task-selection": ["testFilterAndPureSelection260"],
+    "attachment-tray": ["testAttachmentsStayInChat260", "testVoiceReturnsToSameChat260"],
+    "chat-lifecycle": ["testAttachmentsStayInChat260", "testVoiceReturnsToSameChat260",
+                       "testShortReplyAndMore260", "testStarStartsFresh260"]
+  }
+}

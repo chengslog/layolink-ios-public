@@ -45,6 +45,12 @@ def check(file):
         settings = ids[el["buildConfigurationList"]]
         result = {ids[x]["name"]: ids[x]["buildSettings"] for x in settings["buildConfigurations"]}
         require(set(result) == {"Debug", "Release"}, "Build settings missing")
+        if el == project:
+            require(result["Release"].get("SWIFT_OPTIMIZATION_LEVEL") == "-O"
+                    and result["Release"].get("DEBUG_INFORMATION_FORMAT") == "dwarf-with-dsym"
+                    and "DEBUG" not in result["Release"].get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "")
+                    and result["Debug"].get("SWIFT_OPTIMIZATION_LEVEL") == "-Onone",
+                    "Unexpected device optimization, symbols or compilation conditions")
         return list(result.values())
 
     for settings in configs(project):

@@ -1,0 +1,100 @@
+{
+  "id": "v52",
+  "previous": "1f80690add5746e7eefca3bc0ba278ab11a8d9ba",
+  "groups": {
+    "root-header": [
+      "testTodayRootHeaderMotion",
+      "testTasksRootHeaderMotion",
+      "testInvestmentRootHeaderMotion",
+      "testRootHeaderLargeTypeDarkAndNarrow",
+      "testRootHeaderShortContentAndHealthyStatus"
+    ],
+    "navigation": [
+      "testTodayHeadingAndTabTrack260",
+      "testStableNavigation49",
+      "testCompactColumns49",
+      "testBuild50VisualAndNavFixes",
+      "testHomeShortcutsClearFixedDock",
+      "testHomeSyncStatusAndReturnToEachTab",
+      "testCompactDetailClearance50",
+      "testAppearanceSelectionAndRelaunch",
+      "testFundsAndSettings"
+    ],
+    "shortcuts": [
+      "testTodayAndQuickEntry",
+      "testEveningAndLogbook",
+      "testPeriodAndCompanyActions",
+      "testInvestmentMarketAndVisibility",
+      "testInvestmentSearchAndTradeRevision",
+      "testFloatingNavigationAndDetailAdd",
+      "testChatAnchorAndDismissal",
+      "testStarStartsFresh260"
+    ],
+    "swipe-selection": [
+      "testSelectionInbox",
+      "testSelectionToday",
+      "testSelectionUpcoming",
+      "testSelectionAnytime",
+      "testSelectionSomeday",
+      "testSelectionLogbook",
+      "testSelectionProject",
+      "testSelectionArea",
+      "testSelectionTag",
+      "testSelectionTodayPreview"
+    ],
+    "batch-filter": [
+      "testFilterAndPureSelection260",
+      "testTaskMenusAndEditing",
+      "testTaskPageRoundTrips",
+      "testSwipeAndOrder",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testDBatchRequiresExplicitTarget",
+      "testDirectorySwipeAndProtection",
+      "testDProjectCardPreservesHeaderAndNote"
+    ],
+    "edit-drag": [
+      "testChecklistLiftAndOutsideSave",
+      "testTaskOrder",
+      "testArchiveNavigation49",
+      "testPlanDatesAndDrop",
+      "testDismissCardToOriginalRow",
+      "testInlineSwitchAndInbox",
+      "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+      "testDPickerDragDoesNotReorder"
+    ],
+    "directory-rows": [
+      "testTaskDirectoryRows",
+      "testTaskDirectoryCompactType",
+      "testTaskPageRoundTrips",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testDirectorySwipeAndProtection"
+    ],
+    "timing": [
+      "testTaskPageTiming52"
+    ],
+    "long-lists": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testArchiveNavigation49"
+    ],
+    "project-and-order": [
+      "testDirectoryOrder",
+      "testProjectCalendarAndCardTools",
+      "testDCatalogModes",
+      "testSwipeAndOrder",
+      "testPlanDatesAndDrop"
+    ],
+    "today-and-restore": [
+      "testTodayOwnerFits",
+      "testStudioSingleTaskEditAndUndo",
+      "testAssistantCalendarDraft",
+      "testAssistantExplicitSelectionAndDraftRecovery"
+    ],
+    "assistant-reentry": [
+      "testShortReplyAndMore260",
+      "testAttachmentsStayInChat260",
+      "testVoiceReturnsToSameChat260",
+      "testStarStartsFresh260"
+    ]
+  }
+}

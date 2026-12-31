@@ -170,7 +170,7 @@ extension TaskPage {
         // A successful save can immediately remove or reorder the row. Retain
         // the original section positions until the return animation finishes.
         let before: [TaskBucket]? = draft.existing && !cancel && !reduceCardMotion
-            ? (embeddedHome ? book.todayPreview(on: app.day) : buckets) : nil
+            ? (embeddedHome ? app.todayPreview() : buckets) : nil
         guard cancel || app.commitTaskCard(in: scope, tapOutside: tapOutside) else { return }
         closingGroups = before
         // Keep a folded destination visible for this visit without changing the stored preference.

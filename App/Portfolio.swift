@@ -21,7 +21,7 @@ struct PortfolioView: View {
     }
     var body: some View {
         ZStack(alignment: .top) {
-            HomeFeed(title: "投资手记", hint: marketHint) { _ in
+            HomeFeed(title: "投资手记", hint: marketHint) {
                 InvestmentOverview(home: false)
                     .swipePage(canSwipe) { step in
                         withAnimation(reduced ? nil : LayoMotion.tabLens) { app.period = app.period.shifted(step) }

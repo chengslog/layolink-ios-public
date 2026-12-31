@@ -157,7 +157,7 @@ struct TodayView: View {
     var closingGroups: [TaskBucket]?
     private let scope = TaskScope.list(.today)
     var body: some View {
-        HomeFeed(title: "今天", coupledToday: true) { _ in
+        HomeFeed(title: "今天") {
             InvestmentOverview(home: true)
             ShortcutReviewLink()
             HomeGroup(topInset: 6, bottomInset: 9) { todayBlock }
@@ -167,8 +167,8 @@ struct TodayView: View {
         }.accessibilityElement(children: .contain).cxID("today.home")
     }
     @ViewBuilder private var todayBlock: some View {
-        let book = app.workspace
-        let sections = closingGroups ?? book.todayPreview(on: app.day)
+        let sections = closingGroups ?? app.todayPreview()
+        let editingID = app.taskDraft?.id
         let progress = app.taskProgress(scope)
         let count = progress.total - progress.done
         VStack(alignment: .leading, spacing: 0) {
@@ -187,7 +187,7 @@ struct TodayView: View {
                 if !app.prefs.hideProgress {
                     ProgressLine(completed: progress.done, total: progress.total)
                 }
-            }.taskAnchor(.context).padding(.bottom, 6)
+            }.taskAnchor(.context, when: editingID != nil).padding(.bottom, 6)
             if count == 0 && closingGroups == nil {
                 Button {
                     app.openList(scope, adding: true)
@@ -206,24 +206,25 @@ struct TodayView: View {
                 ForEach(sections) { group in
                     if group.id == "evening" {
                         TonightHeading(count: group.rows.count).padding(.top, 7).makesRoom(for: .heading(group.id))
-                            .taskSectionAnchor(group, editingID: app.taskDraft?.id, clipped: clippedSection)
+                            .taskSectionAnchor(group, editingID: editingID, clipped: clippedSection)
                             .padding(.bottom, TaskCardLayout.groupGap)
                     }
-                    ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, item in
-                        let nextID = index + 1 < group.rows.count ? group.rows[index + 1].id : nil
-                        let showDivider = nextID != nil && nextID != expansion?.id
-                        homeTask(item, in: group.id)
-                            .overlay(alignment: .bottom) {
-                                if showDivider {
-                                    Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, 34)
-                                }
+                    TaskRowStack(lazy: group.rows.count > 16) {
+                        ForEach(TaskSlots(group: group, showDone: false)) { slot in
+                            if let item = slot.row {
+                                homeTask(item, in: group.id)
+                                    .overlay(alignment: .bottom) {
+                                        if slot.nextID != nil && slot.nextID != expansion?.id {
+                                            Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, 34)
+                                        }
+                                    }
+                                    .taskSlot(item.id, selected: editingID, expansion: expansion)
                             }
-                            .taskSlot(item.id, selected: app.taskDraft?.id, expansion: expansion)
-                            .id(group.id + "-row:" + item.id)
+                        }
                     }
                 }
                 if app.drag?.openingSpace == true { Color.clear.frame(height: LiftState.insertionHeight) }
-            }.taskRows(expansion)
+            }.taskRows(expansion, editing: editingID != nil)
         }
     }
     private func title(_ done: Int, _ total: Int) -> some View {
@@ -317,6 +318,65 @@ struct TodayView: View {
         }
     }
 }
+
+private struct TaskDirectoryLabel: View {
+    let list: TaskList
+    let count: Int
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = CXIcon.row
+
+    // Keep the widest outline inside the project ring column as text grows.
+    @ViewBuilder private var icon: some View {
+        let (name, tint) = list.artwork
+        let size = min(18.5, max(16, symbolSize))
+        // The tray and star carry their weight low, the calendar in its top bar.
+        switch list {
+        case .inbox:
+            Mark(name, size - 0.5, tint).offset(y: -0.5)
+        case .today:
+            Mark(name, size + 1, tint).offset(y: -0.5)
+        case .upcoming:
+            Mark(name, size, tint).offset(y: 0.5)
+        case .anytime:
+            Mark(name, size - 0.5, tint)
+        case .someday:
+            // Enlarging the inset template would also thicken its stroke.
+            Image(systemName: "archivebox")
+                .font(.system(size: size, weight: .light))
+                .foregroundStyle(tint).accessibilityHidden(true)
+        case .logbook:
+            Mark(name, size, tint)
+        }
+    }
+
+    var body: some View {
+        let title = Text(list.heading).cx(15.5).foregroundStyle(Color.ink)
+        HStack(spacing: 12) {
+            icon.frame(width: 22, height: 22)
+            if count > 0 {
+                let number = Text("\(count)").cx(13).financialDigits().foregroundStyle(Color.muted)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        title.fixedSize()
+                        Spacer(minLength: 8)
+                        number.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        title
+                        number
+                    }.flexStart()
+                }
+            } else {
+                title.flexStart()
+            }
+            Mark("ChevronRight", CXIcon.chevron, .muted)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 46)
+        .contentShape(Rectangle())
+    }
+}
+
 struct TaskDirectoryView: View {
     @Environment(AppStore.self) var app
     @State private var folded = Set<Directory>()
@@ -328,7 +388,7 @@ struct TaskDirectoryView: View {
     var body: some View {
         let totals = app.taskProgress(.list(.today))
         let hint = app.prefs.hideProgress ? "列表与项目" : "今日已完成 \(totals.done) / \(totals.total)"
-        HomeFeed(title: "待办", hint: hint) { _ in
+        HomeFeed(title: "待办", hint: hint) {
             if !app.prefs.hideProgress {
                 progressHero(totals)
             }
@@ -336,20 +396,7 @@ struct TaskDirectoryView: View {
             HomeGroup(topInset: 5, bottomInset: 5) {
                 ForEach(TaskList.allCases) { list in
                     Button { app.openList(.list(list)) } label: {
-                        HStack(spacing: 12) {
-                            Mark(list.artwork.0, 19, list.artwork.1)
-                            Text(list.heading).cx(16, .medium).foregroundStyle(Color.ink)
-                            Spacer()
-                            if list == .inbox || list == .today {
-                                let result = app.taskProgress(.list(list))
-                                let count = result.total - result.done
-                                if count > 0 {
-                                    Text("\(count)").cx(13).financialDigits()
-                                        .foregroundStyle(Color.muted)
-                                }
-                            }
-                            Mark("ChevronRight", CXIcon.chevron, .muted)
-                        }.frame(minHeight: 46).contentShape(Rectangle())
+                        TaskDirectoryLabel(list: list, count: remainingCount(list))
                     }.cxID("list." + list.key)
                     if list != .logbook { Divider() }
                 }
@@ -358,6 +405,12 @@ struct TaskDirectoryView: View {
                 HomeGroup(topInset: 5, bottomInset: 5) { directory(kind) }
             }
         }.accessibilityElement(children: .contain).cxID("task.root")
+    }
+
+    private func remainingCount(_ list: TaskList) -> Int {
+        guard list == .inbox || list == .today else { return 0 }
+        let result = app.taskProgress(.list(list))
+        return result.total - result.done
     }
 
     private func progressHero(_ totals: (done: Int, total: Int, ratio: Double)) -> some View {
@@ -477,6 +530,66 @@ extension Record {
     }
 }
 
+// Compare only display inputs. Button actions, gesture state, completion
+// callbacks and accessibility actions remain on the live TaskLine.
+private struct TaskLineLabel: View, Equatable {
+    let title: String
+    let context: String?
+    let due: TaskDeadline?
+    let completed: Bool
+    let hasSubitems: Bool
+    let repeats: Bool
+    let reminder: Bool
+    let evening: Bool
+    let planLabel: String?
+    let large: Bool
+
+    var body: some View {
+        let hasSubtitle = context != nil || due != nil || evening
+        let overdue = due?.overdue == true
+        HStack(spacing: 4) {
+            if let planLabel {
+                Text(planLabel).cx(12, .medium).monospacedDigit()
+                    .foregroundStyle(Color.action).lineLimit(2).minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading).layoutPriority(1).padding(.trailing, 5)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(title).cx(15).foregroundStyle(completed ? Color.fog : Color.ink).strikethrough(
+                        completed
+                    ).lineLimit(large ? 3 : 1)
+                    if hasSubitems { Mark("list13", 14, .fog) }
+                    if repeats { Mark("repeat19", 14, .fog) }
+                    if reminder { Mark("bell19", 13, .fog) }
+                }
+                if hasSubtitle {
+                    let layout = large
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                        : AnyLayout(HStackLayout(spacing: 6))
+                    layout {
+                        if let due {
+                            HStack(spacing: 3) {
+                                if overdue { Mark("flag13", 11, .danger) }
+                                Text(due.label).cx(11, overdue ? .medium : .regular).monospacedDigit()
+                                    .foregroundStyle(overdue ? Color.danger : Color.muted)
+                            }.lineLimit(2).layoutPriority(1)
+                        } else if evening {
+                            Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
+                        }
+                        if let text = context {
+                            Text(text).cx(11).foregroundStyle(Color.muted)
+                                .lineLimit(large ? 3 : 1)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 2)
+        }.frame(maxWidth: .infinity, alignment: .leading).frame(
+            minHeight: hasSubtitle ? 56 : 45
+        ).contentShape(Rectangle())
+    }
+}
+
 struct TaskLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var motionReduced
@@ -505,9 +618,13 @@ struct TaskLine: View {
         app.perform(row.done ? "已恢复待办" : "已移入日志") { w in w.toggle(row.id, now: app.now) }
     }
     var body: some View {
-        let due = scope == .list(.logbook) || row.done ? nil : TaskDeadline(row.deadline, day: app.day, now: app.now)
+        #if DEBUG && targetEnvironment(simulator)
+            let _ = TaskTimingProbe.active?.rowBody(scope: scope, simple: simple)
+        #endif
+        let due = scope == .list(.logbook) || row.done || row.deadline == nil ? nil
+            : TaskDeadline(row.deadline, day: app.day, now: app.now)
         let overdue = due?.overdue == true
-        let hasSubtitle = context.nonempty != nil || due != nil || (simple && row.startDate == app.day.eveningStart)
+        let swipeEnabled = canSwipe
         let completed = onComplete == nil ? row.done : app.isCompleted(row)
         HStack(spacing: 0) {
             Button(action: toggle) {
@@ -520,53 +637,23 @@ struct TaskLine: View {
             .accessibilityValue(completed ? "已完成" : "未完成")
             .cxID((simple ? "home." : "") + "check." + row.id)
             Button { if !selecting { onEdit() } } label: {
-                HStack(spacing: 4) {
-                    if let planLabel {
-                        Text(planLabel).cx(12, .medium).monospacedDigit()
-                            .foregroundStyle(Color.action).lineLimit(2).minimumScaleFactor(0.8)
-                            .multilineTextAlignment(.leading).layoutPriority(1).padding(.trailing, 5)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            Text(row.title).cx(15).foregroundStyle(completed ? Color.fog : Color.ink).strikethrough(
-                                completed
-                            ).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                            if app.hasSubitems(row.id) { Mark("list13", 14, .fog) }
-                            if row.repeatRule != nil { Mark("repeat19", 14, .fog) }
-                            if row.reminder != nil { Mark("bell19", 13, .fog) }
-                        }
-                        if hasSubtitle {
-                            let layout = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                : AnyLayout(HStackLayout(spacing: 6))
-                            layout {
-                                if let due {
-                                    HStack(spacing: 3) {
-                                        if overdue { Mark("flag13", 11, .danger) }
-                                        Text(due.label).cx(11, overdue ? .medium : .regular).monospacedDigit()
-                                            .foregroundStyle(overdue ? Color.danger : Color.muted)
-                                    }.lineLimit(2).layoutPriority(1)
-                                } else if simple && row.startDate == app.day.eveningStart {
-                                    Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
-                                }
-                                if let text = context.nonempty {
-                                    Text(text).cx(11).foregroundStyle(Color.muted)
-                                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                                }
-                            }
-                        }
-                    }
-                    Spacer(minLength: 2)
-                }.frame(maxWidth: .infinity, alignment: .leading).frame(
-                    minHeight: hasSubtitle ? 56 : 45
-                ).contentShape(Rectangle())
+                TaskLineLabel(title: row.title, context: context.nonempty, due: due, completed: completed,
+                              hasSubitems: app.hasSubitems(row.id), repeats: row.repeatRule != nil,
+                              reminder: row.reminder != nil, evening: simple && row.startDate == app.day.eveningStart,
+                              planLabel: planLabel, large: typeSize.isAccessibilitySize).equatable()
             }
             .disabled(selecting).allowsHitTesting(!selecting)
             .accessibilityHint(selecting ? "在右侧圆钮选择" : "编辑待办")
             .cxID((simple ? "home." : "") + "task." + row.id)
+            // Put the non-swipe commands on the focusable task button.
+            // The surrounding row owns the independent reorder actions.
+            .accessibilityActions {
+                if swipeEnabled, let onSchedule { Button("选择时间", action: onSchedule) }
+                if swipeEnabled, let onSelect { Button("多选", action: onSelect) }
+            }
             .background {
                 TouchReader(
-                    active: canSwipe, onSlide: { dx in offset = max(-84, min(84, dx * 0.72)) },
+                    active: swipeEnabled, onSlide: { dx in offset = max(-84, min(84, dx * 0.72)) },
                     onRelease: { dx in
                         withAnimation(motionReduced ? nil : LayoMotion.gestureSettle) { offset = 0 }
                         if dx > 52 { onSchedule?() } else if dx < -52 { onSelect?() }
@@ -617,12 +704,8 @@ struct TaskLine: View {
             .background(alignment: offset > 0 ? .leading : .trailing) {
                 if offset != 0 { Mark(offset > 0 ? "date" : "multi18", 19).opacity(min(1, abs(offset) / 42)) }
             }
-            .onChange(of: canSwipe) { _, value in if !value { offset = 0 } }
+            .onChange(of: swipeEnabled) { _, value in if !value { offset = 0 } }
             .accessibilityElement(children: .contain)
-            .accessibilityActions {
-                if canSwipe, let onSchedule { Button("选择时间", action: onSchedule) }
-                if canSwipe, let onSelect { Button("多选", action: onSelect) }
-            }
             .geometryGroup()
     }
 
@@ -637,3 +720,118 @@ struct TaskLine: View {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// TASK_TIMING_FIXTURE_BEGIN
+// Only the isolated synthetic UI archive enables these hooks. No task text,
+// identifiers, simulator metadata or raw application logs leave the fixture.
+extension Workspace {
+    mutating func prepareTaskRows(on day: DayBoundary) {
+        var p = GroupItem(id: "load", name: "分组样本", order: 0, status: "active")
+        p.headings = (0..<12).map { .init(id: "h\($0)", title: "分组 \($0)", order: $0) }
+        sample.things.projects = [p]
+        sample.things.tasks = []
+        local.displayOrders = [:]
+        local.completions = [:]
+        local.tasks = []
+        for (key, count) in [("inbox", 120), ("today", 120), ("log", 60), ("project", 240)] {
+            for i in 0..<count {
+                var row = TodoItem(id: "\(key)-\(i)", title: "样本 \(key) \(i)",
+                                   status: key == "log" ? "done" : "todo", order: i)
+                if key == "project" {
+                    row.projectId = p.id
+                    row.headingId = "h\(i / 20)"
+                }
+                if key == "today" { row.startDate = day.start }
+                if key == "log" { row.completedDate = day.start - Int64(i) * 1000 }
+                local.tasks.append(row)
+            }
+        }
+    }
+}
+
+@MainActor
+final class TaskTimingProbe: NSObject {
+    static private(set) var active: TaskTimingProbe?
+    private let file = FileManager.default.temporaryDirectory.appendingPathComponent("task-timing-52.txt")
+    private var observer: CFRunLoopObserver?
+    private var link: CADisplayLink?
+    private var event = ""
+    private var serial = 0
+    private var started = 0.0, busy = 0.0, peak = 0.0, first = 0.0
+    private var ready = false
+    private var rows = 0, firstRows = 0, slow = 0
+    private var records = ""
+
+    static func start() {
+        let probe = TaskTimingProbe()
+        active = probe
+        try? Data().write(to: probe.file)
+        let flags = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
+        probe.observer = CFRunLoopObserverCreateWithHandler(nil, flags, true, CFIndex.max - 1) { _, activity in
+            MainActor.assumeIsolated { TaskTimingProbe.active?.observe(activity) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), probe.observer, .commonModes)
+    }
+    func begin(scope: TaskScope) {
+        if case .list(let list) = scope { begin(list.key) } else { begin("project") }
+    }
+    func begin(_ target: String) {
+        finish()
+        event = target
+        serial += 1
+        started = CACurrentMediaTime()
+        busy = started
+        peak = 0
+        first = 0
+        rows = 0
+        firstRows = 0
+        slow = 0
+        ready = false
+        let frame = CADisplayLink(target: self, selector: #selector(display))
+        link = frame
+        frame.add(to: .main, forMode: .common)
+    }
+    func rowBody(scope: TaskScope, simple: Bool) {
+        guard !simple, !event.isEmpty else { return }
+        let destination: String
+        if case .list(let list) = scope { destination = list.key } else { destination = "project" }
+        if event == destination || event == "update" { rows += 1 }
+    }
+    private func observe(_ activity: CFRunLoopActivity) {
+        guard !event.isEmpty else { return }
+        let t = CACurrentMediaTime()
+        if activity == .afterWaiting {
+            busy = t
+        } else if busy > 0 {
+            let elapsed = t - busy
+            peak = max(peak, elapsed)
+            if elapsed >= 0.250 { slow += 1 }
+            busy = 0
+            if rows > 0 || event == "back" || event == "update" { ready = true }
+        }
+    }
+    // Proxy for presentation: first display-link callback after a main-loop
+    // commit opportunity with a row body. This is not a device frame trace.
+    @objc private func display() {
+        guard ready, first == 0 else { return }
+        first = CACurrentMediaTime() - started
+        firstRows = rows
+        link?.invalidate()
+        link = nil
+        let expected = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if let self, self.serial == expected { self.finish() }
+        }
+    }
+    private func finish() {
+        guard !event.isEmpty else { return }
+        link?.invalidate()
+        link = nil
+        records += "\(event) \(Int(first * 1e6)) \(Int(peak * 1e6)) \(slow) \(firstRows) \(rows)\n"
+        event = ""
+        try? Data(records.utf8).write(to: file, options: .atomic)
+    }
+}
+// TASK_TIMING_FIXTURE_END
+#endif

@@ -1,0 +1,488 @@
+"""Offline tests. No Apple tools, live simulators, network or signing materials."""
+import ast
+from contextlib import redirect_stdout
+from copy import deepcopy
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import time
+import unittest
+from unittest.mock import patch
+import uuid
+
+import focused as f
+import focused_xcode as x
+
+SCOPE = f.read(x.ROOT / "Validation/focused-51.json")
+TRAY, VOICE = SCOPE["groups"]["attachment-tray"]
+UI = [t for t in f.check_scope(SCOPE) if t.startswith("test")]
+ENV = dict(xcode="Xcode 26.6 Build version 17F113", deviceSDK="26.5", simulatorSDK="26.5",
+           arch="arm64", scheme="ChaoXi", configuration="Release", optimization="-O",
+           simulatorFixture="DEBUG", predecessorConfiguration="Debug")
+PHONE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
+RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+HEAD = "a" * 40
+
+
+def receipt(plan, overrides=None):
+    outcomes = dict.fromkeys(plan["checks"], x.PASSED)
+    outcomes.update(overrides or {})
+    times = dict.fromkeys(("wall", "preflight", "compile.device", "prepare.ui", "compile.ui", "tests.1",
+                           "prepare.upgrade", "compile.seed", "migration.seed", "compile.upgrade",
+                           "migration.upgrade", "migration.reopen"), 1)
+    result = dict(key=plan["key"], inputs=plan["inputs"], phase=plan["phase"], release=plan["release"],
+                  head=HEAD, run="123.1", finished=int(time.time()),
+                  environment=dict(ENV, device=PHONE, runtime=RUNTIME), outcomes=outcomes, seconds=times)
+    result["checksum"] = f.checksum(result)
+    return result
+
+
+def line(name, status):
+    return f"Test Case '-[ChaoXiUITests.ChaoXiUITests {name}]' {status} (1.0 seconds)."
+
+
+def summary(rows):
+    return dict(totalTestCount=len(rows), expectedFailures=0, **{
+        s + "Tests": rows.count(s) for s in ("passed", "failed", "skipped")
+    })
+
+
+class PlanTests(unittest.TestCase):
+    def setUp(self):
+        fingerprint = patch.object(f, "inputs", return_value="c" * 64)
+        fingerprint.start()
+        self.addCleanup(fingerprint.stop)
+        self.plan = f.prepare("first", SCOPE)
+        self.failure = ("failed", "attachment.overlap")
+        self.result = receipt(self.plan, {TRAY: self.failure})
+
+    def test_direct_not_transitive_and_final_restores_scope(self):
+        self.assertEqual(len(self.plan["checks"]), 10)
+        repair = f.prepare("repair", SCOPE, [self.plan, self.result], ["attachment-tray"] * 2)
+        self.assertEqual(set(repair["checks"]), {TRAY, VOICE})
+        self.assertEqual(f.verdict(repair, receipt(repair)), "REPAIR_ONLY")
+        final = f.prepare("final", SCOPE, [repair, receipt(repair)])
+        self.assertEqual(final["checks"].keys(), self.plan["checks"].keys())
+        self.assertEqual(f.verdict(final, receipt(final)), "ACCEPTED")
+        broader = f.prepare("repair", SCOPE, [self.plan, self.result], ["chat-lifecycle"])
+        self.assertEqual(set(broader["checks"]), set(SCOPE["groups"]["chat-lifecycle"]))
+        blocked = receipt(self.plan, dict.fromkeys(self.plan["checks"], ("blocked", "environment")))
+        all_retried = f.prepare("repair", SCOPE, [self.plan, blocked])
+        self.assertEqual(all_retried["checks"].keys(), final["checks"].keys())
+        self.assertEqual(f.verdict(all_retried, receipt(all_retried)), "REPAIR_ONLY")
+
+    def test_new_items_and_blocked_results_survive(self):
+        scope = deepcopy(SCOPE)
+        scope["groups"]["extra"] = ["testEntryInteractions"] * 2
+        scope["groups"]["today-tabs"].append("testStableNavigation49")
+        before = receipt(self.plan, {VOICE: ("skipped", "fixture"), "reopen": ("blocked", "migration"),
+                                     TRAY: ("missing", "ui.missing")})
+        plan = f.prepare("repair", scope, [self.plan, before])
+        self.assertEqual(set(plan["checks"]), {TRAY, VOICE, "testEntryInteractions", *x.STAGES,
+                                               *scope["groups"]["today-tabs"]})
+        self.assertEqual(len(f.prepare("first", dict(SCOPE, groups={"only": [VOICE]}))["checks"]), 5)
+        with self.assertRaisesRegex(ValueError, "drop"):
+            f.prepare("final", SCOPE, [plan, receipt(plan)])
+
+    def test_stop_after_two_rounds_not_two_cases(self):
+        fail = dict.fromkeys([TRAY, VOICE], self.failure)
+        retry = f.prepare("repair", SCOPE, [self.plan, receipt(self.plan, fail)], hypothesis="change-anchor")
+        after = [retry, receipt(retry, fail)]
+        self.assertEqual(f.inspect(*after), {"attachment.overlap": ["", "change-anchor"]})
+        for hypothesis in ("", "change-anchor"):
+            with self.assertRaisesRegex(ValueError, "attachment.overlap repeated 2"):
+                f.prepare("repair", SCOPE, after, hypothesis=hypothesis)
+        f.prepare("repair", SCOPE, after, hypothesis="check-popover-avoidance")
+
+    def test_bad_scope_and_selector_never_run(self):
+        for bad in ("", "test", "testMissing", "-only-testing:Bad", "test*",
+                    TRAY + "\n", "$(id)", TRAY + "; uname", "../" + TRAY):
+            with self.assertRaises(ValueError):
+                f.prepare("first", dict(SCOPE, groups={"tray": [bad]}))
+        for bad in ({}, {"tray": []}, {"tray": VOICE}, {"device": [TRAY]}):
+            with self.assertRaises(ValueError):
+                f.prepare("first", dict(SCOPE, groups=bad))
+        for group in ([], ["unknown"], ["--skip-testing:all"]):
+            with self.assertRaises(ValueError):
+                f.prepare("repair", SCOPE, [self.plan, receipt(self.plan)], group)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.json"
+            path.write_text('{"a":1,"a":2}')
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                f.read(path)
+        with patch.object(x, "stream") as spy:
+            for tests in ([], [TRAY, TRAY], ["testA;id"]):
+                with self.assertRaises(ValueError):
+                    x.test_batch([], tests, None)
+            spy.assert_not_called()
+
+    def test_stale_missing_untrusted_or_wrong_input(self):
+        for field, bad in [("key", "old"), ("inputs", "changed"), ("finished", 0), ("head", "abc"),
+                           ("outcomes", {TRAY: x.PASSED}), ("seconds", {"wall": 0}),
+                           ("environment", dict(ENV, configuration="Debug")),
+                           ("environment", dict(ENV, optimization="-Onone"))]:
+            data = dict(receipt(self.plan), **{field: bad})
+            data["checksum"] = f.checksum(data)
+            with self.assertRaises(ValueError):
+                f.inspect(self.plan, data)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            f.inspect(self.plan, dict(self.result, outcomes=receipt(self.plan)["outcomes"]))
+        with patch.object(f, "inputs", return_value="changed"):
+            with self.assertRaisesRegex(ValueError, "candidate"):
+                f.validate(self.plan)
+        with patch.object(f.time, "time", return_value=self.plan["created"] + f.AGE + 1):
+            with self.assertRaisesRegex(ValueError, "expired"):
+                f.validate(self.plan)
+        for stage in x.STAGES:
+            self.assertEqual(f.verdict(self.plan, receipt(self.plan, {stage: ("blocked", stage)})), "INCOMPLETE")
+
+    def test_cli_verifies_exact_run_scope_head_and_round(self):
+        with TemporaryDirectory() as tmp, patch.object(subprocess, "check_output", return_value=HEAD) as git:
+            plan, result, scope = [Path(tmp) / name for name in ("plan", "result", "scope")]
+            scope.write_text(json.dumps(SCOPE))
+
+            def verify(data, attempt="123.1"):
+                plan.write_text(json.dumps(data))
+                result.write_text("FOCUSED_RESULT " + json.dumps(receipt(data)))
+                args = ["focused.py", "verify", str(plan), str(result), "--scope", str(scope), "--run", attempt]
+                with patch.object(sys, "argv", args):
+                    return f.main()
+
+            self.assertEqual(verify(self.plan), 0)
+            repair = f.prepare("repair", SCOPE, [self.plan, self.result], ["attachment-tray"])
+            self.assertEqual(verify(repair), 1)
+            final = f.prepare("final", SCOPE, [repair, receipt(repair)])
+            self.assertEqual(verify(final), 0)
+            with self.assertRaisesRegex(ValueError, "stale"):
+                verify(final, "123.2")
+            git.return_value = "b" * 40
+            with self.assertRaisesRegex(ValueError, "checkout"):
+                verify(final)
+            scope.write_text(json.dumps(dict(SCOPE, id="new")))
+            with self.assertRaisesRegex(ValueError, "scope changed"):
+                verify(final)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_wrong_zero_extra_duplicate_skipped_and_conflicting_results(self):
+        good = line(TRAY, "passed")
+        mark = "** TEST EXECUTE SUCCEEDED **"
+        expected = summary(["passed"])
+        for logs, code, data in [
+            ([], 0, summary([])), ([good], 0, expected), ([good, mark], 65, expected),
+            ([good, good, mark], 0, expected), ([good, line(VOICE, "passed"), mark], 0, expected),
+            ([good.replace("ChaoXiUITests.", "Other."), mark], 0, expected),
+            ([line(TRAY, "skipped"), mark], 0, summary(["skipped"])),
+            ([line(TRAY, "failed"), mark], 0, expected), ([good, mark], 0, None),
+            ([good, mark], 0, dict(expected, expectedFailures=1)), ([good, mark], 0, {}),
+            ([good, mark], 0, dict(expected, totalTestCount=True)),
+            (["Suite.swift:44: error: XCTAssertTrue failed", good, mark], 0, expected),
+            ([good, mark, "** TEST FAILED **"], 0, expected),
+        ]:
+            evidence = x.Cases([TRAY])
+            for row in logs:
+                evidence.observe(row)
+            self.assertNotEqual(evidence.finish(code, data)[TRAY], x.PASSED, logs)
+
+    def test_geometry_keyboard_and_redaction(self):
+        evidence = x.Cases([TRAY, VOICE])
+        with redirect_stdout(io.StringIO()) as logs:
+            for row in [
+                "D51 MENU assistant.link (60.0, 736.0, 250.0, 60.0) anchor (38.0, 780.0, 44.0, 44.0)",
+                "D51 CHAT app state 4 controls [" + '"assistant.input", "PRIVATE"]',
+                "ChaoXiUITests.swift:2010: error: XCTAssertLessThanOrEqual failed PRIVATE", line(TRAY, "failed"),
+                "D50 FIRST_FOCUS input=(20, 21, 22, 23) keyboard=(1, 2, 3, 4)",
+                "test.swift:66: error: keyboard missing PRIVATE", line(VOICE, "failed")
+            ]:
+                evidence.observe(row)
+        self.assertNotIn("PRIVATE", logs.getvalue())
+        for tag in ("gap=-16", "FIRST_FOCUS", "assistant.input", "XCTAssertLessThanOrEqual"):
+            self.assertIn(tag, logs.getvalue())
+        self.assertEqual(evidence.seen, {TRAY: ("failed", "attachment.overlap"), VOICE: ("failed", "keyboard.focus")})
+
+
+class RunnerTests(unittest.TestCase):
+    """Run the real scheduling, selectors, log checker, timing and cleanup against fake commands."""
+    def setUp(self):
+        self.commands, self.devices, self.deleted, self.rows = [], [], [], {}
+        self.fail = set()
+        self.barrier = None
+        self.real_output = x.output
+
+    def output(self, cmd, cwd=None):
+        self.commands.append(cmd)
+        if cmd[0] == "git":
+            return (SCOPE["previous"] if cwd else HEAD) if cmd[1] == "rev-parse" else ""
+        if cmd[:3] == x.SIM + ["list"]:
+            return json.dumps({"runtimes": [{"version": "26.5", "isAvailable": True, "identifier": RUNTIME,
+                                             "supportedDeviceTypes": [{"identifier": PHONE}]}]})
+        if cmd[:3] == x.SIM + ["create"]:
+            device = str(uuid.uuid4()).upper()
+            self.devices.append(device)
+            if self.barrier:
+                self.barrier.wait(timeout=5)
+            return device
+        if cmd[:3] == x.SIM + ["delete"]:
+            self.deleted.append(cmd[3])
+        if cmd[:2] == ["xcrun", "xcresulttool"]:
+            return json.dumps(summary(self.rows[cmd[-1]]))
+        if "Tools/check-results.py" in cmd:
+            return self.real_output(cmd)
+        if "Tools/upgrade-simulator.py" in cmd and "previous" in self.fail:
+            raise ValueError("no previous source")
+        return ""
+
+    def stream(self, cmd, observe):
+        self.commands.append(cmd)
+        if cmd[-1] == "build":
+            self.assertIn("generic/platform=iOS", cmd)
+            self.assertIn("CODE_SIGN_ENTITLEMENTS=", cmd)
+            if "device" in self.fail:
+                return 65
+            self.assertEqual(cmd[cmd.index("-configuration")+1], "Release")
+            self.assertNotIn(x.SIM_FIXTURE, cmd)
+            app = Path(cmd[cmd.index("-derivedDataPath")+1]) / "Build/Products/Release-iphoneos/ChaoXi.app"
+            for folder, name, suffix in [(app, "ChaoXi", ""), (app / "PlugIns/StudioShare.appex", "StudioShare", ".studio-share")]:
+                folder.mkdir(parents=True)
+                (folder / name).write_bytes(b"fixture")
+                info = dict(CFBundleIdentifier="com.chengslog.chaoxi"+suffix, CFBundleDisplayName="叠应",
+                            CFBundleName="ChaoXi", CFBundleExecutable=name, CFBundleSupportedPlatforms=["iPhoneOS"],
+                            CFBundleVersion=f.BUILD, CFBundleShortVersionString=f.VERSION, CFBundlePackageType="XPC!",
+                            NSExtension=dict(NSExtensionPointIdentifier="com.apple.share-services",
+                                             NSExtensionPrincipalClass="StudioShare.ShareController"))
+                (folder / "Info.plist").write_bytes(plistlib.dumps(info))
+            return 0
+        if "Tools/upgrade-simulator.py" in cmd:
+            for (version, build), stage in zip(x.RELEASES[-2:], x.STAGES):
+                observe("BEGIN   compile." + stage)
+                observe("PASS   Temporary simulator-only ad hoc identity " + build)
+                observe("BEGIN   migration." + stage)
+                observe(f"Install com.chengslog.chaoxi {version} {build}")
+                if "keychain" in self.fail:
+                    observe("Keychain OSStatus seed -34018")
+                    return 1
+                observe("PASS   Upgrade simulator " + stage)
+            observe("BEGIN   migration.reopen")
+            if "reopen" not in self.fail:
+                observe("PASS   Upgrade simulator reopen")
+            observe(f"PASS   Upgrade {x.RELEASES[-2][1]} to {f.BUILD} without uninstall: synthetic")
+            observe(f"PASS   Reopen {f.BUILD} with private conversation, text, card and image retained, empty foreground chat and explicit history restore")
+            return 0
+        if cmd[-1] == "build-for-testing":
+            self.assertIn(x.SIM_FIXTURE, cmd)
+            self.assertEqual(cmd[cmd.index("-configuration")+1], "Release")
+            return 65 if "ui" in self.fail else 0
+        self.assertEqual(cmd[-1], "test-without-building")
+        names = [s.split("/")[-1] for s in cmd if s.startswith("-only-testing:ChaoXiUITests/ChaoXiUITests/")]
+        self.assertTrue(names)
+        outcomes = self.rows[cmd[cmd.index("-resultBundlePath")+1]] = []
+        for name in names:
+            observe(f"Test Case '-[ChaoXiUITests.ChaoXiUITests {name}]' started.")
+            if name in self.fail:
+                observe("D51 MENU assistant.link (20, 755, 200, 60) anchor (38, 780, 44, 44)")
+            outcomes.append("failed" if name in self.fail else "passed")
+            observe(line(name, outcomes[-1]))
+        ok = "failed" not in outcomes
+        observe("** TEST EXECUTE SUCCEEDED **" if ok else "** TEST EXECUTE FAILED **")
+        return 0 if ok else 65
+
+    def execute(self, plan, parallel=False):
+        self.barrier = threading.Barrier(2) if parallel else None
+        real_run = subprocess.run
+
+        def local_run(cmd, *args, **kwargs):
+            if cmd[:3] != x.SIM + ["shutdown"]:
+                return real_run(cmd, *args, **kwargs)
+            self.commands.append(cmd)
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=HEAD,
+                GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", RUNNER_TEMP=tmp), patch.object(sys, "platform", "darwin"), \
+                patch.object(x, "preflight"), patch.object(x, "toolchain", side_effect=lambda: ENV.copy()), \
+                patch.object(x, "output", side_effect=self.output), patch.object(x, "stream", side_effect=self.stream), \
+                patch.object(subprocess, "run", side_effect=local_run), patch.object(shutil, "which", return_value="codesign"):
+            result = x.execute(plan, parallel, 2)
+            self.assertFalse(list(Path(tmp).iterdir()))
+        result["checksum"] = f.checksum(result)
+        self.assertCountEqual(self.devices, self.deleted)
+        self.assertEqual(len(self.devices), len(set(self.devices)))
+        return result
+
+    def test_real_command_construction_parallel_and_serial(self):
+        first = f.prepare("first", SCOPE)
+        self.fail = {TRAY, VOICE}
+        result = self.execute(first, parallel=True)
+        self.assertEqual(f.inspect(first, result), {"attachment.overlap": [""]})
+        builds = [cmd for cmd in self.commands if cmd[-1] == "build-for-testing"]
+        batches = [cmd for cmd in self.commands if cmd[-1] == "test-without-building"]
+        self.assertEqual((len(builds), len(batches), len(self.rows), len(self.devices)), (1, 3, 3, 2))
+        self.assertEqual(len({cmd[cmd.index("-derivedDataPath")+1] for cmd in builds+batches}), 1)
+        self.assertEqual(len({cmd[cmd.index("-destination")+1] for cmd in builds+batches}), 1)
+        self.assertTrue(all(set(x.UNSIGNED) <= set(cmd) for cmd in self.commands if cmd[0] == "xcodebuild"))
+        self.assertFalse(any("CODE_SIGN_IDENTITY=-" in cmd for cmd in self.commands))
+        self.assertEqual(len({cmd[cmd.index("-derivedDataPath")+1] for cmd in self.commands if "-derivedDataPath" in cmd}), 2)
+        self.commands.clear()
+        repair = f.prepare("repair", SCOPE, [first, result], ["attachment-tray"])
+        self.fail.clear()
+        fixed = self.execute(repair)
+        self.assertEqual(f.verdict(repair, fixed), "REPAIR_ONLY")
+        self.assertEqual(set(fixed["outcomes"]), {TRAY, VOICE})
+        self.assertFalse(any("Tools/upgrade-simulator.py" in cmd or cmd[-1] == "build" for cmd in self.commands))
+        final = f.prepare("final", SCOPE, [repair, fixed])
+        done = self.execute(final)
+        self.assertEqual(f.verdict(final, done), "ACCEPTED")
+        self.assertEqual(len(done["outcomes"]), 10)
+
+    def test_independent_failures_and_early_predecessor_check(self):
+        first = f.prepare("first", SCOPE)
+        self.fail = {"previous", "device", TRAY}
+        failed = self.execute(first)["outcomes"]
+        self.assertEqual(failed["device"][0], "failed")
+        self.assertEqual(failed[TRAY][0], "failed")
+        self.assertEqual(failed[VOICE], x.PASSED)
+        self.assertEqual(failed["seed"], ("blocked", "migration.fixture"))
+        self.assertLess(next(i for i, c in enumerate(self.commands) if "--preflight" in c),
+                        next(i for i, c in enumerate(self.commands) if c[-1] == "build"))
+        self.fail = {"ui", "keychain"}
+        failed = self.execute(first)["outcomes"]
+        self.assertEqual(failed[TRAY], ("blocked", "ui.compile"))
+        self.assertEqual(failed["seed"], ("failed", "keychain.-34018"))
+        self.assertEqual(failed["upgrade"][0], "blocked")
+        self.fail = {"reopen"}
+        self.assertEqual(self.execute(first)["outcomes"]["reopen"][0], "failed")
+
+
+class UpgradeTests(unittest.TestCase):
+    """Exercise the actual two-copy upgrade probe, substituting only the Apple commands."""
+    def probe(self, fault=""):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            runner = root / "scratch"
+            runner.mkdir()
+            folder = runner / "data/Library/Application Support/ChaoXi"
+            folder.mkdir(parents=True)
+            script = root / "Tools/upgrade-simulator.py"
+            for path in ("Tools/upgrade-simulator.py", "Validation/Upgrade.swift.fragment"):
+                (root / path).parent.mkdir()
+                shutil.copyfile(x.ROOT / path, root / path)
+            anchor = "            let archive = try LocalArchive.appData()"
+            sources = (root / "Build/Previous", root)
+            for source, (version, build) in zip(sources, x.RELEASES[-2:]):
+                for path in ("Core", "Resources", "ChaoXi.xcodeproj"):
+                    (source / path).mkdir(parents=True)
+                (source / "Core/AppStore.swift").write_text(anchor)
+                (source / "Resources/Preview.json").write_text('{"source":"preview-only","complete":true}')
+                (source / "ChaoXi.xcodeproj/project.pbxproj").write_text(
+                    f"CURRENT_PROJECT_VERSION = {build}; MARKETING_VERSION = {version};")
+            device = str(uuid.uuid4()).upper()
+            derived, storage, calls = set(), set(), []
+
+            def build_app(cmd, cwd, check):
+                self.assertEqual(cmd[0], "xcodebuild")
+                for arg in ("iphonesimulator", "CODE_SIGN_IDENTITY=-", "DEVELOPMENT_TEAM=",
+                            "PROVISIONING_PROFILE_SPECIFIER=", "platform=iOS Simulator,id=" + device):
+                    self.assertIn(arg, cmd)
+                self.assertTrue(cwd.is_relative_to(runner))
+                output = Path(cmd[cmd.index("-derivedDataPath")+1])
+                version, number = x.RELEASES[-2:][len(derived)]
+                derived.add(output)
+                injected = (cwd / "Core/AppStore.swift").read_text("utf8")
+                self.assertIn(f'precondition(build == "{number}"', injected)
+                self.assertIn('try Secret.linkToken.read() == "synthetic-local"', injected)
+                config = "Debug" if number == x.RELEASES[-2][1] else "Release"
+                self.assertEqual(cmd[cmd.index("-configuration")+1], config)
+                if config == "Release":
+                    self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG UPGRADE_CURRENT", cmd)
+                app = output / f"Build/Products/{config}-iphonesimulator/ChaoXi.app"
+                app.mkdir(parents=True)
+                info = dict(CFBundleIdentifier="com.chengslog.chaoxi", CFBundleVersion=number,
+                            CFBundleShortVersionString=version, CFBundleSupportedPlatforms=["iPhoneSimulator"])
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+
+            def sim(cmd, **kw):
+                if cmd[0] == "codesign":
+                    return "Signature=adhoc\n" + ("Authority=Unexpected" if fault == "identity" else "")
+                self.assertEqual(cmd[:2], x.SIM)
+                if cmd[2] == "list":
+                    return f"ChaoXi-Test-example ({device}) (Booted)"
+                self.assertEqual(cmd[3], device)
+                calls.append(cmd[2])
+                if cmd[2] == "get_app_container":
+                    return str(runner / "data")
+                if cmd[2] == "launch":
+                    storage.add(uuid.UUID(cmd[cmd.index("-TestStorage")+1]))
+                    stage = kw["env"]["SIMCTL_CHILD_UPGRADE_STAGE"]
+                    if fault == "keychain":
+                        (folder / "fixture.seed-keychain-status--34018").touch()
+                    else:
+                        (folder / ("fixture." + stage)).write_bytes(b"ok")
+                return ""
+
+            with patch.object(subprocess, "run", side_effect=build_app), patch.object(subprocess, "check_output", side_effect=sim), \
+                    patch.dict(os.environ, GITHUB_ACTIONS="true", RUNNER_TEMP=tmp), \
+                    patch.object(sys, "argv", [str(script), device, str(runner)]):
+                runpy.run_path(str(script), run_name="__main__")
+            self.assertEqual((len(derived), len(storage)), (2, 1))
+            self.assertEqual(calls, ["install", "launch", "get_app_container", "terminate"] * 2 +
+                             ["launch", "get_app_container", "terminate"])
+            for source in sources:
+                self.assertEqual((source / "Core/AppStore.swift").read_text(), anchor)
+
+    def test_private_scratch_only_and_in_place_reopen(self):
+        self.probe()
+
+    def test_wrong_identity_and_keychain_status(self):
+        with self.assertRaisesRegex(SystemExit, "ad hoc"):
+            self.probe("identity")
+        with redirect_stdout(io.StringIO()) as log, self.assertRaisesRegex(SystemExit, "keychain"):
+            self.probe("keychain")
+        self.assertIn("Keychain OSStatus seed -34018", log.getvalue())
+
+
+def replay(directory):
+    """Read only the saved, redacted build-51 rows. Never issue a current receipt."""
+    paths = sorted(directory.glob("checks-*.json"))
+    if not paths:
+        raise SystemExit("No redacted checks-*.json records")
+    for path in paths:
+        old = f.read(path)
+        evidence = x.Cases(UI)
+        with redirect_stdout(io.StringIO()):
+            for row in old["ui_results"]:
+                evidence.observe(line(row["name"], row["outcome"]))
+            for event in old["milestones"]:
+                evidence.observe(event)
+            counts = old.get("counts")
+            for event in old["milestones"]:
+                if event.startswith("Test report ") and not counts:
+                    counts = ast.literal_eval(event.removeprefix("Test report "))
+            outcomes = evidence.finish(0 if evidence.success else 65, counts)
+            stages = {}
+
+            def replay_probe(cmd, observe):
+                for event in old["milestones"]:
+                    observe(event)
+                return int(old["conclusion"] != "success")
+
+            with patch.object(x, "stream", side_effect=replay_probe):
+                x.migration(None, None, stages, {})
+        failed = [name for name in UI if outcomes[name][0] == "failed"]
+        gaps = [g["clearance"] for g in old.get("geometry", []) if "clearance" in g]
+        print("REPLAY ONLY", old["id"], "observed", len(evidence.seen), "summary-matched",
+              sum(row == x.PASSED for row in outcomes.values()), "failed", failed,
+              "min gap", min(gaps, default=None), "upgrade", [k for k, v in stages.items() if v == x.PASSED])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--replay":
+        replay(Path(sys.argv[2]))
+    else:
+        print("OFFLINE   Synthetic tests only. No Xcode, signing, packaging or network.", flush=True)
+        unittest.main(verbosity=2, buffer=True)

@@ -472,6 +472,33 @@ struct TaskDeletionReview: Equatable {
     }
 }
 
+// One slot per lazy child. No enumerated array or optional second view per
+// task. The draft has a stable scroll target even at the end of a long group.
+struct TaskSlots: RandomAccessCollection {
+    struct Element: Identifiable {
+        let id: String
+        let row: TodoItem?
+        let nextID: String?
+    }
+    let group: TaskBucket
+    let showDone: Bool
+    var startIndex: Int { 0 }
+    var endIndex: Int {
+        group.rows.count + (showDone ? group.doneRows.count : 0) + (group.entryIndex == nil ? 0 : 1)
+    }
+    private func row(_ i: Int) -> TodoItem? {
+        guard i < endIndex, i != group.entryIndex else { return nil }
+        let j = i - ((group.entryIndex ?? endIndex) < i ? 1 : 0)
+        return j < group.rows.count ? group.rows[j] : group.doneRows[j - group.rows.count]
+    }
+    subscript(i: Int) -> Element {
+        guard let row = row(i) else { return Element(id: "task.entry.host", row: nil, nextID: nil) }
+        let done = i >= group.rows.count + (group.entryIndex == nil ? 0 : 1)
+        return Element(id: group.id + (done ? "-done-row:" : "-row:") + row.id,
+                       row: row, nextID: self.row(i + 1)?.id)
+    }
+}
+
 struct TaskBucket: Identifiable {
     let id: String
     let title: String
@@ -533,26 +560,35 @@ extension Workspace {
     }
     // The editor still uses an empty evening bucket. Both visible lists omit its header until needed.
     func todayPreview(on day: DayBoundary) -> [TaskBucket] {
-        buckets(.list(.today), day: day).compactMap { group in
+        Self.todayPreview(from: buckets(.list(.today), day: day))
+    }
+    static func todayPreview(from groups: [TaskBucket]) -> [TaskBucket] {
+        groups.compactMap { group in
             guard group.id == "day" else { return group.isVisible(project: false) ? group : nil }
             var preview = group
             preview.rows = Array(group.rows.prefix(4))
             return preview
         }
     }
-    func buckets(_ scope: TaskScope, day: DayBoundary, filter: String? = nil, adding: TaskDraft? = nil) -> [TaskBucket] {
+    func buckets(_ scope: TaskScope, day: DayBoundary, filter: String? = nil, adding: TaskDraft? = nil,
+                 source: TaskSource? = nil) -> [TaskBucket] {
+        let source = source ?? TaskSource(self)
+        let areaID = filter.flatMap { $0.hasPrefix("area:") ? String($0.dropFirst(5)) : nil }
+        let projectID = filter.flatMap { $0.hasPrefix("project:") ? String($0.dropFirst(8)) : nil }
+        let tag = filter.map { $0.hasPrefix("tag:") ? String($0.dropFirst(4)) : $0 }
         func match(_ item: TodoItem) -> Bool {
-            guard let filter else { return true }
-            if filter.hasPrefix("area:") { return belongs(item, to: .areas, id: String(filter.dropFirst(5))) }
-            if filter.hasPrefix("project:") { return item.projectId == String(filter.dropFirst(8)) }
+            guard let filter, let tag else { return true }
+            if let areaID { return item.areaId == areaID || item.projectId.flatMap { source.projects[$0]?.areaId } == areaID }
+            if let projectID { return item.projectId == projectID }
             if filter == "direct" { return item.projectId == nil }
             if filter == "no-tag" { return item.tags?.isEmpty != false }
-            let tag = filter.hasPrefix("tag:") ? String(filter.dropFirst(4)) : filter
             return item.tags?.contains(tag) == true
         }
-        var entries = tasks(scope, on: day).filter(match)
+        var entries = tasks(scope, on: day, source: source)
+        if filter != nil { entries = entries.filter(match) }
         let entry = adding.flatMap { draft -> TaskDraft? in
-            guard !draft.existing, scope != .list(.logbook), task(draft.id) == nil else { return nil }
+            guard !draft.existing, scope != .list(.logbook),
+                  !source.rows.contains(where: { $0.id == draft.id }) else { return nil }
             return draft
         }
         if let entry {
@@ -600,16 +636,32 @@ extension Workspace {
                 }
             }
         case .directory(.projects, let id):
-            if let project = group(.projects, id: id) {
-                let done = completed(scope, day: day).filter(match)
+            if let project = source.projects[id] {
+                // Match section(for:) including legacy stages and missing headings.
+                // Resolve each row once and retain the order within every bucket.
+                let headings = Set((project.headings ?? []).map(\.id))
+                var stages: [String: String] = [:]
+                for stage in project.goal?.stages ?? [] where stage.archived != true && stages[stage.id] == nil {
+                    stages[stage.id] = stage.headingId.flatMap { headings.contains($0) ? $0 : nil } ?? stage.id
+                }
+                func section(_ row: TodoItem) -> String {
+                    if let h = row.headingId, headings.contains(h) { return h }
+                    return row.goalStageId.flatMap { stages[$0] } ?? "none"
+                }
+                let done = source.rows.filter {
+                    $0.parentId == nil && $0.done && $0.projectId == id && match($0)
+                }.sorted { ($0.completedDate ?? 0) > ($1.completedDate ?? 0) }
+                let pendingBySection = Dictionary(grouping: entries, by: section)
+                let doneBySection = Dictionary(grouping: done, by: section)
+                let folded = local.optionsValue.foldedProjects?.contains(id) == true
                 for key in project.groupIDs {
-                    let rows = entries.filter { project.section(for: $0) == key }
-                    let sectionDone = done.filter { project.section(for: $0) == key }
+                    let rows = pendingBySection[key] ?? []
+                    let sectionDone = doneBySection[key] ?? []
                     // Empty sections (including the ungrouped destination) remain drop targets.
                     groups.append(TaskBucket(
                         id: key, title: key == "none" ? "未分组" : project.groupTitle(key), rows: rows,
                         doneRows: sectionDone,
-                        collapsed: local.optionsValue.foldedProjects?.contains(id) == true,
+                        collapsed: folded,
                         doneCount: sectionDone.count))
                 }
             }

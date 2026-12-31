@@ -243,11 +243,13 @@ extension GroupItem {
     }
     var groupIDs: [String] {
         let normal = (headings ?? []).sorted { $0.order < $1.order }.map(\.id)
-        let legacy = (goal?.stages ?? []).filter { $0.archived != true && !normal.contains($0.headingId ?? "") }
+        let headingIDs = Set(normal)
+        let legacy = (goal?.stages ?? []).filter { $0.archived != true && !headingIDs.contains($0.headingId ?? "") }
             .map(\.id)
         let base = normal + legacy + ["none"]
+        let allowed = Set(base)
         var visited = Set<String>()
-        return ((groupOrder ?? []) + base).filter { base.contains($0) && visited.insert($0).inserted }
+        return ((groupOrder ?? []) + base).filter { allowed.contains($0) && visited.insert($0).inserted }
     }
     func groupTitle(_ id: String) -> String {
         if id == "none" { return "进行中" }

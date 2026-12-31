@@ -271,12 +271,12 @@ path, = re.findall(rb"<path\b[^>]+/>", drawing.read_bytes())
 assert hashlib.sha256(path).hexdigest() == "0c41414622bb117a57cef41cd574be0647ca9cc7d60e2ef7070d9b0f43f62ad3"
 assert hashlib.sha256((assets/"AppIcon.appiconset/LayoLink.png").read_bytes()).hexdigest() == (
     "100f511188d784b6d0be494b578308aeef4ba898499b99ae7fad1509cfe182b3")
-header = files["Styles.swift"].split("private struct HomeSettings:", 1)[1].split("private struct HomeMetadata:", 1)[0]
+header = files["Styles.swift"].split("private struct HomeSettings:", 1)[1].split("@MainActor private func homeDate", 1)[0]
 assert 'app.go(.settings)' in header and '.cxID("settings")' in header
 metrics = (root/"Core/Interaction.swift").read_text(encoding="utf8").split("enum ToolbarMetrics {", 1)[1].split("}", 1)[0]
 assert re.search(r"static let brandHeight: CGFloat = 22\s*$", metrics, re.M)
 assert re.search(r"static let diameter: CGFloat = 44\s*$", metrics, re.M)
-assert "LayoBrandMark(height: ToolbarMetrics.brandHeight)" in header
+assert "LayoBrandMark(height: markHeight)" in header
 # The original vector is a closed polyline. Verify all vertices, including the
 # furthest diagonal rather than just four points on the horizontal/vertical axes.
 original, = re.findall(rb'\sd="([^"]+)"', path)
@@ -293,15 +293,26 @@ scale = 22/height
 clearance = 22 - max(((x-335.5)**2+(y-372)**2)**.5*scale for x,y in points)
 assert abs(width*scale-19.8)<.25 and abs(height*scale-22)<.001 and clearance>=9
 print(f"PASS   {len(points)} network-L vertices, visible {width*scale:.3f}x{height*scale:.3f}pt, radial clearance {clearance:.3f}pt")
-frame = "frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)"
-assert header.count(frame) == 2 and frame in files["Panels.swift"]
+for step in range(65):
+    diameter = 56 - 12 * step / 64
+    optical = 32 - 10 * step / 64
+    scale = optical / height
+    clearance = diameter/2 - max(((x-335.5)**2+(y-372)**2)**.5*scale for x,y in points)
+    assert abs(height*scale-optical) < .001 and clearance >= 9
+    assert 744 * scale + optical/4 <= diameter
+print("PASS   65 root settings diameters, uncropped 32→22pt ink and >=9pt radial clearance")
+assert header.count("frame(width: diameter, height: diameter)") == 2
+assert "frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)" in files["Panels.swift"]
 assert ".glassEffect(.regular.interactive(!still), in: .circle)" in header
 assert "ThemeBadge" not in files["Settings.swift"]
 assert files["Tasks.swift"].count("HomeFeed(title:") == 2 and files["Portfolio.swift"].count("HomeFeed(title:") == 1
 assert "HomeSyncButton(status:" in files["Styles.swift"] and ".task(id: app.linkBusy)" in files["Styles.swift"]
 assert '.cxID("home.sync")' in files["PhoneSync.swift"]
 assert all(".taskSectionAnchor(group," in files[name] for name in ["Tasks.swift", "TaskPage.swift"])
-assert ".taskAnchor(.context)" in files["Tasks.swift"] and ".taskAnchor(.context)" in files["TaskPage.swift"]
+for name in ("Tasks.swift", "TaskPage.swift"):
+    assert ".taskAnchor(.context, when: editingID != nil)" in files[name]
+    assert "editing: editingID != nil" in files[name]
+    assert ".taskSlot(" in files[name] and "selected: editingID" in files[name]
 assert ".pageMargins()" in files["TaskCard.swift"]
 assert 'tabBarMinimizeBehavior' not in "".join(files.values())
 assert not any(re.search(r'"[^"\n]*(?:LayoDS|v2\.[345]|Apple 智能|从思源创建)', x, re.I) for x in files.values())
@@ -310,4 +321,4 @@ for width in (320,360,375,390,402,430,440):
     orb = 48 if width <= 360 else 54
     assert (width - 2 * inset - 2 * orb - 16 - 8) / 3 >= 44, width
     assert width - 2 * (inset + 16.5) >= 5 * 44 + 4 * 2 + 2 * 3, width
-print("PASS   Brand vector, app icon, lifted 44pt network-L glass, unified native bars, anchored editors and 320–440pt touch budgets")
+print("PASS   Brand vector, app icon, adaptive network-L glass, native detail bars, anchored editors and 320–440pt touch budgets")

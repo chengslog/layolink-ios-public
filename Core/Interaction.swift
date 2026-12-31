@@ -21,53 +21,75 @@ enum BrandMarkGeometry {
     }
 }
 
-/// Only the Today root owns this visual state. Its scroll view keeps a constant content inset.
-struct TodayHeadingMotion: Equatable {
-    static let travel: CGFloat = 48
-    private(set) var offset: CGFloat = 0
-    private(set) var progress: CGFloat = 0
-    private var snap: (offset: CGFloat, target: CGFloat)?
+/// Coordinates are relative to the safe area. Only the scroll view supplies
+/// displacement. There is no second, independently animated or snapped position.
+struct RootHeaderMetrics: Equatable {
+    static let travel: CGFloat = 64
+    static let topInset: CGFloat = 16
+    static let expandedDiameter: CGFloat = 56
+    static let expandedMarkHeight: CGFloat = 32
+    private static let gap: CGFloat = 8
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.offset == rhs.offset && lhs.progress == rhs.progress
-            && lhs.snap?.offset == rhs.snap?.offset && lhs.snap?.target == rhs.snap?.target
+    let progress: CGFloat
+    private let extra: CGFloat
+
+    static func offset(_ y: CGFloat) -> CGFloat { min(travel, max(0, y)) }
+
+    init(offset: CGFloat, textScale: CGFloat = 1) {
+        progress = Self.offset(offset) / Self.travel
+        // Same chrome cap as ReadingSize. Reserve extra line spacing once,
+        // independent of sync state and the current scroll position.
+        extra = max(0, min(1.35, textScale) - 1) * 24
     }
 
-    mutating func track(_ y: CGFloat, reduced: Bool) {
-        offset = max(0, y)
-        if reduced {
-            snap = nil
-            if offset >= Self.travel + 4 { progress = 1 }
-            else if offset <= Self.travel - 4 { progress = 0 }
-            else { progress = progress >= 0.5 ? 1 : 0 }
-            return
-        }
-        let raw = min(1, offset / Self.travel)
-        if let anchor = snap, raw > 0, raw < 1 {
-            let towardEnd = anchor.target == 1 ? offset >= anchor.offset : offset <= anchor.offset
-            if towardEnd {
-                // A continued scroll after a visual snap must never reverse the heading.
-                progress = anchor.target
-                // Move the anchor along too, so the first reverse pixel (even
-                // after a second, same-direction swipe) moves the heading.
-                snap = (offset, anchor.target)
-                return
-            }
-            let remaining = 1 - abs(offset - anchor.offset) / 16
-            if remaining > 0 {
-                progress = min(1, max(0, raw + (anchor.target - anchor.offset / Self.travel) * remaining))
-                return
-            }
-        }
-        progress = raw
-        snap = nil
+    var diameter: CGFloat {
+        Self.expandedDiameter + (ToolbarMetrics.diameter - Self.expandedDiameter) * progress
     }
+    var markHeight: CGFloat {
+        Self.expandedMarkHeight + (ToolbarMetrics.brandHeight - Self.expandedMarkHeight) * progress
+    }
+    var axis: CGFloat { Self.topInset + diameter / 2 }
+    var titleSize: CGFloat { 30 - 6 * progress }
+    var subtitleOpacity: Double { Double(max(0, 1 - 2 * progress)) }
 
-    mutating func settle(reduced: Bool) {
-        let raw = offset / Self.travel
-        guard !reduced, raw > 0.15, raw < 0.85 else { return }
-        progress = raw >= 0.5 ? 1 : 0
-        snap = (offset, progress)
+    // 106 → 72pt at standard size. Keep both scroll insets constant and
+    // compensate only the moving cards, so the first card clears the logo
+    // at 64pt and the last card still ends exactly at the dock's clearance.
+    var expandedHeight: CGFloat { Self.topInset + Self.expandedDiameter / 2 + 34 + extra + 28 }
+    // Keep the extra space through the fade. Interpolating it away early
+    // pushes a 44pt healthy-state target into the large title mid-scroll.
+    private var compactHeight: CGFloat { Self.topInset + ToolbarMetrics.diameter + 12 + extra }
+    var compensation: CGFloat { Self.travel - (expandedHeight - compactHeight) }
+    var cardTranslation: CGFloat { compensation * progress }
+    var height: CGFloat { expandedHeight - Self.travel * progress + cardTranslation }
+    var fadeHeight: CGFloat { 14 - 6 * progress }
+
+    /// The measured text, status and button use the same origin. A single
+    /// status control first clears the summary, then closes the horizontal gap.
+    func labels(width: CGFloat, title: CGSize, subtitle: CGSize, status: CGSize?, persistent: Bool)
+        -> (title: CGRect, subtitle: CGRect, status: CGRect?)
+    {
+        let room = max(0, width - Self.expandedDiameter - Self.gap)
+        let badgeWidth = min(status?.width ?? 0, room * 0.4)
+        let budget = max(0, room - (status == nil ? 0 : badgeWidth + Self.gap))
+        let titleWidth = min(title.width, budget * titleSize / 30)
+        let subtitleWidth = min(subtitle.width, budget)
+        let distance = 34 + extra
+        let summaryY = axis + distance - 6 * progress
+        let badgeHeight = status?.height ?? 0
+        let targetY = persistent ? summaryY : min(summaryY, height - badgeHeight / 2)
+        let rowY = max(targetY, axis + (title.height + subtitle.height) / 2 + 1)
+        let titleFrame = CGRect(x: 0, y: axis - title.height / 2, width: titleWidth, height: title.height)
+        let subtitleFrame = CGRect(x: 0, y: rowY - subtitle.height / 2, width: subtitleWidth, height: subtitle.height)
+        guard status != nil else { return (titleFrame, subtitleFrame, nil) }
+
+        let rise = persistent ? min(1, progress / 0.40) : 0
+        let slide = persistent ? min(1, max(0, (progress - 0.40) / 0.14)) : 0
+        let start = max(titleWidth, subtitleWidth)
+        let x = start + (titleWidth - start) * slide + Self.gap
+        let y = persistent ? axis + distance * (1 - rise) : targetY
+        let badgeFrame = CGRect(x: x, y: y - badgeHeight / 2, width: badgeWidth, height: badgeHeight)
+        return (titleFrame, subtitleFrame, badgeFrame)
     }
 }
 
@@ -254,23 +276,8 @@ enum PageSpacing {
     }
     static let homeInset: CGFloat = 16
 
-    // Fallback heading on older systems. The settings control keeps the same
-    // dimensions as the native bar, including after the title collapses.
-    struct HomeHeading {
-        static let gap: CGFloat = 14
-        static let separation: CGFloat = 14
-        static let contentInset: CGFloat = 16
-        static let corner: CGFloat = 20
-        let topInset: CGFloat
-        let minimumHeight: CGFloat
-        let titleSize: CGFloat
-
-        init(viewport: CGSize) {
-            let compact = viewport.height < 610 || viewport.width <= 360
-            topInset = compact ? 10 : 14
-            minimumHeight = compact ? 48 : 54
-            titleSize = compact ? 28 : 30
-        }
+    static func homeMargin(width: CGFloat) -> CGFloat {
+        width <= 360 ? sideMargin(width: width) : 20
     }
 
     // Leave room for a header and an editable field before spending space on margins.

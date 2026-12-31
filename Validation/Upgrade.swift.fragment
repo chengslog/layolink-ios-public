@@ -13,9 +13,9 @@ import Security
         try Data().write(to: parent.appendingPathComponent("fixture." + stage + "-" + name))
     }
 #if UPGRADE_CURRENT
-    precondition(build == "51" && (stage == "upgrade" || stage == "reopen"))
+    precondition(build == "__CURRENT_BUILD__" && (stage == "upgrade" || stage == "reopen"))
 #else
-    precondition(build == "50" && stage == "seed")
+    precondition(build == "__PREVIOUS_BUILD__" && stage == "seed")
 #endif
     precondition(archive.file.lastPathComponent.hasPrefix("ui-") && sample.source == "preview-only")
     let defaults = UserDefaults.standard

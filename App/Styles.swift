@@ -441,11 +441,12 @@ struct TopBarSurface: View {
 private struct TopBarFade: View {
     @Environment(\.cxReduceTransparency) private var opaque
     var compact = false
+    var depth: CGFloat = 14
     var body: some View {
         if !opaque {
             // The native compact bar extends through its 10pt scroll edge.
             let overlap: CGFloat = compact ? PageSpacing.fade : 0
-            let height: CGFloat = overlap + (compact ? 18 : 14)
+            let height: CGFloat = overlap + (compact ? 18 : depth)
             LinearGradient(stops: [
                 .init(color: .canvasEdge, location: 0),
                 .init(color: .canvasEdge, location: overlap / height),
@@ -825,29 +826,21 @@ struct AirHeroCard<Content: View>: View {
     }
 }
 
-private struct HomeTitle: View {
-    let title: String
-    let size: CGFloat
-    var body: some View {
-        Text(title).cx(size, .bold, capped: true).tracking(-0.6)
-            .foregroundStyle(Color.ink).lineLimit(1)
-            .accessibilityAddTraits(.isHeader).cxID("home.title")
-    }
-}
-
-// 44x44pt lifted native Liquid Glass button housing the official 22pt net-height network-L mark.
 private struct HomeSettings: View {
     @Environment(AppStore.self) private var app
     @Environment(\.cxReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var still
+    let diameter: CGFloat
+    let markHeight: CGFloat
+
     var body: some View {
         Button { app.go(.settings) } label: {
-            LayoBrandMark(height: ToolbarMetrics.brandHeight)
-                .frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)
+            LayoBrandMark(height: markHeight)
+                .frame(width: diameter, height: diameter)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .frame(width: ToolbarMetrics.diameter, height: ToolbarMetrics.diameter)
+        .frame(width: diameter, height: diameter)
         .modifier(HomeSettingsGlass(opaque: opaque, still: still))
         .accessibilityLabel("设置").accessibilityHint("打开设置")
         .accessibilityShowsLargeContentViewer { Label("设置", systemImage: "slider.horizontal.3") }
@@ -889,52 +882,6 @@ private struct HomeSettingsGlass: ViewModifier {
     return date + " · " + app.day.weekday
 }
 
-private struct HomeMetadata: View {
-    @Environment(AppStore.self) private var app
-    let hint: String?
-    @State private var showPoll = false
-
-    private var subtitle: String { hint ?? homeDate(app) }
-
-    var body: some View {
-        let caption = Text(subtitle).cx(12, capped: true).monospacedDigit().foregroundStyle(Color.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true).cxID("home.subtitle")
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                caption.fixedSize()
-                if let status = app.homeSyncStatus(showPoll: showPoll) {
-                    HomeSyncButton(status: status).fixedSize()
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                caption
-                if let status = app.homeSyncStatus(showPoll: showPoll) {
-                    HomeSyncButton(status: status)
-                }
-            }
-        }
-        .task(id: app.linkBusy) {
-            showPoll = false
-            guard app.linkBusy else { return }
-            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            showPoll = app.linkBusy
-        }
-    }
-}
-
-private struct CompactSync: View {
-    @Environment(AppStore.self) private var app
-    var body: some View {
-        if let status = app.homeSyncStatus() {
-            Button { app.go(.transfer) } label: {
-                Circle().fill(status.tone.foreground).frame(width: 8, height: 8)
-                    .padding(4).background(status.tone.background, in: Circle()).hitArea()
-            }
-            .accessibilityLabel("同步状态，" + status.title(on: app.day)).cxID("home.compact.sync")
-        }
-    }
-}
-
 struct IsolatedToolbarItem<Content: View>: ToolbarContent {
     let placement: ToolbarItemPlacement
     @ViewBuilder let content: () -> Content
@@ -953,78 +900,84 @@ struct IsolatedToolbarItem<Content: View>: ToolbarContent {
     }
 }
 
-/// The large native title scrolls under the trailing toolbar. Only Today needs a
-/// single title on the same axis as a fixed mark and a prescribed 48pt travel.
-private struct TodayHeading: View {
+/// Measure the real localized labels in the current font. Placement never
+/// writes a measured frame back into view state or the scroll view's insets.
+private struct RootHeaderLabels: Layout {
+    let metrics: RootHeaderMetrics
+    let persistent: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: metrics.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let status = subviews.count > 2 ? subviews[2] : nil
+        let frames = metrics.labels(
+            width: bounds.width,
+            title: subviews[0].sizeThatFits(.unspecified),
+            subtitle: subviews[1].sizeThatFits(.unspecified),
+            status: status?.sizeThatFits(.unspecified),
+            persistent: persistent
+        )
+        func place(_ item: LayoutSubview, _ frame: CGRect) {
+            item.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.midY),
+                       anchor: .leading, proposal: ProposedViewSize(width: frame.width, height: nil))
+        }
+        place(subviews[0], frames.title)
+        place(subviews[1], frames.subtitle)
+        if let status, let frame = frames.status { place(status, frame) }
+    }
+}
+
+private struct RootHeading: View {
     @Environment(AppStore.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.cxReduceTransparency) private var opaque
     @State private var showPoll = false
     @State private var retained: HomeSyncStatus?
-    @Environment(\.cxReduceTransparency) private var opaque
-    @State private var hasShownCaption = false
-    @State private var captionOpacity = 1.0
-    @State private var headingOpacity = 1.0
-    @State private var reducedCompact = false
-    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
-    @Environment(\.cxLargerText) private var large
     let title: String
-    let progress: CGFloat
-    let showActions: Bool
-    let leading: CGFloat
+    let hint: String?
+    let metrics: RootHeaderMetrics
+
+    private var showsHomeActions: Bool {
+        app.path.isEmpty && !app.assistantOpen && app.editor == nil && !app.showMenu
+            && !app.activePanel && app.folderReveal == nil && !app.composing && app.taskDraft == nil
+    }
 
     private var status: HomeSyncStatus? { app.homeSyncStatus(showPoll: showPoll) }
     private var caption: HomeSyncStatus? { HomeSyncStatus.caption(for: status, retaining: retained) }
 
     var body: some View {
-        let position = reduced ? (reducedCompact ? CGFloat(1) : 0) : progress
-        let compact = position >= 0.5
-        let size = 30 - 13 * position
-        let extra = max(0, min(1.35, textScale * (large ? 1.10 : 1)) - 1) * 18
-        ZStack(alignment: .topLeading) {
-            Text(title).cx(size, compact ? .semibold : .bold, capped: true)
-                .tracking(-0.6 * (1 - position))
-                .foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.8)
-                .accessibilityAddTraits(.isHeader).cxID("home.title")
-                .frame(height: 44 - 22 * position).offset(y: 2 + 3 * position)
-            Group {
-                if compact {
-                    compactSubtitle
-                } else {
-                    HStack(spacing: 8) {
-                        date
-                        if showActions, let caption { HomeSyncButton(status: caption).layoutPriority(1) }
-                    }
-                }
+        let persistent = caption?.compactCaption != nil
+        let visible = metrics.subtitleOpacity > 0
+        RootHeaderLabels(metrics: metrics, persistent: persistent) {
+            Text(title).cx(metrics.titleSize, .bold, capped: true)
+                .tracking(-0.02 * metrics.titleSize).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader).cxID("home.title")
+            Text(hint ?? homeDate(app)).cx(12, capped: true).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.inkSecondary)
+                .opacity(metrics.subtitleOpacity).accessibilityHidden(!visible).cxID("home.subtitle")
+            if showsHomeActions, let caption {
+                // The same hit target travels with a fault or pending operation.
+                // A successful timestamp fades away with the regular summary.
+                HomeSyncButton(status: caption)
+                    .opacity(persistent ? 1 : metrics.subtitleOpacity)
+                    .allowsHitTesting(persistent || visible)
+                    .accessibilityHidden(!persistent && !visible)
             }
-            .frame(height: 44)
-            .offset(y: 32 - 19 * position + extra * (1 - position))
-            .opacity(reduced ? captionOpacity : min(captionOpacity, Double(abs(position - 0.5) * 7)))
-            .transition(.identity)
         }
-        .opacity(headingOpacity)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, leading).padding(.trailing, 76)
-        .frame(height: 70 - 22 * position, alignment: .top)
         .overlay(alignment: .topTrailing) {
-            if showActions { HomeSettings().padding(.trailing, 20).padding(.top, 2) }
-        }
-        .background {
-            if opaque { TopBarSurface() }
-            else {
-                // An opaque status-bar edge, a softly diffused reading area
-                // and the same canvas color as the fade into the feed.
-                Rectangle().fill(.regularMaterial)
-                    .overlay {
-                        LinearGradient(stops: [.init(color: .canvasEdge, location: 0),
-                                               .init(color: .canvasEdge.opacity(0.75), location: 0.60),
-                                               .init(color: .canvasEdge, location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true)
+            if showsHomeActions {
+                HomeSettings(diameter: metrics.diameter, markHeight: metrics.markHeight)
+                    .padding(.top, RootHeaderMetrics.topInset)
             }
         }
-        .overlay(alignment: .bottom) { TopBarFade() }
+        .pageMargins()
+        .background {
+            backing
+                .overlay(alignment: .bottom) { TopBarFade(depth: metrics.fadeHeight) }
+                .padding(.bottom, metrics.fadeHeight)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
         .zIndex(1)
         .taskAnchor(.header)
         .task(id: app.linkBusy) {
@@ -1041,247 +994,98 @@ private struct TodayHeading: View {
             guard !Task.isCancelled, status == current else { return }
             retained = current?.isPendingCaption == true ? current : nil
         }
-        .task(id: reduced ? (progress >= 0.5 ? 1 : 0) : -1) {
-            let target = progress >= 0.5
-            guard reduced, reducedCompact != target else {
-                headingOpacity = 1
-                reducedCompact = target
-                return
-            }
-            // Two mutually exclusive fades. Changing both opacity values in
-            // one transaction would be coalesced, losing the reduced-motion cue.
-            withAnimation(.easeIn(duration: 0.06)) { headingOpacity = 0 }
-            do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
-            reducedCompact = target
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.07)) { headingOpacity = 1 }
-        }
-        .task(id: caption?.compactCaption) {
-            guard showActions, hasShownCaption else {
-                hasShownCaption = showActions
-                captionOpacity = 1
-                return
-            }
-            let value = caption?.compactCaption
-            captionOpacity = 0
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.12)) { captionOpacity = 1 }
-            if let value, UIAccessibility.isVoiceOverRunning {
+        .onChange(of: caption?.compactCaption) { _, value in
+            if showsHomeActions, let value, UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .announcement, argument: value)
             }
         }
     }
 
-    private var date: some View {
-        Text(homeDate(app)).cx(12, capped: true).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.inkSecondary)
-            .frame(maxHeight: 18).cxID("home.subtitle")
-    }
-
-    @ViewBuilder private var compactSubtitle: some View {
-        if showActions, let caption {
-            Button { app.go(.transfer) } label: {
-                HStack(spacing: 5) {
-                    if let text = caption.compactCaption {
-                        Circle().fill(caption.tone.foreground).frame(width: 6, height: 6)
-                        Text(text).cx(12, .medium, capped: true)
-                            .foregroundStyle(caption.tone.foreground).lineLimit(1).minimumScaleFactor(0.75).frame(maxHeight: 18)
-                    } else {
-                        date
-                    }
-                }.padding(.top, 20).hitArea()
-            }
-            .offset(y: -10)
-            .buttonStyle(.plain)
-            .accessibilityLabel(caption.compactCaption ?? homeDate(app))
-            .accessibilityHint("打开同步与数据").cxID("home.compact.sync")
-        } else { date }
-    }
-}
-
-private struct TodayFeed<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.cxScrollTail) private var tail
-    @State private var motion = TodayHeadingMotion()
-    let size: CGSize
-    let title: String
-    let showActions: Bool
-    let content: (CGSize) -> Content
-
-    var body: some View {
-        let margin = PageSpacing.sideMargin(width: size.width)
-        scrolling
-            .coordinateSpace(name: "today-feed")
-            .scrollIndicators(.hidden)
-            .softScrollEdge(bottomSoft: true)
-            .overlay(alignment: .top) {
-                TodayHeading(title: title, progress: motion.progress, showActions: showActions, leading: margin)
-            }
-            .background { Horizon(tab: .today) }
-            .onChange(of: reduced) { _, _ in track(motion.offset) }
-            .toolbar(.hidden, for: .navigationBar)
-    }
-
-    @ViewBuilder private var scrolling: some View {
-        if #available(iOS 18.0, *) {
-            feed
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    min(60, max(0, geometry.contentOffset.y + geometry.contentInsets.top))
-                } action: { _, offset in track(offset) }
-                .onScrollPhaseChange { _, next in
-                    if next == .idle { settle() }
+    @ViewBuilder private var backing: some View {
+        if opaque { TopBarSurface() }
+        else {
+            Rectangle().fill(.regularMaterial)
+                .overlay {
+                    LinearGradient(stops: [.init(color: .canvasEdge, location: 0),
+                                           .init(color: .canvasEdge.opacity(0.75), location: 0.60),
+                                           .init(color: .canvasEdge, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
                 }
-        } else {
-            feed.simultaneousGesture(DragGesture().onEnded { value in
-                if abs(value.predictedEndTranslation.height - value.translation.height) < 16 { settle() }
-            })
+                .ignoresSafeArea(edges: .top)
         }
-    }
-
-    private var feed: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: PageSpacing.groups) {
-                // Only the overlay changes size. Never alter the content offset when the header settles.
-                Color.clear.frame(height: 70).accessibilityHidden(true)
-                    .onGeometryChange(for: CGFloat.self) { geometry in
-                        if #available(iOS 18.0, *) { return 0 }
-                        return min(60, max(0, -geometry.frame(in: .named("today-feed")).minY))
-                    } action: { track($0) }
-                content(CGSize(width: size.width, height: max(0, size.height - tail)))
-            }
-            .padding(.horizontal, PageSpacing.sideMargin(width: size.width))
-            .padding(.bottom, tail)
-        }
-    }
-
-    private func track(_ offset: CGFloat) {
-        motion.track(offset, reduced: reduced)
-    }
-
-    private func settle() {
-        guard !reduced else { return }
-        withAnimation(LayoMotion.gestureSettle) { motion.settle(reduced: false) }
     }
 }
 
 struct HomeFeed<Content: View>: View {
     @Environment(AppStore.self) private var app
     @Environment(\.cxScrollTail) private var tail
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.cxLargerText) private var large
+    @Environment(\.cxSmallerText) private var small
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    @State private var offset: CGFloat = 0
+    @Namespace private var feedSpace
     let title: String
-    var hint: String? = nil
-    var coupledToday = false
-    @State private var compact = false
-    @ViewBuilder var content: (CGSize) -> Content
+    let hint: String?
+    private let cards: Content
 
-    // Native bar items live outside the content's z-order and accessibility group.
-    private var showsHomeActions: Bool {
-        app.path.isEmpty && !app.assistantOpen && app.editor == nil && !app.showMenu
-            && !app.activePanel && app.folderReveal == nil && !app.composing && app.taskDraft == nil
+    // Build the data-heavy cards in the parent, outside the scroll observation.
+    init(title: String, hint: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.hint = hint
+        cards = content()
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            if coupledToday {
-                TodayFeed(size: size, title: title, showActions: showsHomeActions, content: content)
-            } else {
-                standardFeed(size)
-            }
-        }
-    }
-
-    @ViewBuilder private func standardFeed(_ size: CGSize) -> some View {
-        let layout = PageSpacing.HomeHeading(viewport: size)
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            feed(size, layout: layout, customHeader: false)
-                .onScrollGeometryChange(for: Bool.self) { position in
-                    (position.contentOffset.y + position.contentInsets.top) > 36
-                } action: { _, collapsed in
-                    if compact != collapsed { compact = collapsed }
-                }
-                .background { Horizon(tab: app.tab) }
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar {
-                    if showsHomeActions {
-                        if compact && app.homeSyncStatus() != nil {
-                            ToolbarItem(placement: .topBarLeading) {
-                                CompactSync()
-                            }
-                        }
-                        IsolatedToolbarItem(placement: .topBarTrailing) {
-                            HomeSettings()
-                        }
-                    }
-                }
-        } else {
-            classicFeed(size, layout: layout)
-        }
-        #else
-        classicFeed(size, layout: layout)
-        #endif
-    }
-
-    private func feed(
-        _ size: CGSize, layout: PageSpacing.HomeHeading, customHeader: Bool, margin: CGFloat? = nil
-    ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: PageSpacing.groups) {
-                if customHeader {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HomeTitle(title: title, size: layout.titleSize)
-                            HomeMetadata(hint: hint)
-                        }
-                        Spacer(minLength: 4)
-                        if showsHomeActions && !compact { HomeSettings() }
-                    }
-                    .frame(minHeight: layout.minimumHeight)
-                    .padding(.top, layout.topInset)
-                    .onGeometryChange(for: Bool.self) { geo in
-                        geo.frame(in: .named("root-feed")).minY < -40
-                    } action: { compact = $0 }
-                    .accessibilityHidden(compact)
-                } else {
-                    HomeMetadata(hint: hint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                content(CGSize(width: size.width, height: max(0, size.height - tail)))
-            }
-            .padding(.horizontal, margin ?? PageSpacing.sideMargin(width: size.width))
-            .padding(.bottom, tail)
-        }
-        .coordinateSpace(name: "root-feed")
-        .scrollIndicators(.hidden)
-        .softScrollEdge(bottomSoft: true)
-    }
-
-    private func classicFeed(_ size: CGSize, layout: PageSpacing.HomeHeading) -> some View {
-        feed(size, layout: layout, customHeader: true)
-            .overlay(alignment: .top) {
-                if compact {
-                    ZStack {
-                        Text(title).cx(16, .medium, capped: true).accessibilityAddTraits(.isHeader)
-                        HStack {
-                            if showsHomeActions {
-                                CompactSync()
-                                Spacer()
-                                HomeSettings()
-                            }
-                        }.pageMargins()
-                    }
-                    .frame(height: 44)
-                    .fixedTopBar().transition(.opacity)
-                } else {
-                    TopBarSurface().frame(height: 0.5)
-                }
-            }
-            .animation(reduced ? LayoMotion.reducedFade : LayoMotion.microTap, value: compact)
+        let metrics = RootHeaderMetrics(offset: offset, textScale: textScale * (large ? 1.10 : small ? 0.93 : 1))
+        scrolling(metrics)
+            .coordinateSpace(name: feedSpace)
+            .scrollIndicators(.hidden)
+            .softScrollEdge(bottomSoft: true)
+            .overlay(alignment: .top) { RootHeading(title: title, hint: hint, metrics: metrics) }
+            .background { Horizon(tab: app.tab) }
             .toolbar(.hidden, for: .navigationBar)
+    }
+
+    @ViewBuilder private func scrolling(_ metrics: RootHeaderMetrics) -> some View {
+        if #available(iOS 18.0, *) {
+            feed(metrics)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    RootHeaderMetrics.offset(geometry.contentOffset.y + geometry.contentInsets.top)
+                } action: { _, value in track(value) }
+        } else {
+            feed(metrics)
+        }
+    }
+
+    private func feed(_ metrics: RootHeaderMetrics) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                headerSpace(metrics.expandedHeight)
+                VStack(alignment: .leading, spacing: PageSpacing.groups) { cards }
+                    .offset(y: metrics.cardTranslation)
+            }
+            .pageMargins()
+            .padding(.bottom, tail + metrics.compensation)
+        }
+    }
+
+    @ViewBuilder private func headerSpace(_ height: CGFloat) -> some View {
+        let spacer = Color.clear.frame(height: height).accessibilityHidden(true)
+        if #available(iOS 18.0, *) {
+            spacer
+        } else {
+            // Measure the fixed spacer, never the translated cards.
+            let space = feedSpace
+            spacer.onGeometryChange(for: CGFloat.self) { geometry in
+                RootHeaderMetrics.offset(-geometry.frame(in: .named(space)).minY)
+            } action: { track($0) }
+        }
+    }
+
+    private func track(_ value: CGFloat) {
+        // Direct manipulation only, including with Reduce Motion. No timer,
+        // idle snap or animation can keep the heading moving after the finger.
+        if offset != value { offset = value }
     }
 }
 

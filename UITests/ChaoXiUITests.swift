@@ -2,13 +2,15 @@ import XCTest
 import UIKit
 
 final class ChaoXiUITests: XCTestCase {
-    @MainActor private func boot(extraArguments: [String] = []) -> XCUIApplication {
+    @MainActor private func boot(extraArguments: [String] = [], dark: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        let storage = UUID().uuidString
         app.launchArguments = [
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens", "-TestStorage",
-            UUID().uuidString,
+            storage,
         ]
+        if dark { app.launchArguments += ["-test.assistant." + storage, "深色"] }
         app.launchArguments += extraArguments
         app.launch()
         _ = find(app, "tab.today")
@@ -32,13 +34,15 @@ final class ChaoXiUITests: XCTestCase {
     }
     // Toolbar accessibility frames often describe the glyph inside the system glass.
     // Measure the rendered circle separately from the label's bounding rectangle.
-    @MainActor private func checkToolbarCircle(_ app: XCUIApplication, _ element: XCUIElement, name: String) {
+    @MainActor private func checkToolbarCircle(
+        _ app: XCUIApplication, _ element: XCUIElement, name: String, expected: Int = 44
+    ) {
         let frame = settledFrame(element)
         XCTAssertTrue(element.isHittable, name)
-        let (diameter, contrast) = Pixels(app).rim(frame)
+        let (diameter, contrast) = Pixels(app).rim(frame, radii: expected == 56 ? 22...33 : 18...29)
         print("D50 CIRCLE \(name) label=\(frame) rendered=\(diameter) edge=\(contrast)")
         XCTAssertGreaterThan(contrast, 0)
-        XCTAssertEqual(CGFloat(diameter), 44, accuracy: 2, name)
+        XCTAssertEqual(CGFloat(diameter), CGFloat(expected), accuracy: 2, name)
     }
 
     @MainActor private func checkDock(_ app: XCUIApplication, frames: [CGRect], narrow: Bool, left: Bool) {
@@ -127,11 +131,14 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(heading.frame.height, 27)
             XCTAssertLessThan(heading.frame.minY, 150)
             let logo = find(app, "settings")
-            checkToolbarCircle(app, logo, name: name + "-settings")
+            let restingMark = settledFrame(logo)
+            XCTAssertEqual(heading.frame.midY, restingMark.midY, accuracy: 1)
+            XCTAssertEqual(app.frame.maxX - restingMark.maxX, 20, accuracy: 1)
+            checkToolbarCircle(app, logo, name: name + "-settings", expected: 56)
             XCTAssertTrue(logo.isHittable)
-            XCTAssertEqual(logo.frame.width, 44, accuracy: 1)
-            XCTAssertEqual(logo.frame.height, 44, accuracy: 1)
-            XCTAssertLessThanOrEqual(logo.frame.maxY, heading.frame.maxY + 4)
+            XCTAssertEqual(logo.frame.width, 56, accuracy: 1)
+            XCTAssertEqual(logo.frame.height, 56, accuracy: 1)
+            XCTAssertEqual(logo.frame.maxY - heading.frame.maxY, (56 - heading.frame.height) / 2, accuracy: 1)
             for up in [true, false] {
                 if up { app.swipeUp() } else { app.swipeDown() }
                 Thread.sleep(forTimeInterval: 0.65)
@@ -151,13 +158,21 @@ final class ChaoXiUITests: XCTestCase {
                     XCTAssertLessThan(compact.frame.minY, 125)
                     XCTAssertLessThanOrEqual(compact.frame.height, 48)
                     XCTAssertTrue(logo.isHittable)
-                    XCTAssertEqual(logo.frame.midY, compact.frame.midY, accuracy: 8)
+                    XCTAssertEqual(logo.frame.maxX, restingMark.maxX, accuracy: 0.5)
+                    XCTAssertEqual(logo.frame.minY, restingMark.minY, accuracy: 0.5)
+                    XCTAssertEqual(logo.frame.midY, compact.frame.midY, accuracy: 1)
+                    XCTAssertEqual(logo.frame.width, 44, accuracy: 1)
+                    XCTAssertEqual(logo.frame.height, 44, accuracy: 1)
+                    XCTAssertFalse(app.staticTexts["home.subtitle"].exists)
+                    XCTAssertEqual(app.staticTexts.matching(identifier: "home.title").count, 1)
+                } else {
+                    XCTAssertEqual(settledFrame(logo), restingMark)
                 }
             }
         }
         let mark = find(app,"settings")
-        XCTAssertEqual(mark.frame.width, 44, accuracy: 1)
-        XCTAssertEqual(mark.frame.height, 44, accuracy: 1)
+        XCTAssertEqual(mark.frame.width, 56, accuracy: 1)
+        XCTAssertEqual(mark.frame.height, 56, accuracy: 1)
         tap(app, "settings")
         let entry = find(app, "settings.外观与主题")
         let layout = find(app, "settings.文字与布局")
@@ -190,9 +205,9 @@ final class ChaoXiUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(brand.isHittable)
-        XCTAssertTrue(brand.label.contains("0.9.13 (50)"))
+        XCTAssertTrue(brand.label.contains("0.9.14 (51)"))
         let update = find(app, "updates.check")
-        XCTAssertFalse(update.label.contains("0.9.13"))
+        XCTAssertFalse(update.label.contains("0.9.14"))
         XCTAssertNil((update.value as? String)?.range(of: #"\d+\.\d+\.\d+"#, options: .regularExpression))
         layoutEvidence("settings-brand")
     }
@@ -891,30 +906,18 @@ final class ChaoXiUITests: XCTestCase {
     private func pageMargin(_ width: CGFloat) -> CGFloat {
         width >= 430 ? 20 : width >= 390 ? 18 : width > 360 ? 16 : 12
     }
-    @MainActor private func verifyPageEdges(_ frame: CGRect, in app: XCUIApplication) {
-        let expected = pageMargin(app.frame.width)
+    @MainActor private func verifyPageEdges(_ frame: CGRect, in app: XCUIApplication, root: Bool = false) {
+        let expected: CGFloat = root && app.frame.width > 360 ? 20 : pageMargin(app.frame.width)
         XCTAssertEqual(frame.minX - app.frame.minX, expected, accuracy: 2)
         XCTAssertEqual(app.frame.maxX - frame.maxX, expected, accuracy: 2)
     }
     @MainActor private func homeHeading(_ app: XCUIApplication, _ title: String) -> XCUIElement {
-        let system = app.navigationBars.staticTexts[title].firstMatch
-        let custom = app.staticTexts["home.title"].firstMatch
-        // A tab can be selected one AX publication before its large title moves
-        // from the navigation bar to the scroll view. Wait for this exact title.
-        let named = app.staticTexts.matching(NSPredicate(format: "label == %@", title))
-        let deadline = Date().addingTimeInterval(5)
-        repeat {
-            if system.exists, system.label == title, !system.frame.isEmpty { return system }
-            if custom.exists, custom.label == title, !custom.frame.isEmpty { return custom }
-            if let match = named.allElementsBoundByIndex.first(where: {
-                let frame = $0.frame
-                return frame.minY >= 0 && frame.minY < 150 && frame.height > 16
-            }) { return match }
-            Thread.sleep(forTimeInterval: 0.15)
-        } while Date() < deadline
-        capture("missing-home-heading")
-        XCTFail("未找到可见的首页大标题 " + title)
-        return system
+        let headings = app.staticTexts.matching(identifier: "home.title")
+        let heading = headings.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), "缺少根页标题 " + title)
+        XCTAssertEqual(headings.count, 1, title)
+        XCTAssertFalse(app.navigationBars.staticTexts[title].exists, "重复的系统标题 " + title)
+        return heading
     }
     @MainActor private func verifyHomeHeading(_ app: XCUIApplication, title: String, large: Bool) {
         let heading = homeHeading(app, title)
@@ -930,7 +933,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertLessThanOrEqual(max(heading.frame.maxX, hint.frame.maxX), app.frame.maxX - 10)
         let firstID = title == "今天" ? "today.period" : title == "待办" ? "tasks.progress.title" : "period.title"
         let first = find(app, firstID)
-        XCTAssertEqual(first.frame.minX - app.frame.minX, pageMargin(app.frame.width) + 16, accuracy: 3)
+        XCTAssertEqual(first.frame.minX - app.frame.minX, (app.frame.width <= 360 ? 12 : 20) + 16, accuracy: 3)
         XCTAssertGreaterThanOrEqual(first.frame.minY, hint.frame.maxY - 2)
         XCTAssertLessThanOrEqual(first.frame.minY - hint.frame.maxY, 64)
         XCTAssertFalse(first.frame.intersects(mark.frame))
@@ -1320,8 +1323,11 @@ final class ChaoXiUITests: XCTestCase {
         capture("02-directory")
         verifyChat(app)
         tap(app, "list.today")
-        _ = find(app, "task.todo-0")
-        XCTAssertFalse(app.buttons["select"].exists)
+        checkBrowseToolbar(app)
+        swipeToSelect(find(app, "task.todo-0"))
+        XCTAssertTrue(find(app, "selection.row.todo-0").isSelected)
+        tap(app, "selection.done")
+        checkBrowseToolbar(app)
         XCTAssertTrue(find(app, "filter").isHittable)
         capture("04-today")
         let groupEnd = find(app, "task.group.day").frame.maxY
@@ -1734,9 +1740,24 @@ final class ChaoXiUITests: XCTestCase {
             let i = 4 * (min(height-1,max(0,Int(y))) * width + min(width-1,max(0,Int(x))))
             return (0..<3).map { Int(bytes[i+$0]) }
         }
-        func rim(_ frame:CGRect) -> (Int,Int) {
+        // Exclude the glass rim and shadow. The official template is pure
+        // black or white, so this measures the rendered ink, not its canvas.
+        func markHeight(_ frame: CGRect, dark: Bool) -> CGFloat {
+            let radius = frame.width * 0.4
+            let rows = (Int(frame.minY)..<Int(frame.maxY)).filter { y in
+                (Int(frame.minX)..<Int(frame.maxX)).contains { x in
+                    let dx = CGFloat(x) + 0.5 - frame.midX, dy = CGFloat(y) + 0.5 - frame.midY
+                    guard dx*dx + dy*dy <= radius*radius else { return false }
+                    let pixel = rgb(CGFloat(x), CGFloat(y))
+                    return dark ? pixel.allSatisfy { $0 > 135 } : pixel.allSatisfy { $0 < 120 }
+                }
+            }
+            guard let first = rows.first, let last = rows.last else { return 0 }
+            return CGFloat(last - first + 1)
+        }
+        func rim(_ frame:CGRect, radii: ClosedRange<Int> = 18...29) -> (Int,Int) {
             var best = 0, peak = 0
-            for radius in 18...29 {
+            for radius in radii {
                 var score = 0
                 for i in 0..<64 {
                     let angle = CGFloat(i) * .pi / 32
@@ -2170,6 +2191,8 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Sample message 24"].exists)
     }
 
+    // S: no microphone, service, or device authentication in these preview scenarios.
+
     @MainActor func testStarStartsFresh260() {
         let app = boot(extraArguments:["-DailyFixture", "-ThreadFixture"])
         for _ in 0..<2 {
@@ -2265,13 +2288,19 @@ final class ChaoXiUITests: XCTestCase {
         let large = settledFrame(header)
         XCTAssertEqual(large.midY, origin.midY, accuracy: 1)
         XCTAssertEqual(app.frame.maxX - origin.maxX, 20, accuracy: 1)
+        XCTAssertEqual(origin.width, 56, accuracy: 1)
+        XCTAssertEqual(origin.height, 56, accuracy: 1)
+        XCTAssertEqual(find(app, "home.subtitle").frame.minX, header.frame.minX, accuracy: 1)
         app.swipeUp()
         XCTAssertLessThan(settledFrame(header).height, large.height)
-        XCTAssertEqual(mark.frame.midY, origin.midY, accuracy: 0.5)
-        XCTAssertEqual(mark.frame.midX, origin.midX, accuracy: 0.5)
-        XCTAssertEqual(find(app, "home.subtitle").frame.minX, header.frame.minX, accuracy: 1)
+        XCTAssertEqual(mark.frame.minY, origin.minY, accuracy: 0.5)
+        XCTAssertEqual(mark.frame.maxX, origin.maxX, accuracy: 0.5)
+        XCTAssertEqual(mark.frame.midY, header.frame.midY, accuracy: 1)
+        XCTAssertEqual(mark.frame.width, 44, accuracy: 1)
+        XCTAssertFalse(app.staticTexts["home.subtitle"].exists)
         app.swipeDown()
         XCTAssertEqual(settledFrame(header).midY, origin.midY, accuracy: 1)
+        XCTAssertEqual(mark.frame, origin)
         let today = find(app, "tab.today"), tasks = find(app, "tab.tasks")
         @MainActor func center(_ element: XCUIElement) -> XCUICoordinate {
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -2289,9 +2318,123 @@ final class ChaoXiUITests: XCTestCase {
         }
     }
 
+    @MainActor private func checkBrowseToolbar(_ app: XCUIApplication, folder: Bool = false) {
+        let trailing = find(app, folder ? "folder.menu" : "filter")
+        let rect = settledFrame(trailing)
+        let bar = app.navigationBars.firstMatch
+        let back = find(app, "back")
+        let title = find(app, folder ? "folder.title" : "task.page.title")
+        XCTAssertTrue(trailing.isHittable && back.isHittable)
+        XCTAssertEqual(rect.midY, back.frame.midY, accuracy: 2)
+        XCTAssertLessThan(bar.frame.maxX - rect.midX, 64)
+        // The folder text is preceded by a 15–18 pt icon and a 5 pt gap.
+        XCTAssertEqual(title.frame.midX, bar.frame.midX + (folder ? 11 : 0), accuracy: 3)
+        XCTAssertLessThan(title.frame.maxX, rect.minX)
+        XCTAssertGreaterThan(title.frame.minX, back.frame.maxX)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "selection.start").count, 0)
+        XCTAssertFalse(bar.buttons["多选"].exists)
+        XCTAssertFalse(app.buttons["selection.done"].exists)
+        XCTAssertFalse(app.buttons["selection.all"].exists)
+        // No second trailing control, even if it has no label or is disabled.
+        let extras = bar.buttons.allElementsBoundByIndex.filter {
+            $0.frame.midX > title.frame.maxX && $0.frame.maxX <= rect.minX
+        }
+        XCTAssertTrue(extras.isEmpty)
+    }
+
+    @MainActor private func exerciseListSelection(_ route: String) {
+        let app = boot()
+        tap(app, "tab.tasks")
+        let entry = find(app, route)
+        for _ in 0..<5 where !entry.isHittable {
+            if entry.frame.midY < app.frame.midY { app.swipeDown() } else { app.swipeUp() }
+        }
+        tap(app, route)
+        let folder = route.hasPrefix("folder.")
+        checkBrowseToolbar(app, folder: folder)
+        // Probe the former button position for a transparent hit region as well.
+        let trailing = find(app, folder ? "folder.menu" : "filter")
+        trailing.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: -26, dy: 0)).tap()
+        XCTAssertFalse(app.buttons["selection.done"].exists)
+        XCTAssertTrue(trailing.isHittable)
+
+        let buttons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "task.todo-"))
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 4))
+        guard let first = buttons.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("No selectable task in \(route)")
+            return
+        }
+        let id = String(first.identifier.dropFirst("task.".count))
+        let row = find(app, "task." + id)
+        let check = find(app, "check." + id)
+        let completed = check.value as? String
+        XCTAssertEqual(completed, route == "list.logbook" ? "已完成" : "未完成")
+        let y = settledFrame(row).midY
+        swipeToSelect(row)
+        let circle = find(app, "selection.row." + id)
+        XCTAssertTrue(circle.isSelected && circle.isHittable)
+        XCTAssertFalse(trailing.exists)
+        XCTAssertFalse(check.isEnabled)
+        XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
+        XCTAssertEqual(find(app, "selection.count").label, "已选 1")
+        let bulk = ["selection.time", "selection.move", "selection.delete", "selection.more"]
+        for key in bulk { XCTAssertTrue(find(app, key).isEnabled) }
+        tap(app, "selection.row." + id)
+        XCTAssertFalse(circle.isSelected)
+        XCTAssertEqual(find(app, "selection.count").label, "已选 0")
+        for key in bulk { XCTAssertFalse(find(app, key).isEnabled) }
+        tap(app, "selection.all")
+        XCTAssertTrue(circle.isSelected)
+        XCTAssertEqual(find(app, "selection.all").label, "取消全选")
+        tap(app, "selection.all")
+        XCTAssertEqual(find(app, "selection.count").label, "已选 0")
+        tap(app, "selection.row." + id)
+        tap(app, "selection.done")
+        checkBrowseToolbar(app, folder: folder)
+        XCTAssertFalse(circle.exists)
+        XCTAssertTrue(check.isEnabled)
+        XCTAssertEqual(check.value as? String, completed)
+        XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
+        tap(app, "back")
+        XCTAssertTrue(find(app, "tab.tasks").isSelected)
+        XCTAssertFalse(app.buttons["selection.done"].exists)
+    }
+
+    @MainActor func testSelectionInbox() { exerciseListSelection("list.inbox") }
+
+    @MainActor func testSelectionToday() { exerciseListSelection("list.today") }
+
+    @MainActor func testSelectionUpcoming() { exerciseListSelection("list.upcoming") }
+
+    @MainActor func testSelectionAnytime() { exerciseListSelection("list.anytime") }
+
+    @MainActor func testSelectionSomeday() { exerciseListSelection("list.someday") }
+
+    @MainActor func testSelectionLogbook() { exerciseListSelection("list.logbook") }
+
+    @MainActor func testSelectionProject() { exerciseListSelection("folder.project.project-0") }
+
+    @MainActor func testSelectionArea() { exerciseListSelection("folder.area.area-0") }
+
+    @MainActor func testSelectionTag() { exerciseListSelection("folder.tag.tag-0") }
+
+    @MainActor func testSelectionTodayPreview() {
+        let app = boot()
+        swipeToSelect(find(app, "home.task.todo-0"))
+        XCTAssertTrue(find(app, "selection.row.todo-0").isSelected)
+        XCTAssertEqual(find(app, "selection.count").label, "已选 1")
+        tap(app, "selection.done")
+        checkBrowseToolbar(app)
+        XCTAssertEqual(find(app, "check.todo-0").value as? String, "未完成")
+        tap(app, "back")
+        XCTAssertTrue(find(app, "tab.tasks").isSelected)
+    }
+
     @MainActor func testFilterAndPureSelection260() {
         let app = boot()
         tap(app, "today.all")
+        checkBrowseToolbar(app)
         let filter = find(app, "filter")
         let back = find(app, "back")
         let baseline = settledFrame(filter)
@@ -2316,7 +2459,13 @@ final class ChaoXiUITests: XCTestCase {
         let y = settledFrame(row).midY, nextY = settledFrame(second).midY
         let completion = check.value as? String
         XCTAssertEqual(completion, "未完成")
-        tap(app, "selection.start")
+        checkBrowseToolbar(app)
+        swipeToSelect(row)
+        XCTAssertTrue(find(app, "selection.row.todo-0").isSelected)
+        XCTAssertEqual(find(app, "selection.count").label, "已选 1")
+        XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
+        XCTAssertEqual(settledFrame(second).midY, nextY, accuracy: 0.5)
+        tap(app, "selection.row.todo-0")
         XCTAssertEqual(find(app, "selection.count").label, "已选 0")
         XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
         XCTAssertEqual(settledFrame(second).midY, nextY, accuracy: 0.5)
@@ -2340,12 +2489,15 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "selection.clear")
         XCTAssertEqual(find(app, "selection.count").label, "已选 0")
         tap(app, "selection.done")
+        checkBrowseToolbar(app)
+        XCTAssertTrue(strip.exists)
         XCTAssertEqual(settledFrame(row).midY, y, accuracy: 0.5)
         XCTAssertEqual(settledFrame(second).midY, nextY, accuracy: 0.5)
         XCTAssertEqual(check.value as? String, completion)
         tap(app, "filter.clear")
         XCTAssertTrue(strip.waitForNonExistence(timeout: 3))
         XCTAssertEqual(filter.value as? String, "全部")
+        checkBrowseToolbar(app)
 
         // Repeat the corrected gestures here so this focused run needs no
         // unrelated order/stock screenshots from testSwipeAndOrder.
@@ -2362,6 +2514,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["schedule.evening"].exists)
         XCTAssertEqual(settledFrame(row).midY, normal.midY, accuracy: 0.5)
         tap(app, "selection.done")
+        checkBrowseToolbar(app)
         let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(
             CGVector(dx: 16, dy: settledFrame(row).midY - app.frame.minY))
         edge.press(forDuration: 0.04, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.7, dy: 0)))
@@ -2500,10 +2653,10 @@ final class ChaoXiUITests: XCTestCase {
 
     @MainActor func testAssistantCalendarDraft() {
         let app = boot(extraArguments:["-CalendarFixture"])
-        tap(app,"assistant.open")
+        openSavedChat(app)
         XCTAssertFalse(app.buttons["assistant.service"].exists)
         tap(app,"assistant.attach")
-        tap(app,"assistant.attach.done")
+        cancelTray(app)
         tap(app,"assistant.history")
         tap(app,"assistant.history")
         let field = find(app,"assistant.input")
@@ -2616,7 +2769,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "studio.select.StudioSyntheticTask")
         XCTAssertTrue(find(app, "studio.accept").isEnabled)
         tap(app, "assistant.close")
-        tap(app,"assistant.open")
+        openSavedChat(app, draft: false)
         XCTAssertTrue(find(app, "studio.accept").isEnabled)
         tap(app, "studio.accept")
         XCTAssertTrue(app.buttons["确认写入 1 项"].waitForExistence(timeout: 3))
@@ -2716,9 +2869,9 @@ final class ChaoXiUITests: XCTestCase {
         for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
         XCTAssertTrue(brand.label.contains("版本"))
-        XCTAssertTrue(brand.label.contains("0.9.13 (50)"))
+        XCTAssertTrue(brand.label.contains("0.9.14 (51)"))
         XCTAssertGreaterThanOrEqual(brand.frame.height, 60)
-        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.13"))
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.14"))
         capture("settings-brand")
         tap(app, "back")
         let add = find(app, "add")
@@ -2826,6 +2979,181 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(find(app, "list.logbook").frame.midY, directoryY, accuracy: 3)
     }
 
+    // TASK_TIMING_TEST_BEGIN
+
+    @MainActor func testTaskPageTiming52() {
+        let app = boot(extraArguments: ["-TaskRows52", "-TaskTiming52"])
+        tap(app, "tab.tasks")
+        let routes = [("list.inbox", "inbox"), ("list.today", "today"),
+                      ("list.logbook", "log"), ("folder.project.load", "project")]
+        for (entry, key) in routes {
+            for iteration in 0..<5 {
+                tap(app, entry)
+                let row = find(app, "task.\(key)-0")
+                XCTAssertTrue(row.isHittable)
+                if iteration == 4 && key == "inbox" {
+                    for i in 0..<5 {
+                        tap(app, "check.inbox-\(i)")
+                        XCTAssertTrue(app.buttons["task.inbox-\(i)"].waitForNonExistence(timeout: 4))
+                        XCTAssertTrue(find(app, "task.inbox-\(i + 1)").isHittable)
+                    }
+                }
+                tap(app, "back")
+                XCTAssertTrue(find(app, entry).exists)
+            }
+        }
+        // The capture window includes the return transition after the last pop.
+        Thread.sleep(forTimeInterval: 0.8)
+    }
+    // TASK_TIMING_TEST_END
+
+    @MainActor func testLongTaskListInteraction52() {
+        let app = boot(extraArguments: ["-TaskRows52"])
+        tap(app, "tab.tasks")
+        tap(app, "list.inbox")
+        let row = find(app, "task.inbox-0")
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        start.press(forDuration: 0.04, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.06)
+        XCTAssertEqual(find(app, "selection.count").label, "已选 1")
+        tap(app, "selection.all")
+        XCTAssertEqual(find(app, "selection.count").label, "已选 120")
+        app.swipeUp()
+        let checked = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'selection.row.inbox-'"))
+            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY > 170 && $0.frame.midY < 380 }
+        guard let checked else { XCTFail("No visible selection after scroll"); return }
+        XCTAssertTrue(checked.isSelected)
+        XCTAssertNotEqual(checked.identifier, "selection.row.inbox-0")
+        let target = checked.identifier.replacingOccurrences(of: "selection.row.", with: "task.")
+        checked.tap()
+        XCTAssertEqual(find(app, "selection.count").label, "已选 119")
+        tap(app, "selection.done")
+        let before = settledFrame(find(app, target))
+        tap(app, target)
+        let title = find(app, "task.title")
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        title.typeText("Edited")
+        dismissCard(app)
+        let restored = find(app, target)
+        XCTAssertTrue(restored.label.contains("Edited"))
+        XCTAssertEqual(settledFrame(restored).midY, before.midY, accuracy: 2)
+        tap(app, "back")
+        tap(app, "list.inbox")
+        dragAndUndo(app, source: "task.inbox-0", destination: "task.inbox-2", artifact: "long-list-reorder")
+    }
+
+    @MainActor func testLongProjectInteraction52() {
+        let app = boot(extraArguments: ["-TaskRows52"])
+        tap(app, "tab.tasks")
+        tap(app, "folder.project.load")
+        XCTAssertTrue(find(app, "task.project-0").isHittable)
+        tap(app, "project.sections")
+        XCTAssertTrue(app.buttons["task.project-0"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(find(app, "stage.h1").isHittable)
+        tap(app, "project.sections")
+        XCTAssertTrue(find(app, "task.project-0").isHittable)
+        dragAndUndo(app, source: "task.project-0", destination: "task.project-2", artifact: "long-project-reorder")
+        for _ in 0..<4 {
+            if app.buttons["stage.h1"].exists && app.buttons["stage.h1"].isHittable { break }
+            app.swipeUp()
+        }
+        let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task.project-'"))
+            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY > 140 && $0.frame.midY < 460 }
+        guard let visible else { XCTFail("No project row after scroll"); return }
+        let target = visible.identifier
+        XCTAssertNotEqual(target, "task.project-0")
+        let before = settledFrame(visible)
+        visible.tap()
+        _ = find(app, "task.card")
+        dismissCard(app)
+        XCTAssertEqual(settledFrame(find(app, target)).midY, before.midY, accuracy: 2)
+        tap(app, "back")
+        XCTAssertTrue(find(app, "folder.project.load").exists)
+    }
+
+    private let directoryLists = [
+        ("inbox", "收件箱"), ("today", "今天"), ("upcoming", "计划"),
+        ("anytime", "随时"), ("someday", "某天"), ("logbook", "日志"),
+    ]
+
+    @MainActor private func checkTaskDirectoryRows(_ app: XCUIApplication, compactLargeText: Bool) {
+        let width = compactLargeText ? 320 : app.frame.width
+        let first = settledFrame(find(app, "list.inbox"))
+        let left = (app.frame.width - width) / 2 + pageMargin(width) + 16
+        let pixels = Pixels(app)
+        // Measure visible ink without adding individual accessibility nodes to a single button.
+        func ink(in row: CGRect, from start: CGFloat, to end: CGFloat) -> CGRect {
+            guard row.height > 8, end > start else { return .null }
+            let paper = pixels.rgb(row.minX + 27, row.midY)
+            var bounds = CGRect.null
+            for y in Int(row.minY + 4)..<Int(row.maxY - 4) {
+                for x in Int(start)..<Int(end) {
+                    let color = pixels.rgb(CGFloat(x), CGFloat(y))
+                    if (0...2).contains(where: { abs(color[$0] - paper[$0]) > 45 }) {
+                        bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+                    }
+                }
+            }
+            return bounds
+        }
+        XCTAssertEqual(pixels.rgb(left + 27, first.midY)[0] < 128, compactLargeText, "Expected dark compact fixture")
+        var nextY = first.minY
+        for (key, title) in directoryLists {
+            let button = find(app, "list." + key)
+            let row = button.frame
+            XCTAssertEqual(button.elementType, .button)
+            XCTAssertTrue(button.isHittable && button.label.contains(title), key)
+            XCTAssertEqual(row.minY, nextY, accuracy: 1, key)
+            XCTAssertEqual(row.minX, left, accuracy: 1, key)
+            XCTAssertEqual(row.maxX, app.frame.width - left, accuracy: 1, key)
+            XCTAssertGreaterThanOrEqual(row.height, 46, key)
+            nextY = row.maxY
+            let icon = ink(in: row, from: left - 2, to: left + 25)
+            let text = ink(in: row, from: left + 28, to: left + 126)
+            let count = ink(in: row, from: row.maxX - 65, to: row.maxX - 17)
+            let arrow = ink(in: row, from: row.maxX - 16, to: row.maxX)
+            XCTAssertEqual(icon.midX, left + 11, accuracy: 1.5, key)
+            XCTAssertTrue((15...22).contains(max(icon.width, icon.height)), key)
+            XCTAssertGreaterThan(min(icon.width, icon.height), 11, key)
+            XCTAssertEqual(text.minX, left + 36, accuracy: 3, key) // Allow for glyph side bearings.
+            XCTAssertGreaterThan(text.height, compactLargeText ? 18 : 11, key)
+            XCTAssertEqual(arrow.midX, row.maxX - 6, accuracy: 1.5, key)
+            XCTAssertEqual(!count.isNull, key == "inbox" || key == "today", key)
+            for part in [icon, text, arrow] + (count.isNull ? [] : [count]) {
+                XCTAssertEqual(part.midY, row.midY, accuracy: 2, key)
+            }
+        }
+    }
+
+    @MainActor func testTaskDirectoryRows() {
+        let app = boot(extraArguments: ["-Scene49", "tasks"])
+        checkTaskDirectoryRows(app, compactLargeText: false)
+        for (index, entry) in directoryLists.enumerated() {
+            let button = find(app, "list." + entry.0)
+            let frame = settledFrame(button)
+            // Exercise the icon, the empty middle and the trailing disclosure.
+            let x: CGFloat = [0.03, 0.5, 0.98][index % 3]
+            button.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+            _ = find(app, "page.list:" + entry.0)
+            tap(app, "back")
+            XCTAssertTrue(button.waitForExistence(timeout: 3))
+            XCTAssertEqual(settledFrame(button).midY, frame.midY, accuracy: 2)
+        }
+        XCTAssertTrue(find(app, "folder.project.project-0").label.contains("产品发布"))
+    }
+
+    @MainActor func testTaskDirectoryCompactType() {
+        let app = XCUIApplication()
+        let store = UUID().uuidString
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-ChaoXiScreens", "-TestStorage", store,
+            "-Scene49", "tasks", "-CompactFixture", "-test.assistant." + store, "深色",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM",
+        ]
+        app.launch()
+        checkTaskDirectoryRows(app, compactLargeText: true)
+    }
+
     @MainActor func testTaskPageRoundTrips() {
         let app = boot()
         tap(app,"tab.tasks")
@@ -2851,6 +3179,7 @@ final class ChaoXiUITests: XCTestCase {
         // A tap on the leftmost checkbox must still work inside the back gesture's start area.
         tap(app, "check.todo-5")
         let message = find(app, "page.empty")
+        checkBrowseToolbar(app)
         let top = find(app, "back").frame.maxY
         let bottom = find(app, "add").frame.minY
         XCTAssertEqual(message.frame.midY, (top + bottom) / 2, accuracy: 24)
@@ -2859,13 +3188,194 @@ final class ChaoXiUITests: XCTestCase {
             CGVector(dx: 50, dy: app.frame.height * 0.47))
         start.press(forDuration: 0.04, thenDragTo: start.withOffset(CGVector(dx: app.frame.width * 0.54, dy: 4)))
         _ = find(app, "tab.tasks")
-        XCTAssertTrue(find(app, "list.inbox").isHittable)
+        let inbox = find(app, "list.inbox")
+        XCTAssertTrue(inbox.isHittable)
+        XCTAssertEqual(inbox.label, "收件箱", "No zero badge after completing the last item")
     }
 
     @MainActor func testTaskOrder() {
         let app = boot()
         tap(app, "today.all")
         dragAndUndo(app, source: "task.todo-0", destination: "task.todo-2", artifact: "task-order")
+    }
+
+    private let headerPages = [
+        (tab: "tab.today", title: "今天", hero: "today.investment"),
+        (tab: "tab.tasks", title: "待办", hero: "tasks.hero"),
+        (tab: "tab.journal", title: "投资手记", hero: "market.chart"),
+    ]
+
+    @MainActor private func dragFeed(_ app: XCUIApplication, by distance: CGFloat) {
+        // Lift at zero velocity so a short drag can genuinely stop mid-travel.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.52))
+        start.press(forDuration: 0.04, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                    withVelocity: .slow, thenHoldForDuration: 0.32)
+    }
+
+    @MainActor private func checkRootMark(
+        _ app: XCUIApplication, heading: XCUIElement, mark: XCUIElement, origin: CGRect,
+        progress: CGFloat, dark: Bool = false
+    ) {
+        let frame = settledFrame(mark)
+        let diameter = 56 - 12 * progress
+        XCTAssertEqual(frame.width, diameter, accuracy: 1)
+        XCTAssertEqual(frame.height, diameter, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 44)
+        XCTAssertEqual(frame.maxX, origin.maxX, accuracy: 0.5)
+        XCTAssertEqual(frame.minY, origin.minY, accuracy: 0.5)
+        XCTAssertEqual(frame.midY, heading.frame.midY, accuracy: 1)
+        XCTAssertTrue(mark.isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "settings").count, 1)
+        let ink = Pixels(app).markHeight(frame, dark: dark)
+        XCTAssertEqual(ink, 32 - 10 * progress, accuracy: 2)
+        let sync = find(app, "home.sync")
+        XCTAssertTrue(sync.label.contains("连接异常"))
+        XCTAssertEqual(app.buttons.matching(identifier: "home.sync").count, 1)
+        XCTAssertTrue(sync.isHittable)
+        XCTAssertGreaterThanOrEqual(min(sync.frame.width, sync.frame.height), 44)
+        XCTAssertFalse(sync.frame.intersects(frame))
+        XCTAssertGreaterThanOrEqual(sync.frame.minX, heading.frame.maxX + 5)
+        if progress == 0 {
+            let hint = find(app, "home.subtitle")
+            XCTAssertEqual(hint.frame.minX, heading.frame.minX, accuracy: 1)
+            XCTAssertGreaterThan(hint.frame.minY, heading.frame.maxY)
+            XCTAssertEqual(sync.frame.midY, hint.frame.midY, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(sync.frame.minX, hint.frame.maxX + 5)
+        } else if progress == 1 {
+            XCTAssertFalse(app.staticTexts["home.subtitle"].exists)
+            XCTAssertEqual(sync.frame.midY, heading.frame.midY, accuracy: 1)
+            XCTAssertEqual(sync.frame.minX - heading.frame.maxX, 8, accuracy: 2)
+        }
+        print("ROOT HEADER progress=\(progress) title=\(heading.frame) button=\(frame) ink=\(ink) sync=\(sync.frame)")
+    }
+
+    @MainActor private func exerciseRootHeader(_ index: Int) {
+        let app = boot(extraArguments: ["-TestHomeSync", "-TestHomeSyncIssue", "-TestRootScroll"])
+        let page = headerPages[index]
+        if index != 0 { tap(app, page.tab) }
+        let heading = homeHeading(app, page.title)
+        let mark = find(app, "settings")
+        let hero = find(app, page.hero)
+        let scroll = app.scrollViews.containing(.any, identifier: page.hero).firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 4))
+        let initial = settledFrame(mark)
+        let title = heading.frame, card = hero.frame
+        let margin: CGFloat = app.frame.width <= 360 ? 12 : 20
+        XCTAssertEqual(initial.minY - scroll.frame.minY, 16, accuracy: 1)
+        XCTAssertEqual(app.frame.maxX - initial.maxX, margin, accuracy: 1)
+        XCTAssertEqual(title.minX - app.frame.minX, margin, accuracy: 1)
+        XCTAssertEqual(card.minX, title.minX, accuracy: 1)
+        XCTAssertEqual(card.maxX, initial.maxX, accuracy: 1)
+        XCTAssertEqual(card.minY - initial.minY, 90, accuracy: 1)
+        checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: 0)
+
+        dragFeed(app, by: -40)
+        let middle = settledFrame(hero)
+        // Independent observable: the first card travels 34pt over 64pt
+        // of scrolling. Do not infer progress from the logo under test.
+        let fraction = (card.minY - middle.minY) / 34
+        XCTAssertGreaterThan(fraction, 0.15)
+        XCTAssertLessThan(fraction, 0.85)
+        checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: fraction)
+        XCTAssertEqual(heading.frame.height, title.height * (1 - 0.2 * fraction), accuracy: 2)
+        let paused = mark.frame
+        mark.tap()
+        XCTAssertTrue(find(app, "settings.外观与主题").isHittable)
+        XCTAssertFalse(app.buttons["settings"].exists)
+        XCTAssertFalse(app.staticTexts["home.title"].exists)
+        tap(app, "back")
+        XCTAssertTrue(find(app, page.tab).isSelected)
+        XCTAssertEqual(settledFrame(mark), paused)
+        XCTAssertEqual(hero.frame.minY, middle.minY, accuracy: 1)
+        dragFeed(app, by: 22)
+        let reversed = (card.minY - settledFrame(hero).minY) / 34
+        XCTAssertLessThan(reversed, fraction)
+        XCTAssertGreaterThanOrEqual(reversed, 0)
+        checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: reversed)
+
+        dragFeed(app, by: -108)
+        checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: 1)
+        XCTAssertEqual(heading.frame.height, title.height * 0.8, accuracy: 2)
+        let collapsed = mark.frame
+        let sync = find(app, "home.sync")
+        sync.tap()
+        XCTAssertTrue(app.staticTexts["同步与数据"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["home.sync"].exists)
+        tap(app, "back")
+        XCTAssertEqual(settledFrame(mark), collapsed)
+        XCTAssertTrue(find(app, page.tab).isSelected)
+        app.swipeUp(velocity: .fast)
+        checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: 1)
+        mark.tap()
+        _ = find(app, "settings.外观与主题")
+        tap(app, "back")
+        XCTAssertEqual(settledFrame(mark), collapsed)
+        for _ in 0..<5 where mark.frame.width < 55 { app.swipeDown(velocity: .fast) }
+        checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: 0)
+        XCTAssertEqual(settledFrame(hero).minY, card.minY, accuracy: 1)
+        dragFeed(app, by: 145)
+        XCTAssertEqual(settledFrame(mark), initial)
+        XCTAssertEqual(hero.frame.minY, card.minY, accuracy: 1)
+        app.swipeUp()
+        XCTAssertEqual(settledFrame(mark), collapsed)
+        let next = headerPages[(index + 1) % headerPages.count]
+        tap(app, next.tab)
+        _ = homeHeading(app, next.title)
+        XCTAssertEqual(settledFrame(find(app, "settings")), initial)
+        XCTAssertEqual(find(app, next.hero).frame.minY, card.minY, accuracy: 1)
+    }
+
+    @MainActor func testTodayRootHeaderMotion() { exerciseRootHeader(0) }
+
+    @MainActor func testTasksRootHeaderMotion() { exerciseRootHeader(1) }
+
+    @MainActor func testInvestmentRootHeaderMotion() { exerciseRootHeader(2) }
+
+    @MainActor func testRootHeaderLargeTypeDarkAndNarrow() {
+        let app = boot(extraArguments: ["-TestHomeSync", "-TestHomeSyncIssue", "-TestRootScroll",
+            "-CompactFixture", "-OpaqueFixture", "-UIPreferredContentSizeCategoryName",
+            "UICTContentSizeCategoryAccessibilityXL"], dark: true)
+        for page in headerPages {
+            tap(app, page.tab)
+            let title = homeHeading(app, page.title)
+            let mark = find(app, "settings"), initial = settledFrame(mark)
+            let left = app.frame.midX - 160
+            XCTAssertEqual(title.frame.minX - left, 12, accuracy: 1)
+            XCTAssertEqual(left + 320 - initial.maxX, 12, accuracy: 1)
+            checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 0, dark: true)
+            app.swipeUp()
+            checkRootMark(app, heading: title, mark: mark, origin: initial, progress: 1, dark: true)
+            mark.tap()
+            _ = find(app, "settings.外观与主题")
+            tap(app, "back")
+            XCTAssertTrue(find(app, page.tab).isSelected)
+            XCTAssertEqual(settledFrame(mark).width, 44, accuracy: 1)
+        }
+    }
+
+    @MainActor func testRootHeaderShortContentAndHealthyStatus() {
+        for args in [[], ["-TestRootScroll"]] {
+            let app = boot(extraArguments: ["-TestHomeSync"] + args)
+            for page in headerPages {
+                tap(app, page.tab)
+                let mark = find(app, "settings"), initial = settledFrame(mark)
+                XCTAssertEqual(initial.width, 56, accuracy: 1)
+                XCTAssertTrue(find(app, "home.sync").label.contains("已同步"))
+                XCTAssertFalse(app.staticTexts["连接异常"].exists)
+                app.swipeUp()
+                if !args.isEmpty {
+                    XCTAssertEqual(settledFrame(mark).width, 44, accuracy: 1)
+                    XCTAssertFalse(app.buttons["home.sync"].exists)
+                    XCTAssertFalse(app.staticTexts["home.subtitle"].exists)
+                }
+                for _ in 0..<5 where mark.frame.width < 55 { app.swipeDown(velocity: .fast) }
+                dragFeed(app, by: 145)
+                XCTAssertEqual(settledFrame(mark), initial)
+                XCTAssertTrue(find(app, "home.sync").isHittable)
+                XCTAssertTrue(find(app, "home.subtitle").exists)
+            }
+            app.terminate()
+        }
     }
     @MainActor func testSwipeAndOrder() {
         let app = boot()
@@ -2890,6 +3400,9 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(task.isHittable)
         right.press(forDuration: 0.04, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0.06)
         _ = find(app, "selection.time")
+        XCTAssertFalse(evening.exists)
+        XCTAssertEqual(settledFrame(task).midY, frame.midY, accuracy: 0.5)
+        XCTAssertTrue(find(app, "selection.row.todo-0").isSelected)
         capture("swipe-select")
         tap(app, "selection.done")
         tap(app, "back")
@@ -3087,8 +3600,20 @@ final class ChaoXiUITests: XCTestCase {
         while filter.frame.maxX > app.frame.maxX && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertLessThanOrEqual(filter.frame.maxX, app.frame.maxX)
         tap(app, "filter")
-        verify("filter.project:project-0", "filter.project:project-1")
-        tap(app, "panel.close")
+        let first = find(app, "filter.project:project-0"), second = find(app, "filter.project:project-1")
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        first.tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(find(app, "filter.current").label.contains("产品发布"))
+        tap(app, "filter")
+        XCTAssertLessThan(find(app, "filter.project:project-0").frame.midY,
+                          find(app, "filter.project:project-1").frame.midY)
+        XCTAssertFalse(app.buttons["undo"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.92)).tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(find(app, "filter.current").label.contains("产品发布"))
+        tap(app, "filter.clear")
+        XCTAssertEqual(find(app, "filter").value as? String, "全部")
         verifyChat(app)
         tap(app, "add")
         tap(app, "task.owner")
@@ -3154,7 +3679,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "batch.unassigned")
         XCTAssertEqual(find(app, "batch.target").label, "无归属")
         tap(app, "panel.close")
-        tap(app, "task.todo-1")
+        tap(app, "selection.row.todo-1")
         tap(app, "selection.move")
         XCTAssertFalse(find(app, "batch.commit").isEnabled)
         tap(app, "batch.project.project-0")
@@ -3223,7 +3748,7 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "home.task.todo-0")
         let editor = find(app, "task.card").frame
         verifyInlineTitle(app)
-        verifyPageEdges(editor, in: app)
+        verifyPageEdges(editor, in: app, root: true)
         XCTAssertGreaterThanOrEqual(editor.minY, titleEnd + 9)
         let first = find(app, "check.handle.child-0-0")
         let second = find(app, "check.handle.child-0-1")

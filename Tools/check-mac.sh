@@ -46,11 +46,12 @@ python3 -B Tools/check-public.py
 python3 -B Tools/check-appearance.py
 python3 -B Tools/test-helpers.py
 build_device() {
-  local app="$out/device/Build/Products/Debug-iphoneos/ChaoXi.app"
-  xcodebuild "${common[@]}" -destination 'generic/platform=iOS' \
+  local app="$out/device/Build/Products/Release-iphoneos/ChaoXi.app"
+  xcodebuild -project ChaoXi.xcodeproj -scheme ChaoXi -configuration Release -destination 'generic/platform=iOS' \
     -derivedDataPath "$out/device" ONLY_ACTIVE_ARCH=NO CODE_SIGN_ENTITLEMENTS= CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
     2>&1 | tee "$out/evidence/device-build.log" || return 1
   [[ -d "$app" ]] || return 1
+  python3 -B Tools/check-device-symbols.py "$app" --archive "$out/evidence/device-symbols.zip" || return 1
   if ! python3 -B Tools/package-device.py "$app" "$out/evidence/LayoLink-unsigned.ipa" \
        2>&1 | tee "$out/evidence/device-package.txt"; then
     # Keep a failed archive out of the delivery folder. Preserve the unsigned
