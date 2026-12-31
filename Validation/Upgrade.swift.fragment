@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator)
 import CryptoKit
+import Security
 
 // This code is inserted only into disposable simulator sources after the device build.
 @MainActor private func checkUpgrade(_ archive: LocalArchive, sample: Snapshot, now: Date) throws {
@@ -7,6 +8,10 @@ import CryptoKit
     let parent = archive.file.deletingLastPathComponent()
     let stage = ProcessInfo.processInfo.environment["UPGRADE_STAGE"]!
     let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+    // Report only fixed stage names or an OSStatus, never stored values.
+    func mark(_ name: String) throws {
+        try Data().write(to: parent.appendingPathComponent("fixture." + stage + "-" + name))
+    }
 #if UPGRADE_CURRENT
     precondition(build == "51" && (stage == "upgrade" || stage == "reopen"))
 #else
@@ -69,11 +74,32 @@ import CryptoKit
         try JSONEncoder().encode(local).write(to:prior,options:.atomic)
         try fm.createDirectory(at:cache,withIntermediateDirectories:true)
         try png.write(to:image)
-        try Secret.pairing.save("synthetic-pair")
-        try Secret.linkToken.save("synthetic-local")
+        try mark("cache-saved")
+        do {
+            try Secret.pairing.save("synthetic-pair")
+            try Secret.linkToken.save("synthetic-local")
+        } catch {
+            // Secret deliberately redacts the underlying status. Isolate
+            // entitlement failures using a disposable synthetic item only.
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: UUID().uuidString,
+                kSecAttrService as String: "simulator.archive.fixture"
+            ]
+            var item = query
+            item[kSecValueData as String] = bytes
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            let status = SecItemAdd(item as CFDictionary, nil)
+            if status == errSecSuccess { SecItemDelete(query as CFDictionary) }
+            try mark("keychain-status-" + String(status))
+            throw error
+        }
+        try mark("keychain-saved")
     }
     let expected = try JSONDecoder().decode(LocalEdits.self,from:Data(contentsOf:prior))
+    try mark("sample-decoded")
     let w = try archive.open(sample:sample,day:day)
+    try mark("archive-opened")
     let pos = try w.position("stock-0")
     let result = try JSONEncoder().encode([pos.quantity,pos.cost,pos.realized,Double(pos.trades)])
     if stage == "seed" { try result.write(to:held) }
@@ -99,6 +125,7 @@ import CryptoKit
           try Data(contentsOf:image) == png, try Data(contentsOf:archive.stagedTransfer) == bytes,
           try Secret.pairing.read() == "synthetic-pair", try Secret.linkToken.read() == "synthetic-local"
     else { throw CocoaError(.fileReadCorruptFile) }
+    try mark("records-checked")
     for disk in [archive,archive.fallback,archive.linkRecovery] {
         try disk.verify(disk.file == archive.file ? primary : expected)
         if stage != "seed" {
@@ -110,6 +137,7 @@ import CryptoKit
         }
     }
 #if UPGRADE_CURRENT
+    try mark("archives-checked")
     let app = try AppStore(sample:sample,archive:archive,now:now)
     if stage == "upgrade" {
         precondition(app.workspace.local.conversations == nil && app.assistantSession == expected.assistant)

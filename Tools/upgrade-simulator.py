@@ -28,6 +28,10 @@ def launch(stage):
     for _ in range(200):
         if marker.exists() and marker.read_bytes()==b'ok':
             break
+        status = list(marker.parent.glob('fixture.'+stage+'-keychain-status-*'))
+        if status:
+            print('Fixture milestones:', sorted(p.name for p in marker.parent.glob('fixture.*')))
+            raise SystemExit('Missing upgrade evidence at '+stage+' (synthetic keychain write failed)')
         time.sleep(0.5)
     else:
         print('Fixture milestones:', [p.name for p in marker.parent.glob('fixture.*')])
