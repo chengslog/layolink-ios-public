@@ -2346,9 +2346,16 @@ final class ChaoXiUITests: XCTestCase {
         let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(
             CGVector(dx: 16, dy: settledFrame(row).midY - app.frame.minY))
         edge.press(forDuration: 0.04, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.7, dy: 0)))
-        XCTAssertTrue(find(app, "today.all").isHittable)
+        // openList switches to the Tasks tab before pushing Today. A single
+        // edge pop must expose that directory without scheduling this row.
+        XCTAssertTrue(find(app, "list.today").isHittable)
+        XCTAssertTrue(find(app, "tab.tasks").isSelected)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(filter.waitForNonExistence(timeout: 3))
         XCTAssertFalse(app.descendants(matching: .any)["schedule.evening"].exists)
         XCTAssertFalse(app.buttons["selection.done"].exists)
+        tap(app, "tab.today")
+        XCTAssertTrue(find(app, "today.all").isHittable)
     }
 
     @MainActor func testDailyAudio() {

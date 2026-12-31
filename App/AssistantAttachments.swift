@@ -150,6 +150,81 @@ private struct AttachmentPresentation: Identifiable {
     let profile: String?
 }
 
+/// Give the native command menu an explicit attachment point. With iOS 26's
+/// default morph, the last action would otherwise occupy the plus button.
+private struct ComposerAttachmentMenu: UIViewRepresentable {
+    typealias Kind = AttachmentPresentation.Kind
+    let generation: UUID
+    let select: (Kind) -> Void
+    let restoreFocus: () -> Void
+
+    final class Trigger: UIButton {
+        var generation: UUID?
+        var choose: ((Kind) -> Void)?
+        var restoreFocus: (() -> Void)?
+
+        override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+            CGPoint(x: bounds.midX, y: bounds.minY - 12)
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             willEndFor configuration: UIContextMenuConfiguration,
+                                             animator: (any UIContextMenuInteractionAnimating)?) {
+            super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+            let ticket = generation
+            let restore: () -> Void = { [weak self] in
+                guard let self, let ticket, self.generation == ticket, self.window != nil else { return }
+                self.restoreFocus?()
+            }
+            if let animator { animator.addCompletion(restore) } else { restore() }
+        }
+    }
+
+    func makeUIView(context: Context) -> Trigger {
+        let button = Trigger(type: .system)
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed
+        let symbol = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+        button.setImage(UIImage(systemName: "plus", withConfiguration: symbol), for: .normal)
+        button.accessibilityLabel = "添加附件"
+        button.accessibilityIdentifier = "assistant.attach"
+        return button
+    }
+
+    func updateUIView(_ button: Trigger, context: Context) {
+        button.isEnabled = context.environment.isEnabled
+        button.tintColor = UIColor(Color.ink)
+        button.choose = select
+        button.restoreFocus = restoreFocus
+        guard button.generation != generation else { return }
+        if button.generation != nil { button.contextMenuInteraction?.dismissMenu() }
+        button.generation = generation
+        let ticket = generation
+        func command(_ title: String, _ hint: String, _ symbol: String, _ id: String, _ kind: Kind) -> UIAction {
+            let action = UIAction(title: title, subtitle: hint, image: UIImage(systemName: symbol)) { [weak button] _ in
+                guard let button, button.generation == ticket, button.isEnabled, button.window != nil else { return }
+                button.choose?(kind)
+            }
+            action.accessibilityIdentifier = id
+            return action
+        }
+        button.menu = UIMenu(children: [
+            command("照片", "从相册多选", "photo", "assistant.photo", .photos),
+            command("拍照", "拍好后确认使用", "camera", "assistant.camera", .camera),
+            command("文件", "可多选文档和图片", "doc", "assistant.document", .file),
+            command("链接", "读取网页正文", "link", "assistant.link", .link)
+        ])
+    }
+
+    static func dismantleUIView(_ button: Trigger, coordinator: ()) {
+        button.generation = nil
+        button.choose = nil
+        button.restoreFocus = nil
+        button.contextMenuInteraction?.dismissMenu()
+        button.menu = nil
+    }
+}
+
 struct AssistantComposer<Content: View>: View {
     @Environment(AppStore.self) private var app
     let reader: AssistantAttachmentReader
@@ -211,32 +286,12 @@ struct AssistantComposer<Content: View>: View {
         }
     }
 
-    // With no custom overlay the system anchors and dismisses this command
-    // menu at the plus, including keyboard and VoiceOver cancellation.
     private var addButton: some View {
-        Menu {
-            Button { open(.photos) } label: {
-                Label("照片", systemImage: "photo")
-                Text("从相册多选")
-            }.accessibilityLabel("照片").cxID("assistant.photo")
-            Button { open(.camera) } label: {
-                Label("拍照", systemImage: "camera")
-                Text("拍好后确认使用")
-            }.accessibilityLabel("拍照").cxID("assistant.camera")
-            Button { open(.file) } label: {
-                Label("文件", systemImage: "doc")
-                Text("可多选文档和图片")
-            }.accessibilityLabel("文件").cxID("assistant.document")
-            Button { open(.link) } label: {
-                Label("链接", systemImage: "link")
-                Text("读取网页正文")
-            }.accessibilityLabel("链接").cxID("assistant.link")
-        } label: {
-            Image(systemName: "plus").font(.system(size: 18, weight: .medium))
-                .foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(Circle())
+        ComposerAttachmentMenu(generation: app.studioGeneration, select: { open($0) }) {
+            guard !presented, app.assistantOpen, !app.chatRequiresUnlock, app.spokenConversation == nil else { return }
+            focus = .add
         }
-        .menuOrder(.fixed).accessibilityLabel("添加附件").accessibilityFocused($focus, equals: .add)
-        .cxID("assistant.attach")
+        .frame(width: 44, height: 44).accessibilityFocused($focus, equals: .add)
     }
     private func open(_ kind: AttachmentPresentation.Kind, replacing id: UUID? = nil) {
         guard !presented, !app.assistantBusy, app.assistantOpen, !app.chatRequiresUnlock else { return }
