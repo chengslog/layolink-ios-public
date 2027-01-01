@@ -1,5 +1,5 @@
 {
-  "phase": "repair",
+  "phase": "final",
   "scope": {
     "id": "assistant",
     "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
@@ -50,31 +50,96 @@
     "53"
   ],
   "inputs": "2d95cde8f355298ca4b5dd472ddd151c725b6a8ed07c70839eb11c5423ae6aec",
-  "created": 1798830120,
-  "nonce": "d3a36261370746eabdb2b9ee38ebc781",
+  "created": 1798831094,
+  "nonce": "5cb04416e84945b8b503e698a768c2b0",
   "checks": {
+    "device": [
+      "final"
+    ],
+    "seed": [
+      "final"
+    ],
+    "upgrade": [
+      "final"
+    ],
+    "reopen": [
+      "final"
+    ],
+    "testAssistantCalendarDraft": [
+      "final"
+    ],
+    "testAssistantCompactDark": [
+      "final"
+    ],
+    "testAssistantExplicitSelectionAndDraftRecovery": [
+      "final"
+    ],
+    "testAssistantOriginalOnly": [
+      "final"
+    ],
+    "testAssistantScopedBatch": [
+      "final"
+    ],
+    "testAttachmentsStayInChat260": [
+      "final"
+    ],
+    "testCompactPhoneHeaderAndTasks52": [
+      "final"
+    ],
+    "testDailyAudio": [
+      "final"
+    ],
     "testDailyDocument": [
-      "failed/testDailyDocument.failed"
+      "final"
+    ],
+    "testDailyLayout": [
+      "final"
+    ],
+    "testDailyLink": [
+      "final"
     ],
     "testDailyPhoto": [
-      "blocked/simulator.photo"
-    ]
-  },
-  "history": {
-    "simulator.photo": [
-      "wait-for-cold-dock-geometry"
+      "final"
     ],
-    "testDailyDocument.failed": [
-      "",
-      "isolate-picker-and-message-controls",
-      "local-files-provider-and-point-precision",
-      "files-confirm-and-late-delegate",
-      "import-owned-copy-from-provider",
-      "snapshot-files-sheet-before-hitting-commands",
-      "wait-for-cold-dock-geometry"
+    "testInvestmentSearchAndTradeRevision": [
+      "final"
+    ],
+    "testSAssistantTradeReviewDoesNotChangeManualDefault": [
+      "final"
+    ],
+    "testShortReplyAndMore260": [
+      "final"
+    ],
+    "testStarStartsFresh260": [
+      "final"
+    ],
+    "testStudioCardOrderKeepsSelectedIdentity": [
+      "final"
+    ],
+    "testStudioFinancialReviewIsMandatory": [
+      "final"
+    ],
+    "testStudioFullScreenMixedReview": [
+      "final"
+    ],
+    "testStudioJournalNote": [
+      "final"
+    ],
+    "testStudioSingleTaskEditAndUndo": [
+      "final"
+    ],
+    "testTradeReviewAfterBackgroundRelock": [
+      "final"
+    ],
+    "testVoiceReleaseAndCancelWithoutMicrophone": [
+      "final"
+    ],
+    "testVoiceReturnsToSameChat260": [
+      "final"
     ]
   },
-  "hypothesis": "boot-after-optimized-build",
+  "history": {},
+  "hypothesis": "",
   "compareRelease": false,
-  "key": "7229cd77ea71443bc8c7d6d7f38e58ea89b7ed9b814b7124ed99156397288d28"
+  "key": "891e86a7da7fb3be022c51a556f84fff0d8ffcc948f928f327e80d95afaf3986"
 }
