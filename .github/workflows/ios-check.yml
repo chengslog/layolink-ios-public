@@ -7,7 +7,15 @@ on:
         required: true
         type: choice
         default: quick
-        options: [quick, package, regression, full, targeted, entries, scenes, upgrade, controls, receipt, core]
+        options: [quick, package, regression, full, targeted, entries, scenes, upgrade, controls, receipt, core, symbols]
+      recipient:
+        description: Public recipient certificate for package/full (use Tools/request-check.py)
+        required: false
+        type: string
+      source_run:
+        description: Original first-attempt run ID for the encrypted symbols-only transfer
+        required: false
+        type: string
       intel:
         description: Use the standard Intel runner only if the default Mac pool is unavailable
         type: boolean
@@ -134,6 +142,14 @@ jobs:
           persist-credentials: false
           ref: 1f80690add5746e7eefca3bc0ba278ab11a8d9ba
           path: Build/Previous
+      - name: Check the reviewed delivery files before building
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
+        env:
+          SYMBOL_RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          python3 -B Tools/check-public.py
+          python3 -B Tools/check-modes.py
+          python3 -B Tools/device_proof.py preflight
       - name: Require iOS 26 SDK
         run: |
           if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" != 26.* ]]; then
@@ -165,6 +181,31 @@ jobs:
           shasum -a 256 "$package"
           stat -f '%z bytes' "$package"
           test "$(stat -f '%z' "$package")" -le 20971520
+      - name: Seal symbols from this Release build
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
+        env:
+          SYMBOL_RECIPIENT: ${{ inputs.recipient }}
+        run: python3 -B Tools/device_proof.py seal "$RUNNER_TEMP/check"
+      - name: Save the encrypted symbol archive for this run
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Build/SymbolTransfer/symbols.cms
+          key: ios-dsym-v1-${{ github.sha }}-${{ github.run_id }}-1
+      - name: Require the exact cache entry before uploading the IPA
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Build/SymbolTransfer/symbols.cms
+          key: ios-dsym-v1-${{ github.sha }}-${{ github.run_id }}-1
+          fail-on-cache-miss: true
+          lookup-only: true
+      - name: Reject partial cache matches
+        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
+        env:
+          EXACT: ${{ steps.saved.outputs.cache-hit }}
+        run: test "$EXACT" = true
       - name: Save only the validated unsigned device package
         if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -173,15 +214,7 @@ jobs:
           path: ${{ runner.temp }}/check/evidence/LayoLink-unsigned.ipa
           if-no-files-found: error
           retention-days: 1
-      - name: Keep the two matching Release symbol bundles separate from the IPA
-        if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: LayoLink-0.9.15-52-symbols
-          path: ${{ runner.temp }}/check/evidence/device-symbols.zip
-          if-no-files-found: error
-          retention-days: 1
-      - name: Install build 51, upgrade to 52 in place and verify the reopened archive and keychain
+      - name: Upgrade from the previous release and verify the reopened archive and keychain
         if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}
         timeout-minutes: 25
         run: bash Tools/check-mac.sh "$RUNNER_TEMP/upgrade" upgrade
@@ -197,4 +230,36 @@ jobs:
           name: card-layout
           path: ${{ runner.temp }}/check/evidence/cards/*.png
           if-no-files-found: warn
+          retention-days: 1
+
+  # A separate manual dispatch on the same ref. No source checkout or compilation.
+  symbols:
+    if: inputs.mode == 'symbols' && github.repository == 'chengslog/layolink-ios-public' && github.event.repository.visibility == 'public' && github.actor == 'chengslog' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Require a numeric source run ID
+        env:
+          SOURCE: ${{ inputs.source_run }}
+        run: '[[ "$SOURCE" =~ ^[1-9][0-9]{0,18}$ ]]'
+      - name: Restore the exact encrypted symbol archive
+        id: restored
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Build/SymbolTransfer/symbols.cms
+          key: ios-dsym-v1-${{ github.sha }}-${{ inputs.source_run }}-1
+          fail-on-cache-miss: true
+      - name: Reject fallback and missing data
+        env:
+          EXACT: ${{ steps.restored.outputs.cache-hit }}
+        run: |
+          test "$EXACT" = true
+          test -s Build/SymbolTransfer/symbols.cms
+          test ! -L Build/SymbolTransfer/symbols.cms
+      - name: Export only ciphertext for the requesting operator
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sealed-symbols-${{ inputs.source_run }}
+          path: Build/SymbolTransfer/symbols.cms
+          if-no-files-found: error
           retention-days: 1

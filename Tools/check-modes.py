@@ -1,33 +1,42 @@
-"""Guard cost and upload boundaries without using a GitHub token or running a simulator."""
+"""Reject stale packaging workflows before dispatch and again before Xcode starts."""
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
 from pathlib import Path
 import re
 
-root = Path(__file__).resolve().parents[1]
-flow = (root/'.github/workflows/ios-check.yml').read_text('utf8')
-mac = (root/'Tools/check-mac.sh').read_text('utf8')
-assert '  workflow_dispatch:' in flow and 'default: quick' in flow
-assert 'queue: max' in flow and 'cancel-in-progress: false' in flow
-jobs = re.split(r"^  \w+:\n", flow.split("\njobs:\n",1)[1],flags=re.M)[1:]
-assert len(jobs) == 5
-for job in jobs:
-    assert "github.event.repository.visibility == 'public'" in job.split('steps:',1)[0]
-    assert re.search(r"^    runs-on: (ubuntu-24\.04|macos-26|\$\{\{ inputs\.intel && 'macos-26-intel' \|\| 'macos-26' \}\})$",job,re.M)
-uploads = flow.split('actions/upload-artifact@')[1:]
-assert len(uploads) == 3
-paths = []
-for upload in uploads:
-    block = upload.split('retention-days:',1)
-    assert block[1].splitlines()[0].strip() == "1"
-    assert re.fullmatch(r"[a-f0-9]{40}", block[0].split()[0])
-    paths.append(block[0].split("path: ",1)[1].split('\n          if-no-files-found:',1)[0].strip())
-folder = "$" + "{{ runner.temp }}/check/evidence/"
-assert sorted(paths) == [folder + "LayoLink-unsigned.ipa"] + [folder + "cards/*.png"] * 2
-verify = flow.split("\n  verify:\n",1)[1]
-assert verify.index('20971520') < verify.index('actions/upload-artifact@') < verify.index('upgrade" upgrade') < verify.index('ui" ui')
-assert flow.count("if: ${{ inputs.mode == 'package' || inputs.mode == 'full' }}") == 2
-assert flow.count("if: ${{ inputs.mode == 'regression' || inputs.mode == 'full' }}") == 3
-assert "CHAOXI_SKIP_PACKAGE: ${{ (inputs.mode == 'regression' || inputs.mode == 'targeted' || inputs.mode == 'core')" in flow
-assert 'if [[ "${CHAOXI_SKIP_PACKAGE:-false}" != true ]]; then build_device || exit 1; fi' in mac
-assert mac.index('CHAOXI_DEVICE_ONLY') < mac.index('swiftc -parse-as-library') < mac.index('CHAOXI_SKIP_PACKAGE')
-assert 'runs-on: ${{ inputs.intel && \'macos-26-intel\' || \'macos-26\' }}' in flow
-print('PASS   Manual public standard runners, no IPA in regression mode, one IPA path and two synthetic PNG paths, one-day retention')
+# Only the two previous-release refs vary. Any other edit requires review of the full template.
+TEMPLATE = "ceb57015b21ad71080c6bdf3815e6b4dfc811759aa5559dee48843a1903beb40"
+PUBLIC_BUILD = {
+    "Tools/check-mac.sh": "dcfb28b6a08996627dc27a8d148a9850b53a92b0d1491d93da84a2f89e3fa81f",
+    "Tools/check-device-symbols.py": "b00cb7faef3df15e32423aca5074ad6850a30c63c69227e02d4ca369f89f105a",
+    "Tools/package-device.py": "4027bf31d95edfeb472d05e972bb985b9cdf551a3302cb6847b3bfa08b8c491e",
+    "Tools/check-public.py": "7e87cfe382614f1935f343aae3d3407c56fff3eee64e30bdf39ee6764a2afb85",
+}
+
+
+def check(root):
+    flow = (root / ".github/workflows/ios-check.yml").read_text("utf8")
+    ref = r"(?m)^          ref: ([0-9a-f]{40})$"
+    pins = re.findall(ref, flow)
+    if len(pins) != 2 or pins[0] != pins[1]:
+        raise ValueError("expected two identical previous-release commit pins")
+    if sha256(re.sub(ref, "          ref: @PREVIOUS@", flow).encode()).hexdigest() != TEMPLATE:
+        raise ValueError("unreviewed ios-check.yml or old delivery template, regenerate the public branch")
+    if {f.name for f in (root / ".github/workflows").iterdir() if f.suffix.lower() in (".yaml", ".yml")} != {"ios-check.yml"}:
+        raise ValueError("unexpected active workflows on the delivery branch")
+    for path, expected in PUBLIC_BUILD.items():
+        file = root / path
+        if file.is_symlink() or sha256(file.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"unreviewed public Release build input: {path}")
+    print("PASS   Reviewed public jobs, one IPA upload for package/full, encrypted transfer in its own run")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    try:
+        check(parser.parse_args().root)
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error))
