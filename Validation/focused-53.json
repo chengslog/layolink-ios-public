@@ -8,6 +8,29 @@
     "route-basics": [
       "testTaskPageRoundTrips",
       "testArchiveNavigation49"
+    ],
+    "timing": [
+      "testTaskPageTiming52"
+    ],
+    "route-accessibility": [
+      "testTaskRouteDarkLarge53"
+    ],
+    "history-actions": [
+      "testEveningAndLogbook",
+      "testSelectionLogbook"
+    ],
+    "list-commands": [
+      "testSelectionInbox",
+      "testSelectionToday",
+      "testSelectionProject",
+      "testSelectionTodayPreview",
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testFilterAndPureSelection260",
+      "testTaskOrder",
+      "testDismissCardToOriginalRow",
+      "testPlanDatesAndDrop",
+      "testCenteredEmptyListAndReturnFromLeft"
     ]
   }
 }

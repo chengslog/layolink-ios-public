@@ -43,7 +43,8 @@ final class RouteTrace53: NSObject {
         var firstLabel = 0.0, lastLabel = 0.0
         var firstGeometryCPU = 0.0
         var firstRowCPU = 0.0, finalRowCPU = 0.0, lastGeometry = 0.0
-        var stable = 0.0, steady = 0, transitions = 0
+        var stable = 0.0, fresh = 0.0, steady = 0, transitions = 0
+        var actions = 0, marks = 0, slideAreas = 0, firstActions = 0, firstMarks = 0, firstAreas = 0
         var ticks = 0, gap = 0.0, lastTick = 0.0, slowTicks = 0
         var scrollTop: CGFloat?, previousTop: CGFloat?, lastScroll = 0.0
         var scrollStable = 0.0, scrollPeak = 0.0, scrollSlow = 0
@@ -119,6 +120,25 @@ final class RouteTrace53: NSObject {
         }
     }
 
+    // A host can stop delivering display ticks for longer than the minimum
+    // observation window. Never overlap two automatic navigation events.
+    private func advanceWhenSettled(_ expected: Int) {
+        guard index == expected else { return }
+        guard event != nil else { advance(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.advanceWhenSettled(expected)
+        }
+    }
+
+    private func settle(_ e: Event) {
+        guard event === e else { return }
+        if (e.stable == 0 || e.fresh == 0) && CACurrentMediaTime() - e.base.wall - e.first < 12 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak e] in
+                if let self, let e { self.settle(e) }
+            }
+        } else { close(e, interrupted: false) }
+    }
+
     func begin(_ name: String, wall: Double, cpu: Double) {
         if let event { close(event, interrupted: true) }
         if quiet { return }
@@ -132,7 +152,7 @@ final class RouteTrace53: NSObject {
         if automated {
             let expected = index
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) { [weak self] in
-                if let self, self.index == expected { self.advance() }
+                self?.advanceWhenSettled(expected)
             }
         }
         guard let e = event else { return }
@@ -145,11 +165,14 @@ final class RouteTrace53: NSObject {
         e.initialMounted = e.mounted
         e.initialVisible = e.viewportCount
         e.firstLayouts = e.slideCalls + e.dropCalls
+        e.firstActions = e.actions
+        e.firstMarks = e.marks
+        e.firstAreas = e.slideAreas
         // Continue through the completion refresh at 750 ms and the animated
         // removal. Scroll scenarios run until the subsequent navigation event.
         if mode != "moves" || e.target == "back" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) { [weak self, weak e] in
-                if let self, let e, self.event === e { self.close(e, interrupted: false) }
+                if let self, let e { self.settle(e) }
             }
         }
     }
@@ -190,6 +213,9 @@ final class RouteTrace53: NSObject {
         }
     }
 
+    func actionGroup() { event?.actions += 1 }
+    func tickMark() { event?.marks += 1 }
+    func slideArea() { event?.slideAreas += 1 }
     func section() { event?.sections += 1 }
     func directory() { event?.directory += 1 }
     func positions() { event?.positions += 1 }
@@ -284,6 +310,9 @@ final class RouteTrace53: NSObject {
         defer { e.overhead += CACurrentMediaTime() - now }
         let offset = now - e.base.wall
         e.ticks += 1
+        if e.fresh == 0 && e.firstWait > 0 && link.timestamp >= e.base.wall + e.firstWait {
+            e.fresh = offset
+        }
         let interval = offset - (e.lastTick > 0 ? e.lastTick : e.first)
         e.lastTick = offset
         if interval >= 0.250 { e.slowTicks += 1 }
@@ -306,7 +335,7 @@ final class RouteTrace53: NSObject {
             e.scrollRows = e.rows
         }
         if sliding || tracking { e.lastScroll = offset }
-        if coordinator == nil && !translating && !sliding && !tracking {
+        if e.navigation != nil && coordinator == nil && !translating && !sliding && !tracking {
             e.steady += 1
         } else {
             e.steady = 0
@@ -321,6 +350,9 @@ final class RouteTrace53: NSObject {
     }
 
     private func close(_ e: Event, interrupted: Bool) {
+        // Include the partial last turn. A delayed timer must not mask a
+        // long interval at the right boundary of this capture.
+        sleep()
         link?.invalidate()
         link = nil
         let t = Self.stamp()
@@ -336,7 +368,9 @@ final class RouteTrace53: NSObject {
             us(e.totalWall), us(e.totalCPU), e.nested, us(e.stable), e.navFound, e.transitions,
             e.ticks, us(e.gap), e.slowTicks, us(e.overhead), us(e.scrollStart), us(e.lastScroll),
             us(e.scrollStable), us(e.scrollPeak), e.scrollSlow, e.scrollReady,
-            us(t.wall - e.base.wall), us(t.cpu - e.base.cpu), interrupted ? 1 : 0
+            us(t.wall - e.base.wall), us(t.cpu - e.base.cpu), interrupted ? 1 : 0,
+            us(e.fresh), e.firstActions, e.firstMarks, e.firstAreas,
+            e.actions, e.marks, e.slideAreas, e.mounted, e.viewportCount
         ]
         event = nil
         sinks += e.target + " " + integers.map { String($0) }.joined(separator: " ") + "\n"

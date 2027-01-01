@@ -3106,6 +3106,35 @@ final class ChaoXiUITests: XCTestCase {
         }
     }
 
+    @MainActor func testTaskRouteDarkLarge53() {
+        let app = boot(extraArguments: ["-TaskRows52", "-UIPreferredContentSizeCategoryName",
+                                        "UICTContentSizeCategoryAccessibilityXL"], dark: true)
+        tap(app, "tab.tasks")
+        for (entry, key) in [("list.inbox", "inbox"), ("list.today", "today"), ("list.logbook", "log")] {
+            tap(app, entry)
+            let id = "\(key)-0"
+            let title = find(app, "task." + id)
+            let check = find(app, "check." + id)
+            let before = settledFrame(title)
+            XCTAssertTrue(title.isHittable && check.isHittable)
+            XCTAssertGreaterThanOrEqual(before.height, 44)
+            XCTAssertGreaterThanOrEqual(check.frame.height, 44)
+            XCTAssertEqual(check.frame.midY, before.midY, accuracy: 1)
+            XCTAssertTrue(title.label.contains("样本 \(key) 0"))
+            XCTAssertEqual(check.value as? String, key == "log" ? "已完成" : "未完成")
+            XCTAssertFalse(app.buttons["selection.start"].exists)
+            swipeToSelect(title)
+            let selected = find(app, "selection.row." + id)
+            XCTAssertTrue(selected.isSelected && selected.isHittable)
+            XCTAssertEqual(find(app, "selection.count").label, "已选 1")
+            tap(app, "selection.done")
+            XCTAssertTrue(check.isEnabled && check.isHittable)
+            XCTAssertEqual(settledFrame(title).midY, before.midY, accuracy: 1)
+            tap(app, "back")
+            XCTAssertTrue(find(app, "tab.tasks").isSelected)
+        }
+    }
+
     // TASK_TIMING_TEST_BEGIN
 
     @MainActor func testTaskPageTiming52() {

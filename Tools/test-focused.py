@@ -38,6 +38,8 @@ def receipt(plan, overrides=None):
     times = dict.fromkeys(("wall", "preflight", "compile.device", "prepare.ui", "compile.ui", "tests.1",
                            "prepare.upgrade", "compile.seed", "migration.seed", "compile.upgrade",
                            "migration.upgrade", "migration.reopen"), 1)
+    if x.route_profile.CONTROL in plan["checks"]:
+        times["tests.controls"] = 1
     result = dict(key=plan["key"], inputs=plan["inputs"], phase=plan["phase"], release=plan["release"],
                   head=HEAD, run="123.1", finished=int(time.time()),
                   environment=dict(ENV, device=PHONE, runtime=RUNTIME), outcomes=outcomes, seconds=times)
@@ -274,7 +276,7 @@ class RouteTests(unittest.TestCase):
                 m = dict.fromkeys(profile.FIELDS, 0)
                 m.update(first=250000, firstCPU=210000, wait=245000, peak=250000, peakCPU=200000, slow=1,
                          row=1000, pre=1, firstRows=10, unique=10, mounted=10, visible=9, geometry=150000,
-                         elapsed=2000000, ticks=30, stable=570000, scroll=800000, scrollStable=1300000)
+                         elapsed=2000000, ticks=30, stable=570000, fresh=270000, scroll=800000, scrollStable=1300000)
                 rich.append(route + " " + " ".join(map(str, m.values())))
             (base / "task-timing-52.txt").write_text("\n".join(simple), "ascii")
             path = base / "route-53.txt"
@@ -283,6 +285,8 @@ class RouteTests(unittest.TestCase):
                 path.write_text("\n".join(rich), "ascii")
                 profile.collect(base, "candidate-O", "moves")
                 for lines in (rich[:-1], rich + ["internal"], rich + rich,
+                              [rich[0].replace(" 570000 ", " 0 ")] + rich[1:],
+                              [rich[0].replace(" 270000 ", " 0 ")] + rich[1:],
                               [rich[0].replace(" 210000 ", " 208000 ")] + rich[1:]):
                     path.write_text("\n".join(lines), "ascii")
                     with self.assertRaises(ValueError):
@@ -498,6 +502,21 @@ class RunnerTests(unittest.TestCase):
         result["checksum"] = f.checksum(result)
         with self.assertRaisesRegex(ValueError, "missing stage evidence"):
             f.inspect(repair, result)
+
+    def test_original_and_candidate_use_the_same_real_swipes_before_taps(self):
+        scope = dict(SCOPE, groups={"timing": [f.TIMING_TEST, x.route_profile.CONTROL]})
+        first = f.prepare("first", scope)
+        repair = f.prepare("repair", scope, [first, receipt(first)], ["timing"], compare_release=True)
+        with patch.object(x.route_profile, "instrument"), patch.object(x.route_profile, "collect") as trace, \
+                patch.object(x.route_profile, "controls") as controls, patch.object(x.route_profile, "container"), \
+                patch.object(x.task_timing, "measured", return_value=Path("isolated/ChaoXi.xcodeproj")), \
+                patch.object(x.task_timing, "samples", return_value=[]), patch.object(x.task_timing, "summarize"):
+            result = self.execute(repair)
+        self.assertEqual(f.verdict(repair, result), "REPAIR_ONLY")
+        self.assertEqual([c.args[1:] for c in trace.call_args_list],
+                         [(v, t) for v in ("candidate-O", "previous-O") for t in ("moves", "taps")])
+        self.assertEqual([c.args[3] for c in controls.call_args_list], ["candidate-O", "previous-O"])
+        self.assertEqual(len([cmd for cmd in self.commands if cmd[-1] == "build-for-testing"]), 2)
 
     def test_independent_failures_and_early_predecessor_check(self):
         first = f.prepare("first", SCOPE)

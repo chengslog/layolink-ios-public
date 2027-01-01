@@ -43,9 +43,11 @@ extension View {
             }
         }
     }
-    func resolveTaskDropFrames() -> some View {
+    func resolveTaskDropFrames(active: Bool) -> some View {
+        // Gate the page once so a departing list stops contributing drop
+        // frames without toggling each row's lift state during the animation.
         backgroundPreferenceValue(TaskDropAnchors.self) { anchors in
-            if !anchors.isEmpty {
+            if active && !anchors.isEmpty {
                 GeometryReader { page in
                     let origin = page.frame(in: .global).origin
                     let frames = anchors.mapValues { anchor in

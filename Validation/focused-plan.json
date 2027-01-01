@@ -1,5 +1,5 @@
 {
-  "phase": "first",
+  "phase": "repair",
   "scope": {
     "id": "v53-route",
     "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
@@ -10,6 +10,29 @@
       "route-basics": [
         "testTaskPageRoundTrips",
         "testArchiveNavigation49"
+      ],
+      "timing": [
+        "testTaskPageTiming52"
+      ],
+      "route-accessibility": [
+        "testTaskRouteDarkLarge53"
+      ],
+      "history-actions": [
+        "testEveningAndLogbook",
+        "testSelectionLogbook"
+      ],
+      "list-commands": [
+        "testSelectionInbox",
+        "testSelectionToday",
+        "testSelectionProject",
+        "testSelectionTodayPreview",
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52",
+        "testFilterAndPureSelection260",
+        "testTaskOrder",
+        "testDismissCardToOriginalRow",
+        "testPlanDatesAndDrop",
+        "testCenteredEmptyListAndReturnFromLeft"
       ]
     }
   },
@@ -17,34 +40,71 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "95d746d32543c5a0d89273009c254fb452746470c6d61ae3dad291adfc63d368",
-  "created": 1798808114,
-  "nonce": "04001ad49aaa4635a9028978fe601d4a",
+  "inputs": "a8f975fd72bdf8bf8e7ede67daaed11d92ff0c4ccf3e74b053d3022f4d4e53a7",
+  "created": 1798811799,
+  "nonce": "c6844dc2d2d741ac86e7327acbabcf01",
   "checks": {
-    "device": [
-      "first"
+    "testTaskRouteControls53": [
+      "unverified/route.controls"
     ],
-    "seed": [
-      "first"
+    "testTaskPageTiming52": [
+      "expanded/timing"
     ],
-    "upgrade": [
-      "first"
+    "testTaskRouteDarkLarge53": [
+      "expanded/route-accessibility"
     ],
-    "reopen": [
-      "first"
+    "testEveningAndLogbook": [
+      "expanded/history-actions"
     ],
-    "testArchiveNavigation49": [
-      "first"
+    "testSelectionLogbook": [
+      "expanded/history-actions"
+    ],
+    "testSelectionInbox": [
+      "expanded/list-commands"
+    ],
+    "testSelectionToday": [
+      "expanded/list-commands"
+    ],
+    "testSelectionProject": [
+      "expanded/list-commands"
+    ],
+    "testSelectionTodayPreview": [
+      "expanded/list-commands"
+    ],
+    "testLongTaskListInteraction52": [
+      "expanded/list-commands"
+    ],
+    "testLongProjectInteraction52": [
+      "expanded/list-commands"
+    ],
+    "testFilterAndPureSelection260": [
+      "expanded/list-commands"
+    ],
+    "testTaskOrder": [
+      "expanded/list-commands"
+    ],
+    "testDismissCardToOriginalRow": [
+      "expanded/list-commands"
+    ],
+    "testPlanDatesAndDrop": [
+      "expanded/list-commands"
+    ],
+    "testCenteredEmptyListAndReturnFromLeft": [
+      "expanded/list-commands"
     ],
     "testTaskPageRoundTrips": [
-      "first"
+      "touch/route-basics"
     ],
-    "testTaskRouteControls53": [
-      "first"
+    "testArchiveNavigation49": [
+      "touch/route-basics"
     ]
   },
-  "history": {},
-  "hypothesis": "separate-layout-from-navigation",
-  "compareRelease": false,
-  "key": "bfc9528e092794cb2552df9cd4c95a2929cd3a5b10ac88298274f664277a18db"
+  "history": {
+    "route.controls": [
+      "separate-layout-from-navigation"
+    ]
+  },
+  "hypothesis": "page-scoped-activation-and-stable-clock",
+  "compareRelease": true,
+  "key": "4d677dab6523dbb449a28c178aafc28d2beadfbf188da73440489720cd4aa324"
 }

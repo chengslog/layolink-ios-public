@@ -20,6 +20,7 @@ labels passes groups sections directory dataCalls cold data dataCPU slides slide
 peak peakCPU worstCPU slow pre post late cpuSlow busy busyCPU nested stable nav transitions
 ticks gap slowTicks tickCost scroll lastScroll scrollStable scrollPeak scrollSlow scrollRows
 elapsed totalCPU interrupted
+fresh firstActions firstMarks firstAreas actions marks areas endMounted endVisible
 """.split()
 
 
@@ -61,6 +62,20 @@ def instrument(root, source, scratch):
         if region(root) != region(scratch):
             raise ValueError("fixture or measurement method changed between releases")
 
+    # Run exactly the same real swipe and return on the predecessor as on
+    # the candidate. Only a test method is imported into the disposable copy.
+    source_tests = (root / tests).read_text("utf8")
+    signature = "    @MainActor func " + CONTROL + "() {"
+    if source_tests.count(signature) != 1:
+        raise ValueError("ambiguous scroll probe")
+    begin = source_tests.index(signature)
+    method = source_tests[begin:source_tests.index("\n    }\n", begin) + 6]
+    compiled_tests = (scratch / tests).read_text("utf8")
+    if signature not in compiled_tests:
+        before(tests, "    // TASK_TIMING_TEST_BEGIN", method + "\n")
+    elif compiled_tests.count(signature) != 1 or method not in compiled_tests:
+        raise ValueError("inconsistent scroll operation")
+
     # The original 45 timings and all their assertions remain in place.
     # Keep collecting past the delayed removal of a checked item.
     edit(tests, '["-TaskRows52", "-TaskTiming52"]',
@@ -72,7 +87,7 @@ def instrument(root, source, scratch):
                  "XCTAssertTrue(find(app, entry).exists)"):
         if new.count(line) != 1:
             raise ValueError("timing test changed")
-        new = new.replace(line, line + "\n                Thread.sleep(forTimeInterval: 1.65)")
+        new = new.replace(line, line + "\n                Thread.sleep(forTimeInterval: 2.65)")
     edit(tests, old, new)
 
     after(core, '                    if args.contains("-TaskTiming52") { TaskTimingProbe.start() }',
@@ -101,6 +116,12 @@ def instrument(root, source, scratch):
           " target: link?.targetTimestamp ?? 0)")
     after(tasks, "            let _ = TaskTimingProbe.active?.rowBody(scope: scope, simple: simple)",
           "            let _: Void? = simple ? nil : RouteTrace53.current?.row(row.id)")
+    before(tasks, "                if swipeEnabled, let onSchedule { Button(\"选择时间\", action: onSchedule) }",
+           "                let _ = RouteTrace53.current?.actionGroup()")
+    before(tasks, "                guard swipeEnabled else { return [:] }",
+           "                if Thread.isMainThread { MainActor.assumeIsolated { RouteTrace53.current?.slideArea() } }")
+    before("App/Styles.swift", "        let size: CGFloat = checklist ? TaskCardLayout.checkMark : 18",
+           "        let _ = RouteTrace53.current?.tickMark()")
     before(tasks, "        let hasSubtitle = context != nil || due != nil || evening",
            "        let _ = RouteTrace53.current?.label()")
     before(tasks, '        let hint = app.prefs.hideProgress ? "列表与项目"',
@@ -179,6 +200,8 @@ def collect(tmp, label, mode):
             invalid["settle-window"] += 1
         if mode == "moves" and target != "back" and not (0 < m["scroll"] < m["scrollStable"]):
             invalid["scroll"] += 1
+        if m["fresh"] < m["first"] or m["fresh"] > m["elapsed"]:
+            invalid["fresh-tick"] += 1
         if m["stable"] < m["first"] or m["ticks"] < 3:
             invalid["stable"] += 1
     if invalid:
@@ -274,8 +297,8 @@ def sample_process(pid, folder):
     try:
         if not Path("/usr/bin/sample").exists():
             return
-        proc = subprocess.run(["/usr/bin/sample", pid, "42", "5", "-file", str(path)],
-                              timeout=70, capture_output=True)
+        proc = subprocess.run(["/usr/bin/sample", pid, "16", "8", "-file", str(path)],
+                              timeout=150, capture_output=True)
         if proc.returncode or not path.is_file():
             print("PROFILE unavailable", proc.returncode, flush=True)
             return
@@ -286,8 +309,8 @@ def sample_process(pid, folder):
         print("PROFILE verified", data[0], flush=True)
         for name, counters in zip(("layer", "path"), data[1:]):
             print("PROFILE", name, *[k + "=" + str(v) for k, v in sorted(counters.items())], flush=True)
-    except (OSError, subprocess.SubprocessError):
-        print("PROFILE unavailable", flush=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("PROFILE unavailable", type(exc).__name__, flush=True)
     finally:
         path.unlink(missing_ok=True)
 

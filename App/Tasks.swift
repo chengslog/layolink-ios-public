@@ -549,50 +549,58 @@ private struct TaskLineLabel: View, Equatable {
         let overdue = due?.overdue == true
         let text = Text(title).cx(15).foregroundStyle(completed ? Color.fog : Color.ink)
             .strikethrough(completed).lineLimit(large ? 3 : 1)
-        HStack(spacing: 4) {
-            if let planLabel {
-                Text(planLabel).cx(12, .medium).monospacedDigit()
-                    .foregroundStyle(Color.action).lineLimit(2).minimumScaleFactor(0.8)
-                    .multilineTextAlignment(.leading).layoutPriority(1).padding(.trailing, 5)
-            }
-            if !hasSubtitle && !hasSubitems && !repeats && !reminder {
-                // Keep the same outer spacing, title styling and hit area.
-                // A lone title needs neither a subtitle stack nor an icon row.
-                text
-            } else {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        text
-                        if hasSubitems { Mark("list13", 14, .fog) }
-                        if repeats { Mark("repeat19", 14, .fog) }
-                        if reminder { Mark("bell19", 13, .fog) }
-                    }
-                    if hasSubtitle {
-                        let layout = large
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                            : AnyLayout(HStackLayout(spacing: 6))
-                        layout {
-                            if let due {
-                                HStack(spacing: 3) {
-                                    if overdue { Mark("flag13", 11, .danger) }
-                                    Text(due.label).cx(11, overdue ? .medium : .regular).monospacedDigit()
-                                        .foregroundStyle(overdue ? Color.danger : Color.muted)
-                                }.lineLimit(2).layoutPriority(1)
-                            } else if evening {
-                                Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
-                            }
-                            if let text = context {
-                                Text(text).cx(11).foregroundStyle(Color.muted)
-                                    .lineLimit(large ? 3 : 1)
+        if planLabel == nil && !hasSubtitle && !hasSubitems && !repeats && !reminder {
+            // The common title needs the same 4 pt stack gap and 2 pt minimum
+            // spacer, with no second layout pass to distribute the slack.
+            text.padding(.trailing, 6)
+                .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
+                .contentShape(Rectangle())
+        } else {
+            HStack(spacing: 4) {
+                if let planLabel {
+                    Text(planLabel).cx(12, .medium).monospacedDigit()
+                        .foregroundStyle(Color.action).lineLimit(2).minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.leading).layoutPriority(1).padding(.trailing, 5)
+                }
+                if !hasSubtitle && !hasSubitems && !repeats && !reminder {
+                    // Keep the same outer spacing, title styling and hit area.
+                    // A lone title needs neither a subtitle stack nor an icon row.
+                    text
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            text
+                            if hasSubitems { Mark("list13", 14, .fog) }
+                            if repeats { Mark("repeat19", 14, .fog) }
+                            if reminder { Mark("bell19", 13, .fog) }
+                        }
+                        if hasSubtitle {
+                            let layout = large
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                                : AnyLayout(HStackLayout(spacing: 6))
+                            layout {
+                                if let due {
+                                    HStack(spacing: 3) {
+                                        if overdue { Mark("flag13", 11, .danger) }
+                                        Text(due.label).cx(11, overdue ? .medium : .regular).monospacedDigit()
+                                            .foregroundStyle(overdue ? Color.danger : Color.muted)
+                                    }.lineLimit(2).layoutPriority(1)
+                                } else if evening {
+                                    Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
+                                }
+                                if let text = context {
+                                    Text(text).cx(11).foregroundStyle(Color.muted)
+                                        .lineLimit(large ? 3 : 1)
+                                }
                             }
                         }
                     }
                 }
-            }
-            Spacer(minLength: 2)
-        }.frame(maxWidth: .infinity, alignment: .leading).frame(
-            minHeight: hasSubtitle ? 56 : 45
-        ).contentShape(Rectangle())
+                Spacer(minLength: 2)
+            }.frame(maxWidth: .infinity, alignment: .leading).frame(
+                minHeight: hasSubtitle ? 56 : 45
+            ).contentShape(Rectangle())
+        }
     }
 }
 
@@ -642,6 +650,11 @@ private final class TaskSlideRoute {
         defer { target = nil; sliding = false }
         return target
     }
+    func cancel() -> UUID? {
+        let moved = sliding
+        let id = end()
+        return moved ? id : nil
+    }
 }
 
 private struct TaskSlideReader: View {
@@ -664,15 +677,26 @@ private struct TaskSlideReader: View {
                 acceptsSlide: { point in route.begin(point, frames: frames) })
                 .frame(width: page.size.width, height: page.size.height)
         }.allowsHitTesting(false).accessibilityHidden(true)
+            .onDisappear {
+                if let id = route.cancel() { areas[id]?.release(0) }
+            }
+    }
+}
+
+// Navigation already hides covered pages from touch and VoiceOver. A
+// window gesture recognizer also needs explicit deactivation. Own that
+// subscription once, without rebuilding every mounted row during a pop.
+private struct TaskSlideOutlet: ViewModifier {
+    @Environment(\.cxActivePage) private var active
+    func body(content: Content) -> some View {
+        content.backgroundPreferenceValue(TaskSlideAreas.self) { areas in
+            if active && !areas.isEmpty { TaskSlideReader(areas: areas) }
+        }
     }
 }
 
 extension View {
-    func routeTaskSlides() -> some View {
-        backgroundPreferenceValue(TaskSlideAreas.self) { areas in
-            if !areas.isEmpty { TaskSlideReader(areas: areas) }
-        }
-    }
+    func routeTaskSlides() -> some View { modifier(TaskSlideOutlet()) }
 }
 
 struct TaskLine: View {
@@ -695,8 +719,10 @@ struct TaskLine: View {
     @State private var slideID = UUID()
     private var selected: Bool { app.selection.contains(row.id) }
     private var canSwipe: Bool {
-        let inFront = simple ? (app.isRoot && app.tab == .today) : app.activeScope == scope
-        return inFront && onSchedule != nil && onSelect != nil && !selecting && !app.activePanel && app.taskDraft == nil && app.editor == nil
+        // Standalone previews use the root tab. A detail page routes its
+        // entire set of title frames through its own active-page outlet.
+        let available = !simple || (app.isRoot && app.tab == .today)
+        return available && onSchedule != nil && onSelect != nil && !selecting && !app.activePanel && app.taskDraft == nil && app.editor == nil
             && app.drag == nil && !app.assistantOpen && !app.showMenu
     }
     private func toggle() {

@@ -409,7 +409,7 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
                     print("ROUTE missing moves", type(error).__name__, flush=True)
                     outcomes[route_profile.CONTROL] = ("unverified", "route.moves")
                 try:
-                    route_profile.controls(device, output, folder, "candidate-O", sample=task_timing.TEST not in tests)
+                    route_profile.controls(device, output, folder, "candidate-O", sample=True)
                 except ERRORS as error:
                     print("ROUTE missing controls", type(error).__name__, flush=True)
                     if outcomes[route_profile.CONTROL] == PASSED:
@@ -423,7 +423,7 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
                 outcomes[task_timing.TEST] = ("unverified", "timing.candidate")
 
 
-def profile_previous(folder, pair, times, optimized=False):
+def profile_previous(folder, pair, times, optimized=False, with_controls=False):
     # Separate simulator, copied sources and selection. Never overwrite the
     # pinned predecessor or install a profiling build as the upgrade seed.
     with simulator(pair, "comparison", times) as device:
@@ -437,15 +437,31 @@ def profile_previous(folder, pair, times, optimized=False):
             if error:
                 return error
         with timed(times, "tests.comparison"):
+            label = "previous-O" if optimized else "previous-Onone"
+            issue = ""
+            if with_controls:
+                # Same operation order and waits as the candidate. Keep
+                # collecting independent timings even if one route fails.
+                try:
+                    moves = test_batch(cmd, [route_profile.CONTROL], folder / "comparison-scroll")
+                    if moves[route_profile.CONTROL] != PASSED:
+                        issue = "comparison.scroll"
+                    else:
+                        route_profile.collect(route_profile.container(device, output), label, "moves")
+                except ERRORS as error:
+                    print("ROUTE missing previous moves", type(error).__name__, flush=True)
+                    issue = "comparison.scroll"
+                try:
+                    route_profile.controls(device, output, folder, label, sample=True)
+                except ERRORS as error:
+                    print("ROUTE missing previous controls", type(error).__name__, flush=True)
+                    issue = issue or "comparison.controls"
             result = test_batch(cmd, [task_timing.TEST], folder / "comparison-test")
             if result[task_timing.TEST] != PASSED:
                 return "comparison.test"
-            label = "previous-O" if optimized else "previous-Onone"
             task_timing.summarize(task_timing.samples(device, output), label)
             route_profile.collect(route_profile.container(device, output), label, "taps")
-            if optimized:
-                route_profile.controls(device, output, folder, label, sample=False)
-    return ""
+    return issue
 
 
 def migration(folder, device, outcomes, times):
@@ -597,7 +613,8 @@ def execute(plan, parallel, batch_size):
             try:
                 issue = predecessor(plan["scope"]["previous"]) if comparison else ""
                 if not issue:
-                    issue = profile_previous(folder, pair, times, optimized=comparison)
+                    issue = profile_previous(folder, pair, times, optimized=comparison,
+                                             with_controls=comparison and route_profile.CONTROL in tests)
             except ERRORS as error:
                 print("TIMING missing reference evidence", type(error).__name__, flush=True)
                 issue = "comparison.evidence"
