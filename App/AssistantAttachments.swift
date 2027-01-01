@@ -351,6 +351,9 @@ struct AssistantComposer<Content: View>: View {
     let focusInput: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var sheet: AttachmentPresentation?
+    // Files dismisses its sheet independently of the delegate callback. Keep
+    // a single-use route until it reports, a different presentation or a reset.
+    @State private var documentRequest: UUID?
     @State private var camera: AttachmentPresentation?
     @State private var address = ""
     @State private var returnFocus: Target = .add
@@ -398,6 +401,7 @@ struct AssistantComposer<Content: View>: View {
         .onChange(of: app.studioGeneration) { _, _ in
             sheet = nil
             camera = nil
+            documentRequest = nil
             focusGeneration = nil
             presented = false
         }
@@ -418,7 +422,11 @@ struct AssistantComposer<Content: View>: View {
         returnFocus = .add
         focusGeneration = route.generation
         presented = true
+        documentRequest = nil
         switch kind {
+        case .file:
+            documentRequest = route.id
+            sheet = route
         case .camera: camera = route
         case .link:
             address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
@@ -430,7 +438,9 @@ struct AssistantComposer<Content: View>: View {
         }
     }
     private func receive(_ sources: [AssistantAttachmentSource], for route: AttachmentPresentation) {
-        guard sheet?.id == route.id || camera?.id == route.id else { return }
+        let deliveredAfterDismissal = sheet == nil && camera == nil && documentRequest == route.id
+        guard sheet?.id == route.id || camera?.id == route.id || deliveredAfterDismissal else { return }
+        documentRequest = nil
         sheet = nil
         camera = nil
         guard !sources.isEmpty, app.assistantOpen, app.spokenConversation == nil, route.conversation == app.assistantID,

@@ -2837,15 +2837,35 @@ final class ChaoXiUITests: XCTestCase {
             else if browse.exists && browse.isHittable { browse.tap() }
         }
         XCTAssertTrue(item.waitForExistence(timeout:3))
-        item.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.26)).tap()
-        if !item.waitForNonExistence(timeout:4) {
-            let open = app.buttons.matching(NSPredicate(format:"label IN %@",["打开","Open"])).firstMatch
-            if open.exists && open.isHittable { open.tap() }
-            else if item.isHittable { item.tap() }
+        let preview = app.buttons["assistant.attachment.preview"].firstMatch
+        let sample = app.cells.matching(NSPredicate(format:"label CONTAINS %@ OR identifier CONTAINS %@", "DailySample","DailySample")).firstMatch
+        let choice = sample.exists && sample.isHittable ? sample : item
+        let frame = settledFrame(choice)
+        print("D52 PICKER 10 \(choice.elementType.rawValue) \(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))")
+        XCTAssertTrue(choice.isHittable)
+        choice.tap()
+        // Multiple selection stays in Files until the enabled import button
+        // is pressed. A second tap on the row would deselect the document.
+        let pattern = NSPredicate(format:"label MATCHES[c] %@", "(Open|Done|Choose|Add|Import|打开|加入|添加|导入|选取|确定|完成|好)([（( ].*)?")
+        for attempt in 1...3 {
+            if preview.waitForExistence(timeout:2) { break }
+            let actions = app.buttons.matching(pattern).allElementsBoundByIndex
+            let active = actions.filter { $0.isEnabled && $0.isHittable }
+            print("D52 PICKER \(10+attempt) \(item.exists ? 1 : 0) \(actions.count) \(active.count) \(app.alerts.count)")
+            if let action = active.first {
+                action.tap()
+            } else if let label = app.staticTexts.matching(pattern).allElementsBoundByIndex.first(where:{ $0.isHittable }) {
+                label.tap()
+            } else {
+                let buttons = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }
+                for button in buttons.prefix(12) {
+                    let rect = button.frame
+                    print("D52 PICKER 20 \(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(Int(rect.height)) \(button.isEnabled ? 1 : 0) \(button.isSelected ? 1 : 0)")
+                }
+                break
+            }
         }
-        if !app.buttons["assistant.attachment.preview"].waitForExistence(timeout:5) {
-            print("IMPORT \(app.debugDescription.suffix(18500))")
-        }
+        XCTAssertTrue(preview.waitForExistence(timeout:8))
         sendAttachment(app)
     }
 
