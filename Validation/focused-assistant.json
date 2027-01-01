@@ -30,6 +30,12 @@
     ],
     "compact": [
       "testCompactPhoneHeaderAndTasks52"
+    ],
+    "structured": [
+      "testAssistantOriginalOnly",
+      "testAssistantScopedBatch",
+      "testAssistantCompactDark",
+      "testAssistantCalendarDraft"
     ]
   }
 }

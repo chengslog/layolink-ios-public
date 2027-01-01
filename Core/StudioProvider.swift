@@ -66,7 +66,7 @@ enum StudioProvider {
         if let token = key.nonempty { request.setValue("Bearer " + token,forHTTPHeaderField:"Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject:[
             "model":try preferences.chatModel.required("模型"),"stream":true,
-            "messages":[["role":"system","content":AssistantCard.legacyInstructions],["role":"user","content":prompt]]
+            "messages":[["role":"system","content":AssistantCard.instructions],["role":"user","content":prompt]]
         ] as [String:Any])
         return request
     }

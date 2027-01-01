@@ -174,7 +174,13 @@ struct AssistantDeck: View {
                         }
                         if answer.action != nil { Button("核对草稿") { app.actOnAnswer() }.cxID("assistant.review") }
                     }
-                    if !app.report.text.isEmpty { report }
+                    if !app.report.text.isEmpty {
+                        if app.report.text != app.assistantReply?.reply {
+                            Text(verbatim:app.report.text).cx(15).lineSpacing(4)
+                                .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                        }
+                        report
+                    }
                     if !cards.isEmpty {
                         Color.clear.frame(height:1).id("draft.start")
                         deck.disabled(app.assistantBusy)
@@ -387,7 +393,7 @@ struct AssistantDeck: View {
             } else {
                 HStack {
                     Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.success)
-                    if current, let entry, saved?.entries.count == 1, cards.isEmpty, !entry.kind.taskAction, entry.kind != .removeTrade {
+                    if current, let entry, entry.proposalGroup == nil, saved?.entries.count == 1, cards.isEmpty, !entry.kind.taskAction, entry.kind != .removeTrade {
                         Button { reediting = entry } label: {
                             VStack(alignment:.leading,spacing:4) {
                                 Text(entry.title).font(.body).lineLimit(2)
@@ -539,6 +545,12 @@ struct AssistantDeck: View {
             .chromeIdentity("bottomChrome")
     }
     @ViewBuilder private var deck: some View {
+        if app.mayReauthorize && app.outboundCards.isEmpty {
+            Button("用下一条消息修改这组草稿") {
+                app.remoteCardIDs = Set(cards.map(\.id))
+                app.explicitRevision = true
+            }.hitArea(100,44).cxID("studio.revise")
+        }
         if !app.priorCards.isEmpty {
                 Button("撤销修改") {
                     edit = nil

@@ -68,7 +68,8 @@ import Security
             StudioAttachment(kind:.link,name:"link",source:"https://example.invalid/item",text:"old excerpt",phase:.ready)
         ]
         local.assistant = [AssistantMessage(role:"user",text:"Fixture prompt"),
-                           AssistantMessage(role:"assistant",text:"Fixture reply"),\n                           AssistantMessage(role:"receipt",text:"Fixture receipt",context:"fixture-receipt")]
+                           AssistantMessage(role:"assistant",text:"Fixture reply"),
+                           AssistantMessage(role:"receipt",text:"Fixture receipt",context:"fixture-receipt")]
         local.workInProgress = ["task":bytes, "assistant-text":try JSONEncoder().encode("Fixture draft"),
                                 "studio":try JSONEncoder().encode(draft)]
         try archive.save(local)

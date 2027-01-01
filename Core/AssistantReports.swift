@@ -34,6 +34,7 @@ struct StudioOptions: Codable, Equatable {
 struct AssistantArchive: Codable, Equatable {
     var current: UUID
     var saved: [AssistantThread] = []
+    var applied: [UUID]?
 }
 
 extension LocalEdits {
@@ -357,13 +358,13 @@ extension AppStore {
         stopStudio()
     }
     var outboundCards: [AssistantCard] {
-        guard studioOptions.provider == .plan else { return revisionCards }
+        guard studioOptions.provider != .local else { return [] }
         guard mayReauthorize, studioOptions.context || explicitRevision,
               Set(studio.cards.map(\.id)) == remoteCardIDs else { return [] }
         return studio.cards
     }
     var outgoingDialog: StudioDialog? {
-        guard studioOptions.provider == .plan, studio.audience == studioOptions.audience,
+        guard studioOptions.provider != .local, studio.audience == studioOptions.audience,
               !chatRequiresUnlock, !isLocked else { return nil }
         return studio.dialog
     }
@@ -417,13 +418,19 @@ extension AppStore {
         let selected = studio.cards.filter(\.selected)
         let unlocked = !isLocked
         if selected.contains(where:{ $0.proposalGroup != nil }) {
-            guard unlocked, studio.audience != nil, studio.audience == studioOptions.audience, studioOptions.provider == .plan else {
+            guard unlocked || !selected.contains(where:{ $0.kind.financial || $0.securityCard || $0.originalCompany != nil }),
+                  studio.audience != nil, studio.audience == studioOptions.audience, studioOptions.provider != .local else {
                 message = "会话授权已变化，请解锁并重新生成草稿。"
                 return
             }
         }
         let receipt = studio.consumed == true ? nil : studio.image
         let today = day
+        let ledger = Set(workspace.local.conversations?.applied ?? [])
+        if selected.contains(where:{ ledger.contains($0.id) }) {
+            message = "这些操作已有回执，没有再次写入。"
+            return
+        }
         let completed = Set(assistantSession.filter { $0.role == "receipt" }.compactMap(\.context))
         guard !selected.isEmpty, Set(selected.map(\.id)).count == selected.count,
               !selected.contains(where:{ completed.contains($0.id.uuidString) }) else { return }
@@ -483,6 +490,8 @@ extension AppStore {
             }
             if keep {
                 book.local.identifyConversation(assistantID)
+                let savedIDs = (book.local.conversations?.applied ?? []) + selected.filter { $0.proposalGroup != nil }.map(\.id)
+                if !savedIDs.isEmpty { book.local.conversations?.applied = Array(savedIDs.suffix(2048)) }
                 book.local.assistant = history
             }
             if keep && (remaining.parked != nil || !remaining.cards.isEmpty || remaining.hasMaterial) {

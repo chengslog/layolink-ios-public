@@ -216,6 +216,7 @@ struct ActionDock: View {
             attachments = false
             importing = false
             referencePrompt = nil
+            reviewedDraft = nil
         }
         .onChange(of: app.chatRequiresUnlock) { _, locked in
             guard locked, app.assistantOpen else { return }
@@ -223,6 +224,7 @@ struct ActionDock: View {
             app.studio.suspendReads()
             if app.assistantBusy { app.stopStudio() }
             referencePrompt = nil
+            reviewedDraft = nil
             confirmClearHistory = false
             permissionAttempt = nil
             abandonResult()
@@ -232,6 +234,7 @@ struct ActionDock: View {
             // Selection sheets, alerts and unsent take state belong to the prior chat.
             abandonResult()
             referencePrompt = nil
+            reviewedDraft = nil
             showHistory = false
             attachments = false
             importing = false
@@ -850,6 +853,12 @@ struct ActionDock: View {
                 }
             }
             if !conversationLocked && !showHistory {
+                if app.outgoingDialog != nil && app.studio.consumed == true && app.studio.hasMaterial {
+                    Button("继续附上本次原件") {
+                        app.studio.consumed = nil
+                        app.persistAttachments()
+                    }.hitArea(96,44).cxID("assistant.followup.attach")
+                }
                 if app.assistantContext.selection?.nonempty != nil && !include {
                     Button { include = true } label: {
                         Label("引用正文", systemImage: "text.quote").cx(13, .medium)
@@ -895,17 +904,18 @@ struct ActionDock: View {
         } message: {
             Text("清除后无法恢复当前设备上的助手对话、暂存草稿与使用记录，已保存的待办和投资记录不受影响。")
         }
-            .sheet(isPresented:Binding(get:{ referencePrompt != nil },set:{ if !$0 { referencePrompt = nil } })) {
+            .sheet(isPresented:Binding(get:{ referencePrompt != nil },set:{ if !$0 { referencePrompt = nil; reviewedDraft = nil } })) {
                 NavigationStack {
                     ScrollView { Text(referencePrompt ?? "").textSelection(.enabled).padding() }
                         .navigationTitle("核对本次引用")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            ToolbarItem(placement:.cancellationAction) { Button("取消") { referencePrompt = nil } }
+                            ToolbarItem(placement:.cancellationAction) { Button("取消") { referencePrompt = nil; reviewedDraft = nil } }
                             ToolbarItem(placement:.confirmationAction) {
                                 Button("确认发送") {
                                     let saved = referencePrompt
                                     referencePrompt = nil
+                                    defer { reviewedDraft = nil }
                                     guard let saved, saved == outboundReferences, reviewedDraft == app.studio, app.assistantOpen, !app.assistantBusy,
                                           !app.chatRequiresUnlock, !app.isLocked else { return }
                                     sendReviewedInput()

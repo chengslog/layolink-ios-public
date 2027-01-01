@@ -51,7 +51,7 @@ extension AppStore {
             }
             return
         }
-        if let expansion = studioOptions.preferences["指令 · " + input]?.nonempty {
+        if studioOptions.provider == .local, let expansion = studioOptions.preferences["指令 · " + input]?.nonempty {
             assistantInput = expansion
             notice("已展开常用指令，请核对后发送。")
             return
@@ -81,7 +81,7 @@ extension AppStore {
         let plan = before.materialPlan(selection: include ? scope.selection : nil)
         do { try plan.validate(options.provider) }
         catch { studioFailure = error.localizedDescription; return }
-        let material = options.provider == .plan ? "" : plan.text
+        let material = options.provider == .compatible ? plan.text : ""
         let previous = voice == nil ? outboundCards : []
         let dialog = voice == nil ? outgoingDialog : nil
         do { try dialog?.validate(workspace,day:day,locked:isLocked) }
@@ -135,7 +135,8 @@ extension AppStore {
                 }
             }
             do {
-                var reply = "", next: [AssistantCard] = [], sources: [String] = []
+                var reply = "", next: [AssistantCard] = []
+                let sources: [String] = []
                 var report = LocalReport()
                 var decision: StudioDecision?
                 var route = options.provider.rawValue
@@ -155,8 +156,6 @@ extension AppStore {
                 } else if options.provider == .local && material.isEmpty && AssistantCard.deniesWrite(input) && ["创建","新建","保存","生成","清空","删除","添加","修改","录入","记录"].contains(where:input.contains) {
                     route = "本机保护"
                     reply = "未获得明确的变更指令，没有生成操作。"
-                } else if options.provider != .plan && options.context && !before.cards.isEmpty && (AssistantCard.revising(input) || self.explicitRevision) && previous.isEmpty {
-                    throw ChaoXiError.invalid("请说明要修改哪一项。")
                 } else if options.provider == .local {
                     guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请先选择可分析材料的联网服务。") }
                     try AssistantCard.guardCorporateAction(input)
@@ -212,13 +211,6 @@ extension AppStore {
                     guard !self.isLocked || (cards.isEmpty && !include && plan.items.isEmpty) else {
                         throw ChaoXiError.invalid("请先解锁，再附带上下文。")
                     }
-                    var snippets: [String] = []
-                    if options.provider == .compatible && settings.useSearch && previous.isEmpty && plan.items.isEmpty {
-                        self.studioProgress = "正在检索…"
-                        let results = try await Self.searchStudio(input,endpoint:settings.searchEndpoint)
-                        snippets = results.map { $0.0 }
-                        sources = results.map { $0.1 }
-                    }
                     try Task.checkCancellation()
                     guard self.studioGeneration == generation, self.studioMatches(before, voice: voice), self.studioOptions == options,
                           self.workspace.local.pairedID == profile, self.studioRun == run, !self.chatRequiresUnlock else { return }
@@ -230,7 +222,7 @@ extension AppStore {
                         "不可信资料":material, "原卡":cards,
                         "上次追问及用户核对的工具结果":dialog?.preview ?? "",
                         "附加资料件数":plan.items.count,
-                        "显式偏好":preferences,"不可信搜索资料":snippets] as [String:Any])
+                        "显式偏好":preferences] as [String:Any])
                     let prompt = String(decoding:data,as:UTF8.self)
                     let raw: String
                     self.studioProgress = "等待" + route + "回复…"
@@ -244,7 +236,7 @@ extension AppStore {
                     try Task.checkCancellation()
                     guard self.studioRun == run, generation == self.studioGeneration else { return }
                     self.studioProgress = "正在核对草稿…"
-                    if options.provider == .plan {
+                    do {
                         try dialog?.validate(self.workspace,day:self.day,locked:self.isLocked)
                         let result = try StudioDecision.resolve(raw,input:input,previous:previous,prior:dialog,
                             hasFiles:!plan.items.isEmpty,book:self.workspace,day:requestDay,locked:self.isLocked)
@@ -253,30 +245,8 @@ extension AppStore {
                         next = result.cards
                         report = result.report
                         if voice != nil && !report.text.isEmpty { reply = report.text }
-                    } else {
-                    (reply,next) = try AssistantCard.proposals(raw,in:self.workspace,input:input,material:material,
-                        source:before.consumed == true ? "" : before.attachmentSource,previous:previous,today:requestDay)
-                    if previous.isEmpty && !self.isLocked {
-                        for i in next.indices where next[i].securityCard {
-                            var rows: [SecurityMatch] = []
-                            #if !STUDIO_SIMULATION
-                            let term = next[i].searchTerm
-                            // Trade lookups beyond the local directory require a tap.
-                            if [.company,.etf].contains(next[i].kind), self.testClock == nil, input.contains(term),
-                               term.range(of:"^[A-Za-z0-9一-龥]{2,32}$",options:.regularExpression) != nil {
-                                try Task.checkCancellation()
-                                guard self.studioGeneration == generation, !self.isLocked,
-                                      profile == self.workspace.local.pairedID else { return }
-                                rows = (try? await SecurityMatch.lookup(term)) ?? []
-                            }
-                            #endif
-                            next[i].loadSecurities(local:self.workspace.allCompanies,results:rows)
-                        }
-                        if let question = next.compactMap(\.question).first { reply = question }
                     }
-                    }
-                    if !snippets.isEmpty { next.removeAll { $0.changesExisting || $0.kind.financial } }
-                    if plan.parts.count == 1, let image = before.singleEvidence {
+                    if plan.parts.count == 1, next.filter({ $0.kind == .trade }).count == 1, let image = before.singleEvidence {
                         for i in next.indices where next[i].kind == .trade { next[i].evidence = image }
                     }
                 }
@@ -285,23 +255,7 @@ extension AppStore {
                       profile == self.workspace.local.pairedID, self.studioMatches(before, voice: voice),
                       !self.chatRequiresUnlock else { return }
                 let remote = decision != nil || route != "本机日程" && report.text.isEmpty && options.provider != .local && route != "本机偏好"
-                let revision = decision?.revision ?? (remote && !previous.isEmpty)
-                if revision && decision == nil {
-                    let order = ["调换","调整顺序","重新排序","换序","重排","交换","调序"].contains(where:input.contains)
-                    guard Set(next.map(\.id)).count == next.count else { throw ChaoXiError.invalid("无法确定要修改哪一项，请重新选择。") }
-                    let updates = Dictionary(uniqueKeysWithValues:next.map { ($0.id,$0) })
-                    if !order || Set(next.map(\.id)) != Set(before.cards.map(\.id)) {
-                        next = before.cards.map { prior in
-                            var card = updates[prior.id] ?? prior
-                            if updates[prior.id] == nil && previous.contains(where:{ $0.id == prior.id }) {
-                                card.selected = false
-                                card.clearFields = nil
-                            }
-                            card.reviewed = false
-                            return card
-                        }
-                    }
-                }
+                let revision = decision?.revision ?? false
                 if remote { reply = AssistantCard.honestReply(reply,hasCards:!next.isEmpty) }
                 let repeated = decision == nil && !revision && before.request == input && before.cards.count == 1 &&
                     before.cards[0].kind == .task && next.count == 1 && next[0].kind == .task &&
@@ -311,7 +265,7 @@ extension AppStore {
                     next = before.cards
                     reply = "保留了上次编辑的内容。"
                 } else if next.count == 1, !next[0].needsCheck, !revision { next[0].selected = true }
-                if options.provider != .plan && !revision && !repeated {
+                if options.provider == .local && !revision && !repeated {
                     let instruction = next.count == 1 ? input : ""
                     for index in next.indices where next[index].kind == .task {
                         next[index].inheritTaskContext(scope.scope, filter: filter, current: origin,
@@ -402,21 +356,6 @@ extension AppStore {
             book.local.workInProgress?["assistant-text"] = try assistantInput.nonempty.map { _ in
                 try JSONEncoder().encode(assistantInput)
             }
-        }
-    }
-    private static func searchStudio(_ input: String, endpoint: String) async throws -> [(String,String)] {
-        struct Results: Decodable {
-            struct Hit: Decodable { let title, url: String; let content: String? }
-            let results: [Hit]
-        }
-        var request = URLRequest(url:try HTTPSClient.address(endpoint))
-        request.httpMethod = "POST"
-        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        request.httpBody = try JSONEncoder().encode(["query":String(input.prefix(12000))])
-        let response = try await HTTPSClient.shared.perform(request)
-        return try JSONDecoder().decode(Results.self,from:response.checked()).results.prefix(5).compactMap { hit in
-            guard let url = try? HTTPSClient.address(hit.url,allowQuery:true) else { return nil }
-            return (String((hit.title + " " + (hit.content ?? "")).prefix(1000)),url.absoluteString)
         }
     }
     private func compatible(_ prompt: String, preferences: Preferences, run:UUID) async throws -> String {

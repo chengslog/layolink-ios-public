@@ -1,5 +1,5 @@
 {
-  "phase": "first",
+  "phase": "repair",
   "scope": {
     "id": "assistant",
     "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
@@ -32,6 +32,12 @@
       ],
       "compact": [
         "testCompactPhoneHeaderAndTasks52"
+      ],
+      "structured": [
+        "testAssistantOriginalOnly",
+        "testAssistantScopedBatch",
+        "testAssistantCompactDark",
+        "testAssistantCalendarDraft"
       ]
     }
   },
@@ -39,88 +45,83 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "1bbcb2a09266a2af2e8a4c39ff7f48e442dce6f7ddbfbed7baf2d6adf5c6295c",
-  "created": 1798815235,
-  "nonce": "78e481836e7e4b87b319ef6f4ea25218",
+  "inputs": "db1d51ed494e26cdcdb2c3e71157f51bd80c813c33b1562fcd3e6d462e5f1d20",
+  "created": 1798818875,
+  "nonce": "90b9bd70ca6a4bca80914163ec915a38",
   "checks": {
-    "device": [
-      "first"
-    ],
     "seed": [
-      "first"
+      "failed/compile.seed",
+      "blocked/compile.seed"
     ],
     "upgrade": [
-      "first"
+      "failed/compile.seed",
+      "blocked/compile.seed"
     ],
     "reopen": [
-      "first"
+      "failed/compile.seed",
+      "blocked/compile.seed"
     ],
     "testAssistantCalendarDraft": [
-      "first"
-    ],
-    "testAssistantExplicitSelectionAndDraftRecovery": [
-      "first"
+      "failed/testAssistantCalendarDraft.failed",
+      "expanded/structured"
     ],
     "testAttachmentsStayInChat260": [
-      "first"
-    ],
-    "testCompactPhoneHeaderAndTasks52": [
-      "first"
+      "failed/testAttachmentsStayInChat260.failed",
+      "touch/composer"
     ],
     "testDailyAudio": [
-      "first"
+      "failed/testDailyAudio.failed"
     ],
     "testDailyDocument": [
-      "first"
-    ],
-    "testDailyLayout": [
-      "first"
-    ],
-    "testDailyLink": [
-      "first"
-    ],
-    "testDailyPhoto": [
-      "first"
-    ],
-    "testInvestmentSearchAndTradeRevision": [
-      "first"
-    ],
-    "testSAssistantTradeReviewDoesNotChangeManualDefault": [
-      "first"
-    ],
-    "testShortReplyAndMore260": [
-      "first"
-    ],
-    "testStarStartsFresh260": [
-      "first"
-    ],
-    "testStudioCardOrderKeepsSelectedIdentity": [
-      "first"
-    ],
-    "testStudioFinancialReviewIsMandatory": [
-      "first"
-    ],
-    "testStudioFullScreenMixedReview": [
-      "first"
-    ],
-    "testStudioJournalNote": [
-      "first"
-    ],
-    "testStudioSingleTaskEditAndUndo": [
-      "first"
-    ],
-    "testTradeReviewAfterBackgroundRelock": [
-      "first"
+      "failed/testDailyDocument.failed",
+      "touch/composer"
     ],
     "testVoiceReleaseAndCancelWithoutMicrophone": [
-      "first"
+      "failed/testVoiceReleaseAndCancelWithoutMicrophone.failed"
     ],
-    "testVoiceReturnsToSameChat260": [
-      "first"
+    "testAssistantOriginalOnly": [
+      "expanded/structured"
+    ],
+    "testAssistantScopedBatch": [
+      "expanded/structured"
+    ],
+    "testAssistantCompactDark": [
+      "expanded/structured"
+    ],
+    "testDailyLayout": [
+      "touch/composer"
+    ],
+    "testDailyLink": [
+      "touch/composer"
+    ],
+    "testDailyPhoto": [
+      "touch/composer"
+    ],
+    "device": [
+      "touch/device"
     ]
   },
-  "history": {},
-  "hypothesis": "",
+  "history": {
+    "compile.seed": [
+      ""
+    ],
+    "testAssistantCalendarDraft.failed": [
+      ""
+    ],
+    "testAttachmentsStayInChat260.failed": [
+      ""
+    ],
+    "testDailyAudio.failed": [
+      ""
+    ],
+    "testDailyDocument.failed": [
+      ""
+    ],
+    "testVoiceReleaseAndCancelWithoutMicrophone.failed": [
+      ""
+    ]
+  },
+  "hypothesis": "isolate-picker-and-message-controls",
   "compareRelease": false,
-  "key": "7aaddc79bff7cdc5f2c5909b1c161df9bf81522b8639b9ffd941cd7c466e3ca6"
+  "key": "725a95068a04a33832050e288989d5b8c4f85259f8f94762cec4fc7e1decaec8"
 }

@@ -1582,7 +1582,12 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout:4))
         field.tap()
         field.typeText("draft")
-        XCTAssertTrue(find(app,"assistant.live").isHittable)
+        XCTAssertTrue(find(app,"assistant.send").isHittable)
+        XCTAssertFalse(app.buttons["assistant.live"].exists)
+        tap(app,"assistant.more")
+        XCTAssertTrue(find(app,"assistant.live.more").isHittable)
+        field.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
+        XCTAssertTrue(find(app,"assistant.mic").wait(for:\.isHittable,toEqual:true,timeout:4))
         tap(app,"assistant.mic")
         XCTAssertEqual(field.value as? String,"draft")
         XCTAssertTrue(find(app,"assistant.send").isHittable)
@@ -2348,7 +2353,13 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertLessThanOrEqual(strip.frame.maxY, input.frame.minY + 1)
         strip.swipeRight()
         let remove = app.buttons.matching(identifier: "assistant.attachment.remove")
-        remove.element(boundBy: 0).tap()
+        let first = remove.element(boundBy:0)
+        let button = settledFrame(first)
+        XCTAssertGreaterThanOrEqual(button.width,44)
+        XCTAssertGreaterThanOrEqual(button.height,44)
+        XCTAssertTrue(first.isHittable)
+        first.tap()
+        XCTAssertTrue(remove.element(boundBy:1).waitForNonExistence(timeout:4))
         XCTAssertEqual(remove.count, 1)
         tray(app)
         tap(app,"assistant.camera")
@@ -2631,6 +2642,71 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(find(app, "today.all").isHittable)
     }
 
+    @MainActor func testAssistantOriginalOnly() {
+        let app = boot(extraArguments:["-DailyFixture","-ScopedActionsFixture"])
+        tap(app,"assistant.open")
+        tray(app)
+        tap(app,"assistant.link")
+        let url = find(app,"link.url")
+        url.tap()
+        url.typeText("https://example.org/plain")
+        tap(app,"link.read")
+        let send = find(app,"assistant.send")
+        XCTAssertTrue(send.wait(for:\.isEnabled,toEqual:true,timeout:6))
+        XCTAssertFalse(app.buttons["assistant.live"].exists)
+        let parts = find(app,"assistant.attachments")
+        let mic = find(app,"assistant.mic")
+        XCTAssertLessThanOrEqual(parts.frame.maxY,mic.frame.minY+1)
+        capture("original-only")
+        tap(app,"assistant.send")
+        XCTAssertTrue(app.buttons["确认发送"].firstMatch.waitForExistence(timeout:5))
+        app.buttons["确认发送"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["仅收到原始链接"].waitForExistence(timeout:6))
+        let field = find(app,"assistant.input")
+        field.tap()
+        field.typeText("这是交易信息")
+        tap(app,"assistant.send")
+        XCTAssertTrue(app.staticTexts["要登记已经成交的部分吗？"].waitForExistence(timeout:6))
+        XCTAssertFalse(app.buttons["studio.accept"].exists)
+        XCTAssertFalse(app.descendants(matching:.any)["studio.field.价格"].exists)
+    }
+    @MainActor func testAssistantScopedBatch() {
+        let app = boot(extraArguments:["-DailyFixture","-ScopedActionsFixture"])
+        tap(app,"assistant.open")
+        let input = find(app,"assistant.input")
+        input.tap()
+        input.typeText("合成分组")
+        tap(app,"assistant.send")
+        let save = find(app,"studio.accept")
+        XCTAssertEqual(save.label,"确认保存 4 项")
+        XCTAssertTrue(save.isHittable)
+        capture("scoped-drafts")
+        save.tap()
+        XCTAssertTrue(app.buttons["确认写入 4 项"].firstMatch.waitForExistence(timeout:5))
+        app.buttons["确认写入 4 项"].firstMatch.tap()
+        XCTAssertTrue(find(app,"studio.saved.task").exists)
+        XCTAssertFalse(app.buttons["studio.accept"].exists)
+    }
+    @MainActor func testAssistantCompactDark() {
+        let app = boot(extraArguments:["-CompactFixture","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"],dark:true)
+        tap(app,"assistant.open")
+        let field = find(app,"assistant.input")
+        let add = find(app,"assistant.attach")
+        let live = find(app,"assistant.live")
+        XCTAssertTrue(field.isHittable && live.isHittable && add.isHittable)
+        let before = live.frame
+        field.tap()
+        field.typeText("Test")
+        let send = find(app,"assistant.send")
+        let mic = find(app,"assistant.mic")
+        XCTAssertEqual(before.midX,send.frame.midX,accuracy:1)
+        XCTAssertTrue(field.frame.width > 79 && mic.frame.width >= 44 && send.frame.height >= 44)
+        XCTAssertLessThanOrEqual(mic.frame.maxX,send.frame.minX+1)
+        let image = Pixels(app)
+        let ink = image.rgb(add.frame.minX-12,add.frame.midY)
+        print("D52 ENTRY 320 \(Int(add.frame.minX - (app.frame.width-320)/2 - 5)) \(Int(send.frame.maxX-add.frame.minX+10)) \(Int(field.frame.width)) \(Int(send.frame.height+4)) \(Int(app.frame.height-send.frame.maxY-2)) 1 1 \(ink[0])")
+        capture("compact-dark")
+    }
     @MainActor func testDailyAudio() {
         let app = boot(extraArguments:["-AudioFixture"])
         tap(app,"assistant.open")
@@ -2648,7 +2724,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(find(app, "speech.caption.output").waitForExistence(timeout: 8))
         tap(app, "speech.close")
         XCTAssertTrue(find(app,"task.title").value as? String == "去取件")
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format:"label == %@", "明天去取件")).count, 1)
+        XCTAssertEqual(find(app,"assistant.thread").staticTexts.matching(NSPredicate(format:"label == %@", "明天去取件")).count, 1)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4), "结束语音后应回焦同一会话的输入栏")
         tap(app,"assistant.mic")
         Thread.sleep(forTimeInterval:0.45)
@@ -2740,15 +2816,16 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testDailyDocument() {
         let app = openPicker("assistant.document")
         let item = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@ OR identifier CONTAINS %@", "DailySample","DailySample")).firstMatch
-        for _ in 0..<4 {
-            if item.exists { break }
+        for _ in 0..<7 {
+            if item.waitForExistence(timeout:1) { break }
+            let folder = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",["叠应","ChaoXi"])).firstMatch
             let local = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@", ["我的 iPhone","我的iPhone","On My iPhone","在我的 iPhone 上","在我的iPhone上"])).firstMatch
             let browse = app.buttons.matching(NSPredicate(format:"label IN %@",["浏览","Browse","位置","Locations"])).firstMatch
-            if local.exists && local.isHittable { local.tap() }
+            print("D52 PICKER \(folder.exists ? 1 : 0) \(local.exists ? 1 : 0) \(browse.exists ? 1 : 0) \(item.exists ? 1 : 0)")
+            if folder.exists && folder.isHittable { folder.tap() }
+            else if local.exists && local.isHittable { local.tap() }
             else if browse.exists && browse.isHittable { browse.tap() }
-            else { break }
             Thread.sleep(forTimeInterval:1)
-            print("FILES selected location, item visible: \(item.exists)")
         }
         XCTAssertTrue(item.waitForExistence(timeout:3))
         item.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.26)).tap()

@@ -305,6 +305,21 @@ private extension Data {
                 let sent = input.first?["content"] as? [[String:String]]
                 guard try sent == [["type":"input_text","text":prompt]] + parts.map({ try $0.content() }) else { throw invalid }
             }
+            if args.contains("-ScopedActionsFixture") {
+                guard let object = try JSONSerialization.jsonObject(with:Data(prompt.utf8)) as? [String:Any],
+                      let input = object["本轮请求"] as? String else { throw invalid }
+                if input.isEmpty {
+                    guard parts.count == 1 && parts[0].source == "https://example.org/plain" else { throw invalid }
+                    return #"{"reply":"仅收到原始链接","mode":"answer","cards":[]}"#
+                }
+                if input == "这是交易信息" {
+                    return #"{"reply":"要登记已经成交的部分吗？","mode":"clarify","cards":[]}"#
+                }
+                if input == "合成分组" {
+                    return #"{"reply":"请核对四项安排","mode":"propose","authority":"合成分组","cards":[{"类型":"待办","标题":"合成联系场地","项目":"合成春展","标签":"合成外联"},{"类型":"区域","标题":"合成工作"},{"类型":"项目","标题":"合成春展","区域":"合成工作"},{"类型":"标签","标题":"合成外联"}]}"#
+                }
+                throw invalid
+            }
             if args.contains("-Conversation47") {
                 var stream = PlanProtocol.Stream()
                 try await Task.sleep(for:.seconds(3))
@@ -347,6 +362,10 @@ private extension Data {
         let (stream,response) = try await session.bytes(for:r)
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw invalid }
         if status == 401 { try requireLogin(access:access) }
+        if !parts.isEmpty, [400,413,415,422].contains(status) {
+            let hint = status == 413 ? "附件或请求超过服务大小上限" : "服务拒绝请求，请核对当前模型、原件格式和大小"
+            throw ChaoXiError.invalid("\(hint)（HTTP \(status)）。没有改发文字。")
+        }
         if status == 400 || status == 404 {
             catalogCache = nil
             throw ChaoXiError.invalid("生成请求被拒绝（HTTP \(status)），请刷新目录并核对模型。")
