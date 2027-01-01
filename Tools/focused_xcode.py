@@ -357,11 +357,28 @@ def compact_model(inventory, runtime):
     return ""
 
 
+def document_sample(device):
+    """Seed only this run's disposable simulator. Never use the default booted device."""
+    device = str(uuid.UUID(device)).upper()
+    groups = output([*SIM, "get_app_container", device, "com.apple.DocumentsApp", "groups"])
+    # The local provider owns "On My iPhone", independent of our app's private Documents.
+    locations = [line.split(None, 1)[1] for line in groups.splitlines() if
+                 re.match(r"^group\.com\.apple\.FileProvider\.LocalStorage\s+", line)]
+    if len(locations) != 1:
+        raise ValueError("local provider unavailable")
+    root = Path(locations[0].strip()).resolve(strict=True)
+    if device not in (part.upper() for part in root.parts) or not root.is_dir():
+        raise ValueError("wrong simulator provider")
+    directory = root / "File Provider Storage"
+    if directory.is_symlink():
+        raise ValueError("invalid provider")
+    directory.mkdir(exist_ok=True)
+    with (directory / "DailySample.txt").open("xb") as file:
+        file.write(b"Synthetic document")
+
+
 def ui_command(folder, device):
-    # Let the system Files provider expose the temporary simulator app's
-    # synthetic DailySample.txt. Never set these keys in an installable build.
-    return [*BUILD, SIM_FIXTURE, "INFOPLIST_KEY_UIFileSharingEnabled=YES",
-            "INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace=YES", "-destination", "platform=iOS Simulator,id=" + device,
+    return [*BUILD, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
             "-derivedDataPath", str(folder / "ui"), *UNSIGNED]
 
 
@@ -372,6 +389,14 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
         if error:
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
+    if "testDailyDocument" in tests:
+        try:
+            document_sample(device)
+            print("D52 PICKER 1", flush=True)
+        except ERRORS:
+            print("D52 PICKER 0", flush=True)
+            outcomes["testDailyDocument"] = ("blocked","simulator.document")
+            tests = [test for test in tests if test != "testDailyDocument"]
     if "testDailyPhoto" in tests:
         # A local, text-free PNG. Do not depend on the simulator's stock photo format.
         import base64

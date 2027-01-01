@@ -253,7 +253,18 @@ extension AssistantCard {
             let account = try (book.local.optionsValue.studio ?? StudioOptions()).resolveAlias(self["账户"],key:"账户别名")
             guard book.ledgerAccounts.contains(account) else { return "请指定已有的记账账户，或先创建账户。" }
             self["账户"] = account
+            accountName = account
             savedAccount = book.local.accountProfiles?[account]
+            if kind == .flow, ["转账","兑换"].contains(self["类别"]) {
+                let destination = try (book.local.optionsValue.studio ?? StudioOptions()).resolveAlias(destinationAccount,key:"账户别名")
+                guard book.ledgerAccounts.contains(destination) else { return "转入哪个已有账户？" }
+                if self["类别"] == "兑换" && (self["转入币种"].isEmpty || self["转入金额"].isEmpty) {
+                    return "请核对兑换后实际到账的币种和金额。"
+                }
+                self["对方账户"] = destination
+                destinationName = destination
+                destinationProfile = book.local.accountProfiles?[destination]
+            }
         }
         if kind == .company || kind == .etf {
             prepareSecurity(name:self["标题"],code:self["代码"])
@@ -311,7 +322,12 @@ extension AssistantCard {
             if !self["标的"].isEmpty && (try? stock(in:book)) != company { throw changed }
         }
         if [.trade,.holding,.flow,.amend].contains(kind) {
-            guard book.ledgerAccounts.contains(self["账户"]), book.local.accountProfiles?[self["账户"]] == savedAccount else { throw changed }
+            guard accountName == self["账户"], book.ledgerAccounts.contains(self["账户"]),
+                  book.local.accountProfiles?[self["账户"]] == savedAccount else { throw changed }
+            if kind == .flow && ["转账","兑换"].contains(self["类别"]) {
+                guard destinationName == destinationAccount, book.ledgerAccounts.contains(destinationAccount),
+                      book.local.accountProfiles?[destinationAccount] == destinationProfile else { throw changed }
+            }
         }
         if let target, book.task(target.id) != target { throw changed }
         if let parentTask, book.task(parentTask.id) != parentTask { throw changed }

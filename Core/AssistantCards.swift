@@ -50,6 +50,9 @@ struct AssistantCard: Codable, Equatable, Identifiable {
     var originalGroup: GroupItem?
     var dependencies: [GroupItem]?
     var savedAccount: [String:String]?
+    var accountName: String?
+    var destinationName: String?
+    var destinationProfile: [String:String]?
     var parentTask: TodoItem?
     var directoryOrder: [String]?
     var boundIDs: [String:String]?
@@ -1085,6 +1088,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
                     && $0.account == flow.account && $0.linkedStock == flow.linkedStock
             }) else { throw ChaoXiError.invalid("疑似重复流水。") }
             try book.addFlow(flow)
+            guard book.local.fundsLog?.first == flow else { throw ChaoXiError.invalid("流水回读失败。") }
         }
         try post(self["金额"],self["币种"],self["账户"],debit:["转出","费用","转账","兑换"].contains(category),book:&w)
         if ["转账","兑换"].contains(category) {
@@ -1134,7 +1138,7 @@ struct AssistantCard: Codable, Equatable, Identifiable {
             }
             if c.kind.taskAction {
                 let id = try c.saveTask(in:&copy,day:day,allowing:duplicates[c.id])
-                if c.kind != .delete && c.kind != .promote { linked(c.id,id) }
+                if c.kind != .delete { linked(c.id,id) }
                 continue
             }
             if c.kind == .flow {
@@ -1230,6 +1234,7 @@ extension AssistantCard {
             row.openingBalance = true
             row.body = "期初持仓 · 含费成本，不扣现金"
             try w.saveRecord(row)
+            guard w.record(key:row.key)?.openingBalance == true else { throw ChaoXiError.invalid("期初持仓回读失败。") }
             return
         }
         let name = try self["标题"].required("名称")

@@ -28,15 +28,6 @@ struct AssistantDocumentPicker: UIViewControllerRepresentable {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
         picker.allowsMultipleSelection = multiple
         picker.delegate = context.coordinator
-        #if DEBUG && targetEnvironment(simulator)
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-DailyFixture"), args.contains("-ChaoXiScreens"), args.contains("-TestStorage"),
-           let folder = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask).first {
-            let file = folder.appendingPathComponent("DailySample.txt")
-            try? Data("Synthetic document".utf8).write(to:file,options:[.atomic,.completeFileProtection])
-            picker.directoryURL = folder
-        }
-        #endif
         return picker
     }
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}

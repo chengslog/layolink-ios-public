@@ -302,6 +302,9 @@ private extension Data {
             if parts.isEmpty {
                 guard input.first?["content"] as? String == prompt else { throw invalid }
             } else {
+                if let document = parts.first(where: { $0.kind == .file && $0.name == "DailySample.txt" }) {
+                    guard document.file == Data("Synthetic document".utf8) else { throw invalid }
+                }
                 let sent = input.first?["content"] as? [[String:String]]
                 guard try sent == [["type":"input_text","text":prompt]] + parts.map({ try $0.content() }) else { throw invalid }
             }
@@ -313,6 +316,7 @@ private extension Data {
                     return #"{"reply":"仅收到原始链接","mode":"answer","cards":[]}"#
                 }
                 if input == "这是交易信息" {
+                    guard parts.count == 1 && parts[0].source == "https://example.org/plain" else { throw invalid }
                     return #"{"reply":"要登记已经成交的部分吗？","mode":"clarify","cards":[]}"#
                 }
                 if input == "合成分组" {

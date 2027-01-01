@@ -853,11 +853,12 @@ struct ActionDock: View {
                 }
             }
             if !conversationLocked && !showHistory {
-                if app.outgoingDialog != nil && app.studio.consumed == true && app.studio.hasMaterial {
+                if let answer = app.assistantSession.last, app.studio.suppliedMaterial(to:answer),
+                   app.studio.cards.isEmpty && app.studio.audience == app.studioOptions.audience && !app.isLocked {
                     Button("继续附上本次原件") {
                         app.studio.consumed = nil
                         app.persistAttachments()
-                    }.hitArea(96,44).cxID("assistant.followup.attach")
+                    }.hitArea(96,44).disabled(app.assistantBusy || recording || importing).cxID("assistant.followup.attach")
                 }
                 if app.assistantContext.selection?.nonempty != nil && !include {
                     Button { include = true } label: {

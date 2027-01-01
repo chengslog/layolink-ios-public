@@ -408,6 +408,8 @@ struct AssistantDeck: View {
             } else if let key = message.linkedGroup, let dir = Directory(rawValue:message.groupType ?? ""),
                       app.workspace.group(dir,id:key) != nil {
                 Button("查看" + dir.rawValue) { app.hideAssistant(); app.openList(.directory(dir,key)) }.hitArea(72,44)
+            } else if let account = message.linkedAccount, app.workspace.ledgerAccounts.contains(account) {
+                Button("查看资金") { app.hideAssistant(); app.go(.funds) }.hitArea(72,44)
             } else if let key = message.linkedStock, app.workspace.company(key) != nil {
                 Button("查看标的") { app.hideAssistant(); app.go(.company(key)) }.hitArea(72,44)
             }

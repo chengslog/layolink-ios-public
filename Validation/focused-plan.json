@@ -45,83 +45,40 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "db1d51ed494e26cdcdb2c3e71157f51bd80c813c33b1562fcd3e6d462e5f1d20",
-  "created": 1798818875,
-  "nonce": "90b9bd70ca6a4bca80914163ec915a38",
+  "inputs": "de2ab3be9e44361e0d0deab0f14830b9638ebfd4b9630cfcee8a7de0e289c050",
+  "created": 1798822279,
+  "nonce": "bee8903d184e41ee928820722fc393d6",
   "checks": {
-    "seed": [
-      "failed/compile.seed",
-      "blocked/compile.seed"
-    ],
-    "upgrade": [
-      "failed/compile.seed",
-      "blocked/compile.seed"
-    ],
-    "reopen": [
-      "failed/compile.seed",
-      "blocked/compile.seed"
-    ],
-    "testAssistantCalendarDraft": [
-      "failed/testAssistantCalendarDraft.failed",
-      "expanded/structured"
-    ],
-    "testAttachmentsStayInChat260": [
-      "failed/testAttachmentsStayInChat260.failed",
-      "touch/composer"
-    ],
-    "testDailyAudio": [
-      "failed/testDailyAudio.failed"
-    ],
     "testDailyDocument": [
-      "failed/testDailyDocument.failed",
-      "touch/composer"
-    ],
-    "testVoiceReleaseAndCancelWithoutMicrophone": [
-      "failed/testVoiceReleaseAndCancelWithoutMicrophone.failed"
-    ],
-    "testAssistantOriginalOnly": [
-      "expanded/structured"
-    ],
-    "testAssistantScopedBatch": [
-      "expanded/structured"
+      "failed/testDailyDocument.failed"
     ],
     "testAssistantCompactDark": [
-      "expanded/structured"
+      "failed/testAssistantCompactDark.failed",
+      "touch/structured"
     ],
-    "testDailyLayout": [
-      "touch/composer"
+    "testAssistantOriginalOnly": [
+      "touch/structured"
     ],
-    "testDailyLink": [
-      "touch/composer"
+    "testAssistantScopedBatch": [
+      "touch/structured"
     ],
-    "testDailyPhoto": [
-      "touch/composer"
+    "testAssistantCalendarDraft": [
+      "touch/structured"
     ],
     "device": [
       "touch/device"
     ]
   },
   "history": {
-    "compile.seed": [
-      ""
-    ],
-    "testAssistantCalendarDraft.failed": [
-      ""
-    ],
-    "testAttachmentsStayInChat260.failed": [
-      ""
-    ],
-    "testDailyAudio.failed": [
-      ""
+    "testAssistantCompactDark.failed": [
+      "isolate-picker-and-message-controls"
     ],
     "testDailyDocument.failed": [
-      ""
-    ],
-    "testVoiceReleaseAndCancelWithoutMicrophone.failed": [
-      ""
+      "",
+      "isolate-picker-and-message-controls"
     ]
   },
-  "hypothesis": "isolate-picker-and-message-controls",
+  "hypothesis": "local-files-provider-and-point-precision",
   "compareRelease": false,
-  "key": "725a95068a04a33832050e288989d5b8c4f85259f8f94762cec4fc7e1decaec8"
+  "key": "7550b61ba59fec3c2ef9fae0940e26657cb780f1b8d679457ea1f0653ece7802"
 }

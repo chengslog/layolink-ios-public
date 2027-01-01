@@ -187,6 +187,10 @@ struct LocalReport {
         let completed = tasks.filter { $0.done && ($0.completedDate ?? 0) >= cutoff && ($0.completedDate ?? 0) < today.next }
         var lines = [command + " · 本机 " + today.iso], result = Self()
         func list(_ items: [TodoItem]) {
+            if !["每日简报","周复盘","月复盘"].contains(command) {
+                let filter = term.isEmpty ? "" : " · 筛选 " + term
+                lines.append("共 \(items.count) 项" + (items.count > 50 ? " · 显示前 50 项" : "") + filter)
+            }
             lines += items.prefix(50).map { task in
                 let date = task.deadline.map { DayBoundary.iso(DayBoundary.date($0)) } ?? "无截止"
                 return task.title + " · " + date
@@ -460,7 +464,10 @@ extension AppStore {
                 if let i = history.lastIndex(where:{ $0.context == cardID.uuidString }) { history[i].linkedRecord = key }
             }) { cardID, rowID in
                 if let index = history.lastIndex(where:{ $0.context == cardID.uuidString }) {
-                    history[index].linkedTaskID = rowID
+                    if selected.contains(where:{ $0.id == cardID && $0.kind == .promote }) {
+                        history[index].linkedGroup = rowID
+                        history[index].groupType = Directory.projects.rawValue
+                    } else { history[index].linkedTaskID = rowID }
                 }
             }
             for card in selected where card.proposalGroup != nil {
@@ -473,6 +480,14 @@ extension AppStore {
                 } else if let key = history[i].linkedRecord {
                     guard let row = book.record(key:key) else { throw ChaoXiError.invalid("记录回读失败。") }
                     history[i].linkedStock = row.stockId
+                } else if card.kind == .promote {
+                    guard let id = history[i].linkedGroup, book.group(.projects,id:id) != nil else {
+                        throw ChaoXiError.invalid("新项目回读失败。")
+                    }
+                } else if card.kind == .account || card.kind == .flow {
+                    let account = card.kind == .flow ? card["账户"] : card["标题"]
+                    guard book.ledgerAccounts.contains(account) else { throw ChaoXiError.invalid("账户回读失败。") }
+                    history[i].linkedAccount = account
                 } else if let dir = Directory(rawValue:card.kind == .directory ? card["类别"] : card.kind.rawValue) {
                     let saved = book.groups(dir).first { item in
                         if let original = card.originalGroup { return original.id == item.id }
@@ -486,7 +501,7 @@ extension AppStore {
                     history[i].linkedStock = book.allCompanies.first(where:{ $0.code == card["代码"] && $0.name == card["标题"] })?.id
                 }
                 let syncable = ![.account,.flow,.shortcut,.alias].contains(card.kind)
-                history[i].storage = book.local.link != nil && syncable ? "本机已存 · 提交时待同步" : "本机已存"
+                history[i].storage = book.local.link?.enabled == true && syncable ? "本机已存 · 提交时待同步" : "本机已存"
             }
             if keep {
                 book.local.identifyConversation(assistantID)

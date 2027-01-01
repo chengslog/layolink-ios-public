@@ -167,6 +167,7 @@ struct AssistantMessage: Codable, Equatable, Identifiable {
     var linkedRecord: String?
     var linkedStock: String?
     var linkedGroup: String?
+    var linkedAccount: String?
     var groupType: String?
     var storage: String?
     var date = Date()

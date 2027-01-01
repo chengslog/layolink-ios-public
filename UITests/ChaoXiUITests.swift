@@ -2662,10 +2662,15 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(app.buttons["确认发送"].firstMatch.waitForExistence(timeout:5))
         app.buttons["确认发送"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["仅收到原始链接"].waitForExistence(timeout:6))
+        XCTAssertFalse(app.buttons["assistant.attachment.preview"].exists)
+        tap(app,"assistant.followup.attach")
+        XCTAssertTrue(app.buttons["assistant.attachment.preview"].waitForExistence(timeout:4))
         let field = find(app,"assistant.input")
         field.tap()
         field.typeText("这是交易信息")
         tap(app,"assistant.send")
+        XCTAssertTrue(app.buttons["确认发送"].firstMatch.waitForExistence(timeout:5))
+        app.buttons["确认发送"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["要登记已经成交的部分吗？"].waitForExistence(timeout:6))
         XCTAssertFalse(app.buttons["studio.accept"].exists)
         XCTAssertFalse(app.descendants(matching:.any)["studio.field.价格"].exists)
@@ -2700,11 +2705,14 @@ final class ChaoXiUITests: XCTestCase {
         let send = find(app,"assistant.send")
         let mic = find(app,"assistant.mic")
         XCTAssertEqual(before.midX,send.frame.midX,accuracy:1)
-        XCTAssertTrue(field.frame.width > 79 && mic.frame.width >= 44 && send.frame.height >= 44)
         XCTAssertLessThanOrEqual(mic.frame.maxX,send.frame.minX+1)
         let image = Pixels(app)
         let ink = image.rgb(add.frame.minX-12,add.frame.midY)
         print("D52 ENTRY 320 \(Int(add.frame.minX - (app.frame.width-320)/2 - 5)) \(Int(send.frame.maxX-add.frame.minX+10)) \(Int(field.frame.width)) \(Int(send.frame.height+4)) \(Int(app.frame.height-send.frame.maxY-2)) 1 1 \(ink[0])")
+        print("D52 ENTRY \(Int((field.frame.width*1000).rounded())) \(Int((mic.frame.width*1000).rounded())) \(Int((send.frame.height*1000).rounded()))")
+        XCTAssertGreaterThan(field.frame.width,79)
+        XCTAssertEqual(mic.frame.width,44,accuracy:0.01)
+        XCTAssertEqual(send.frame.height,44,accuracy:0.01)
         capture("compact-dark")
     }
     @MainActor func testDailyAudio() {
@@ -2816,16 +2824,17 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor func testDailyDocument() {
         let app = openPicker("assistant.document")
         let item = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@ OR identifier CONTAINS %@", "DailySample","DailySample")).firstMatch
-        for _ in 0..<7 {
-            if item.waitForExistence(timeout:1) { break }
-            let folder = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@",["叠应","ChaoXi"])).firstMatch
-            let local = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@", ["我的 iPhone","我的iPhone","On My iPhone","在我的 iPhone 上","在我的iPhone上"])).firstMatch
-            let browse = app.buttons.matching(NSPredicate(format:"label IN %@",["浏览","Browse","位置","Locations"])).firstMatch
-            print("D52 PICKER \(folder.exists ? 1 : 0) \(local.exists ? 1 : 0) \(browse.exists ? 1 : 0) \(item.exists ? 1 : 0)")
-            if folder.exists && folder.isHittable { folder.tap() }
-            else if local.exists && local.isHittable { local.tap() }
+        let local = app.descendants(matching:.any).matching(NSPredicate(format:"label IN %@", ["我的 iPhone","我的iPhone","On My iPhone","在我的 iPhone 上","在我的iPhone上"]))
+        let browse = app.buttons.matching(NSPredicate(format:"label IN %@",["浏览","Browse","位置","Locations"])).firstMatch
+        for step in 0..<5 {
+            if item.waitForExistence(timeout:2) { break }
+            // A label can also match the navigation title. Only enter an actual
+            // selectable location. The sample is in the root, not the app folder.
+            let target = local.allElementsBoundByIndex.first { $0.isHittable && ![.staticText,.navigationBar,.application].contains($0.elementType) }
+            print("D52 PICKER \(step) \(local.count) \(target == nil ? 0 : 1) \(browse.exists ? 1 : 0)")
+            if let target { target.tap() }
+            else if let label = local.allElementsBoundByIndex.first(where:{ $0.isHittable }) { label.tap() }
             else if browse.exists && browse.isHittable { browse.tap() }
-            Thread.sleep(forTimeInterval:1)
         }
         XCTAssertTrue(item.waitForExistence(timeout:3))
         item.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.26)).tap()
