@@ -2773,6 +2773,11 @@ final class ChaoXiUITests: XCTestCase {
     }
     @MainActor private func openPicker(_ id:String) -> XCUIApplication {
         let app = boot(extraArguments:["-DailyFixture","-AudioFixture"])
+        // On first simulator boot the floating dock can still be moving
+        // when the Today navigation bar first appears.
+        let star = find(app,"assistant.open")
+        _ = settledFrame(star)
+        XCTAssertTrue(star.wait(for:\.isHittable,toEqual:true,timeout:6))
         openSavedChat(app)
         tap(app,"assistant.mic")
         XCTAssertTrue(app.staticTexts["未收到麦克风音频，请重试"].waitForExistence(timeout:8))

@@ -33,6 +33,10 @@
       "compact": [
         "testCompactPhoneHeaderAndTasks52"
       ],
+      "picker": [
+        "testDailyPhoto",
+        "testDailyDocument"
+      ],
       "structured": [
         "testAssistantOriginalOnly",
         "testAssistantScopedBatch",
@@ -45,12 +49,16 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "22078f7645f6094cc8ff5d2711e5d862118101d064257d6b73cafad7a6f89ba0",
-  "created": 1798827339,
-  "nonce": "4d216f83922342fea2f825c0912b5e03",
+  "inputs": "fe7c3e56cf21ab6de24e2f1dd592e2df9a13da53e6e9a40d84bd33cc0ffd7165",
+  "created": 1798828609,
+  "nonce": "86cf3e73ebc94d38ba8f738c198c7b53",
   "checks": {
     "testDailyDocument": [
-      "failed/testDailyDocument.failed"
+      "failed/testDailyDocument.failed",
+      "expanded/picker"
+    ],
+    "testDailyPhoto": [
+      "expanded/picker"
     ]
   },
   "history": {
@@ -59,10 +67,11 @@
       "isolate-picker-and-message-controls",
       "local-files-provider-and-point-precision",
       "files-confirm-and-late-delegate",
-      "import-owned-copy-from-provider"
+      "import-owned-copy-from-provider",
+      "snapshot-files-sheet-before-hitting-commands"
     ]
   },
-  "hypothesis": "snapshot-files-sheet-before-hitting-commands",
+  "hypothesis": "wait-for-cold-dock-geometry",
   "compareRelease": false,
-  "key": "528ba35921f1c48ac35741a81f756eba8522776c9ac4d1dae7ea0ceffd96562c"
+  "key": "98a7b00dfb14591158ff4668d6f004626f971bf83d38ddd8196d336540e0e389"
 }

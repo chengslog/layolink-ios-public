@@ -31,6 +31,7 @@
     "compact": [
       "testCompactPhoneHeaderAndTasks52"
     ],
+    "picker": ["testDailyPhoto","testDailyDocument"],
     "structured": [
       "testAssistantOriginalOnly",
       "testAssistantScopedBatch",
