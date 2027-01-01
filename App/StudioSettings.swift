@@ -27,7 +27,6 @@ struct StudioSettings: View {
     private enum ActiveJob { case login, refresh, probe, logout }
 
     @Environment(AppStore.self) private var app
-    @State private var status = ""
     @State private var models: [(String, String)] = []
     @State private var job: Task<Void, Never>?
     @State private var activeJob: ActiveJob?
@@ -46,16 +45,12 @@ struct StudioSettings: View {
         #endif
     }
 
-    private func refreshStatus() {
+    private var refreshEnabled: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        if fixture {
-            let args = ProcessInfo.processInfo.arguments
-            let suffix = args.contains("-ExpiredPlan") ? "需刷新" : args.contains("-ConsentPlan") ? "未授权套餐" : "已授权"
-            status = args.contains("-SignedOutPlan") ? "未登录" : "sample-long-account-for-layout-checks@example.invalid · " + suffix
-            return
-        }
+        return !fixture || ProcessInfo.processInfo.arguments.contains("-AutomaticPlan")
+        #else
+        return true
         #endif
-        status = PlanSession.shared.status
     }
 
     private func run(_ kind: ActiveJob, _ operation: @escaping @MainActor () async throws -> Void) {
@@ -70,13 +65,12 @@ struct StudioSettings: View {
                 if !Task.isCancelled {
                     job = nil
                     activeJob = nil
-                    if options.provider == .plan && profile == app.workspace.local.pairedID { refreshStatus() }
                 }
             }
-            guard !Task.isCancelled, options.provider == .plan, options.audience == scope else { return }
+            guard current(scope, profile) else { return }
             do { try await operation() }
             catch {
-                if !Task.isCancelled && options.provider == .plan && profile == app.workspace.local.pairedID {
+                if current(scope, profile) {
                     feedback = error.localizedDescription
                     feedbackIsWarning = true
                     models = []
@@ -94,7 +88,7 @@ struct StudioSettings: View {
         let profile = app.workspace.local.pairedID
         #if DEBUG && targetEnvironment(simulator)
         if fixture {
-            try? await Task.sleep(for: .seconds(6))
+            if !refreshEnabled { try? await Task.sleep(for: .seconds(6)) }
             guard current(scope, profile) else { return }
             models = [("sample-model", "Example")]
             feedback = "已读取 1 个可用模型"
@@ -122,11 +116,14 @@ struct StudioSettings: View {
             try await PlanSession.shared.login()
             guard current(scope, profile) else { return }
             app.configureStudio { $0.audience = UUID() }
+            // Bind the new login before starting its probe, without waiting
+            // for the next SwiftUI change notification from the root view.
+            PlanSession.shared.bind(app)
+            let signedIn = options.audience
             models = []
-            refreshStatus()
             do { try await fetchModels() }
             catch {
-                if !Task.isCancelled && options.provider == .plan {
+                if current(signedIn, profile) {
                     feedback = "登录成功，读取模型失败。" + error.localizedDescription
                     feedbackIsWarning = true
                 }
@@ -147,17 +144,6 @@ struct StudioSettings: View {
         }
     }
 
-    private var statusParts: (account: String?, state: String, tone: StatusTone) {
-        let parts = status.components(separatedBy: " · ")
-        let label = parts.count > 1 ? (parts.last ?? status) : (status.isEmpty ? "未登录" : status)
-        let acct = parts.count > 1 ? parts.dropLast().joined(separator: " · ") : nil
-        let tone: StatusTone
-        if label == "已授权" { tone = .success }
-        else if label == "需刷新" || label == "未授权套餐" || label == "请重新登录" { tone = .warn }
-        else { tone = .neutral }
-        return (acct, label, tone)
-    }
-
     private var currentModelTitle: String {
         if options.model.isEmpty { return "自动 · 首个可用" }
         return models.first(where: { $0.0 == options.model })?.1 ?? options.model
@@ -169,8 +155,8 @@ struct StudioSettings: View {
     }
 
     var body: some View {
-        let info = statusParts
-        let ready = status.hasSuffix(" · 已授权") || status.hasSuffix(" · 需刷新")
+        let info = PlanSession.shared.status
+        let ready = info.state.ready
         OptionGroup(footer: PlanSession.shared.configured ? "账号邮箱已启用隐私敏感保护；令牌仅存于本机钥匙串。" : nil) {
             if !PlanSession.shared.configured {
                 VStack(alignment: .leading, spacing: 10) {
@@ -192,8 +178,8 @@ struct StudioSettings: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text("ChatGPT 套餐").cx(14.5, .semibold).foregroundStyle(Color.ink)
                         Spacer(minLength: 4)
-                        StatusPill(text: info.state, tone: info.tone)
-                            .accessibilityLabel(info.state)
+                        StatusPill(text: info.state.rawValue, tone: info.state.tone)
+                            .accessibilityLabel(info.state.rawValue)
                             .cxID("studio.authorization")
                     }
 
@@ -214,18 +200,19 @@ struct StudioSettings: View {
                                 icon: "repeat19",
                                 loading: activeJob == .refresh
                             ) {
-                                guard !fixture else { return }
+                                guard refreshEnabled else { return }
+                                let scope = options.audience, profile = app.workspace.local.pairedID
                                 run(.refresh) {
                                     _ = try await PlanSession.shared.token(force: true)
-                                    refreshStatus()
+                                    guard current(scope, profile) else { return }
                                     try await fetchModels()
                                 }
                             }
-                            .allowsHitTesting(!fixture)
+                            .allowsHitTesting(refreshEnabled)
                             .cxID("studio.refresh")
                         } else {
                             SettingsButton(
-                                title: status.hasSuffix(" · 未授权套餐") ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录",
+                                title: info.state == .consent ? "授权 ChatGPT 套餐" : "使用 ChatGPT 登录",
                                 role: .primary,
                                 loading: activeJob == .login
                             ) {
@@ -311,7 +298,7 @@ struct StudioSettings: View {
                     .cxID("studio.model")
                 }
 
-                if status.contains(" · ") {
+                if info.account != nil {
                     SettingsDivider(inset: false)
                     Button {
                         withAnimation(motionReduced ? LayoMotion.reducedFade : LayoMotion.containerLayout) { manageOpen.toggle() }
@@ -348,9 +335,15 @@ struct StudioSettings: View {
         }
         .disabled(job != nil)
         .onAppear {
-            refreshStatus()
-            if !fixture && (status.hasSuffix(" · 已授权") || status.hasSuffix(" · 需刷新")) {
+            if !fixture && ready {
                 run(.probe) { try await fetchModels() }
+            }
+        }
+        .onChange(of: info.state) { old, new in
+            if !new.ready { models = [] }
+            if old == .expired && new == .authorized && feedbackIsWarning {
+                feedback = ""
+                feedbackIsWarning = false
             }
         }
         .onDisappear { job?.cancel(); job = nil; activeJob = nil }

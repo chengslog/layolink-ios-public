@@ -139,7 +139,154 @@ final class Checker {
         try check(![Screen.catalog, .proposals, .allRecords, .funds].contains(where: \.isSettingsScreen), "non-settings routes")
     }
 
+    private func verifyAssistantOriginals() throws {
+        let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        // Self-contained, image-only PDF (a grayscale row), no text layer.
+        var pdf = "%PDF-1.4\n"
+        let objects = ["<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 50] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>",
+            "<< /Length 28 >>\nstream\nq 50 0 0 50 0 0 cm /Im0 Do Q\nendstream",
+            "<< /Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 2 >>\nstream\nAB\nendstream"]
+        var offsets = ""
+        for (index,object) in objects.enumerated() {
+            offsets += String(format:"%010d 00000 n \n",pdf.utf8.count)
+            pdf += "\(index+1) 0 obj\n" + object + "\nendobj\n"
+        }
+        pdf += "xref\n0 6\n0000000000 65535 f \n" + offsets + "trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n\(pdf.utf8.count)\n%%EOF\n"
+        let doc = Data(String(repeating:"完整文本🐋",count:4200).utf8)
+        let url = "https://example.invalid/view?a=1&b=2#page"
+        let items = [StudioAttachment(kind:.photo,name:"blank.png",image:png,thumbnail:Data([1,2]),phase:.ready),
+                     StudioAttachment(kind:.link,name:"url",source:url,phase:.ready),
+                     StudioAttachment(kind:.file,name:"scan.pdf",file:Data(pdf.utf8),phase:.ready),
+                     StudioAttachment(kind:.file,name:"notes.txt",file:doc,phase:.ready)]
+        let request = try StudioProvider.responses("{}",instructions:"test",model:"synthetic",list:[("synthetic","")],access:"fixture",parts:items)
+        let object = try JSONSerialization.jsonObject(with:request.httpBody!) as! [String:Any]
+        let content = (object["input"] as! [[String:Any]])[0]["content"] as! [[String:String]]
+        try check(content.compactMap { $0["type"] } == ["input_text","input_image","input_text","input_file","input_file"],"wire types")
+        try check(content[2]["text"] == url && content[3]["filename"] == "scan.pdf","verbatim URL and name")
+        for (i,bytes) in [(1,png),(3,Data(pdf.utf8)),(4,doc)] {
+            let uri = content[i][i == 1 ? "image_url" : "file_data"]!
+            try check(Data(base64Encoded:String(uri.split(separator:",")[1])) == bytes,"wire bytes")
+        }
+        try reject("unsupported compatible batch") { try StudioMaterialPlan(items:items).validate(.compatible) }
+        try reject("missing original") { try StudioMaterialPlan(items:[.init(kind:.file,name:"lost.pdf",text:"legacy",phase:.ready)]).validate(.plan) }
+        try reject("oversized batch") { try StudioMaterialPlan(items:Array(repeating:items[0],count:21)).validate(.plan) }
+        let day = try DayBoundary(iso:"2026-12-07")
+        var book = try Workspace(sample:Snapshot.empty(at:DayBoundary.date(day.start)),day:day)
+        func resolve(_ rows:[[String:String]], input:String = "合成指令") throws -> StudioDecision {
+            let data = try JSONSerialization.data(withJSONObject:["mode":"propose","authority":input,"reply":"核对","cards":rows] as [String:Any])
+            return try StudioDecision.resolve(String(decoding:data,as:UTF8.self),input:input,previous:[],prior:nil,hasFiles:true,book:book,day:day,locked:false)
+        }
+        func save(_ rows:[AssistantCard]) throws {
+            var cards = rows
+            for i in cards.indices { cards[i].reviewed = true }
+            try AssistantCard.apply(cards,to:&book,on:day,unlocked:true)
+        }
+        let batch = [["类型":"待办","标题":"联系场地","项目":"春展","标签":"外联","计划":"2026-12-08","提醒":"2026-12-08 10:30","清单":"电话，报价","重复":"每周","分组":"准备"],
+                     ["类型":"项目","标题":"春展","区域":"工作","阶段":"准备","目标":"布展"],
+                     ["类型":"区域","标题":"工作"],["类型":"标签","标题":"外联"]]
+        let group = try resolve(batch).cards
+        try check(group.count == 4,"dependency order")
+        try reject("partial group") { try save(Array(group.dropLast())) }
+        var invalid = group
+        invalid[3]["提醒"] = "missing"
+        try reject("all or nothing") { try save(invalid) }
+        try check(book.groups(.projects).isEmpty && book.groups(.areas).isEmpty && book.groups(.tags).isEmpty,"group rollback")
+        try save(group)
+        let task = book.allTasks.first { $0.title == "联系场地" }!
+        try check(task.tags == [book.groups(.tags)[0].id] && task.projectId == book.groups(.projects)[0].id && task.headingId != nil &&
+                  book.groups(.projects)[0].areaId == book.groups(.areas)[0].id && task.reminder != nil && task.repeatRule != nil,"real IDs")
+        let child = book.subitems(of:task.id).first!
+        try check(try StudioLookup(name:"待办候选",term:child.title).execute(in:book,day:day,locked:false).text.contains(child.id),"discover child ID")
+        try save(resolve([["类型":"完成","原题":child.title,"对象ID":child.id]]).cards)
+        try check(book.task(child.id)?.done == true && book.task(task.id)?.done == false,"complete only child")
+        try save(resolve([["类型":"重开","原题":child.title,"对象ID":child.id]]).cards)
+        try save(resolve([["类型":"修改","原题":child.title,"对象ID":child.id,"标题":"已改子项"]]).cards)
+        try check(book.task(child.id)?.title == "已改子项" && book.task(child.id)?.parentId == task.id,"rename child in place")
+        try save(resolve([["类型":"标签","标题":"新排序"]]).cards)
+        let reorder = try resolve([["类型":"调整分类","类别":"标签","原题":"外联","排序":"1"]]).cards
+        try save(reorder)
+        try check(book.groups(.tags).first?.name == "外联","directory rank")
+        try reject("stale directory rank") { try save(reorder) }
+        try check(try resolve(batch,input:"").cards.isEmpty,"attachment alone cannot authorize")
+        try check(try resolve([["类型":"想法","正文":"回访","需要提醒":"是"]]).dialog != nil,"ask time first")
+        let stock = Company(id:"demo",name:"合成公司",code:"600001",market:"A股",currency:"CNY",status:"holding")
+        try book.saveCompany(stock)
+        try save(resolve([["类型":"想法","正文":"回访","日期":day.iso,"标的":stock.code,"跟踪待办":"确认回访","跟进日期":"2026-12-14","跟进提醒":"2026-12-14 09:00"]]).cards)
+        let thought = book.allRecords.first { $0.stockId == stock.id }!
+        try check(thought.layoFollowUpID.flatMap(book.task)?.reminder != nil,"linked follow-up")
+        try save(resolve([["类型":"账户","标题":"合成账户","币种":"CNY","账户类型":"证券"]]).cards)
+        var wire = ["类型":"资金","类别":"转账","账户":"合成账户","金额":"10","币种":"CNY","日期":day.iso,"对方账户":"另一个账户"]
+        try check(try resolve([wire]).cards.isEmpty,"transfer requires existing destination")
+        try save(resolve([["类型":"账户","标题":"另一个账户","币种":"CNY","账户类型":"现金"]]).cards)
+        let payment = try resolve([wire]).cards
+        book.local.accountProfiles?["另一个账户"]?["账户类型"] = "基金"
+        try reject("destination version changed") { try save(payment) }
+        try check((book.local.fundsLog ?? []).isEmpty,"no debit on failure")
+        wire["备注"] = "核对后"
+        try save(resolve([wire]).cards)
+        try check(book.local.fundsLog?.count == 2 && book.local.fundsLog?.first?.amount == 10,"paired actual receipt")
+        var trade = ["类型":"交易","方向":"买入","成交状态":"已成交","标的":stock.code,"账户":"合成账户","日期":day.iso,"数量":"8","价格":"10","费用":"0","记账意愿":"明确"]
+        try save(resolve([trade]).cards)
+        try check(try resolve([trade]).cards.isEmpty,"duplicate rejected")
+        trade["方向"] = "卖出"
+        trade["成交状态"] = "未成交"
+        try check(try resolve([trade]).cards.isEmpty,"unfilled")
+        trade["成交状态"] = "部分成交"
+        trade["数量"] = "9"
+        try reject("oversell") { try save(resolve([trade]).cards) }
+        trade["数量"] = "3"
+        try save(resolve([trade]).cards)
+        try check(try book.position(stock.id).quantity == 5,"actual buy/sell")
+        let plan = try resolve([["类型":"投资计划","标的":stock.code,"估值":"合成区间","复盘日期":"2027-01-15"]]).cards
+        try save(plan)
+        try check(book.plan(stock.id)?.valuation == "合成区间","saved plan")
+        try reject("stale strategy") { try save(plan) }
+        let fill = book.allRecords.first { $0.type == "buy" }!
+        let amend = try resolve([["类型":"修订交易","对象ID":fill.id,"账户":"合成账户","价格":"11"]]).cards
+        try save(amend)
+        try check(book.record(key:fill.key)?.price == 11 && book.position(stock.id).quantity == 5,"amended real trade")
+        try reject("stale trade version") { try save(amend) }
+        let existing = try resolve([["类型":"区域","标题":"工作"],["类型":"项目","标题":"春展","区域":"工作"],
+                                    ["类型":"标签","标题":"外联"],["类型":"待办","标题":"复用分类","项目":"春展","标签":"外联"]])
+        try check(existing.cards.count == 1 && existing.reply.contains("复用"),"reuse exact candidates")
+        try save(existing.cards)
+        let target = book.allTasks.first { $0.title == "复用分类" }!
+        let update = try resolve([["类型":"修改","原题":"复用分类","计划":day.iso,"备注":"说明"]]).cards
+        try save(update)
+        try reject("stale duplicate edit") { try save(update) }
+        let today = try StudioLookup(name:"今天待办").execute(in:book,day:day,locked:false)
+        try check(today.text.contains("复用分类") && !today.text.contains("联系场地"),"today uses real scope")
+        try reject("locked lookup") { _ = try StudioLookup(name:"账户").execute(in:book,day:day,locked:true) }
+        try save(resolve([["类型":"完成","原题":target.title]]).cards)
+        try check(book.task(target.id)?.done == true,"complete")
+        try save(resolve([["类型":"重开","原题":target.title]]).cards)
+        try check(book.task(target.id)?.done == false,"reopen")
+        let firstID = book.groups(.tags)[0].id
+        let secondID = try book.addGroup(.tags,name:"外联")
+        try check(try resolve([["类型":"待办","标题":"指定标签","标签":"外联"]]).cards.isEmpty,"resolve conflicts")
+        try save(resolve([["类型":"待办","标题":"指定标签","标签":"外联","标签ID":secondID]]).cards)
+        try check(book.allTasks.first { $0.title == "指定标签" }?.tags == [secondID],"explicit ID")
+        let stale = try resolve([["类型":"待办","标题":"引用后改名","标签":"外联","标签ID":firstID]]).cards
+        try save(resolve([["类型":"调整分类","类别":"标签","原题":"外联","对象ID":firstID,"标题":"原外联"]]).cards)
+        try reject("stale group") { try save(stale) }
+        try check(book.group(.tags,id:firstID)?.name == "原外联","directory edit")
+        let protected = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("file, not directory".utf8).write(to:protected)
+        defer { try? FileManager.default.removeItem(at:protected) }
+        let disk = LocalArchive(file:protected.appendingPathComponent("cannot-save.json"))
+        let unchanged = book.local
+        let change = try resolve([["类型":"区域","标题":"失败归属"],["类型":"项目","标题":"失败项目","区域":"失败归属"]]).cards
+        try reject("disk failure") {
+            try disk.commit(&book) { staged in try AssistantCard.apply(change,to:&staged,on:day,unlocked:true) }
+        }
+        try check(book.local == unchanged && !book.groups(.areas).contains { $0.name == "失败归属" },"disk rollback")
+        print("PASS   Typed original bytes, mixed sequence, scoped proposals, seven operations and atomic rollback")
+    }
+
     func verify() throws {
+        try verifyAssistantOriginals()
         try verifyInvestmentReading()
         try verifyReleases()
         try verifyFeedbackFixes()
@@ -1692,12 +1839,12 @@ extension Checker {
             }
         }
         let phone = CGSize(width: 430, height: 751)
-        let heading = PageSpacing.HomeHeading(viewport: phone)
+        let heading = RootHeaderMetrics(offset: 0)
         let diameter = ToolbarMetrics.diameter
         let markHeight = ToolbarMetrics.brandHeight
         let markWidth = markHeight * 671 / 744
         try check(diameter == 44 && markHeight == 22 && abs(markWidth - 19.84) < 0.01,
-                  "settings and sheet toolbar controls use the same 44pt circle and an uncropped 22pt original mark")
+                  "collapsed settings and sheet toolbar controls use the same 44pt circle and an uncropped 22pt original mark")
         try check((diameter - markHeight) / 2 == 11 && (diameter - markWidth) / 2 >= 11
                   && markHeight * 1.25 <= diameter, "official mark, quiet zone and glass fit in both axes")
         let canvas = BrandMarkGeometry.canvas(for: markHeight)
@@ -1707,31 +1854,28 @@ extension Checker {
                   "visible mark covers the optical target without stretching or redrawing the source SVG")
         try check(diameter / 2 - 367.118 * canvas.height / 744 >= 9
                   && canvas.height + markHeight / 4 <= diameter, "radial clearance from the farthest node")
-        let titleTop = 59 + heading.topInset
-        let cardTop = titleTop + heading.minimumHeight + PageSpacing.HomeHeading.separation
-        try check(titleTop == 73 && heading.minimumHeight >= diameter && heading.titleSize == 30,
-                  "15 Pro Max fallback heading accommodates the standard toolbar button")
-        try check(cardTop == 141 && PageSpacing.HomeHeading.separation == 14
-                  && cardTop + PageSpacing.HomeHeading.contentInset == 157 && PageSpacing.HomeHeading.corner == 20,
-                  "independent heading preserves the first card's content origin")
-        let compactHeader = PageSpacing.HomeHeading(viewport: CGSize(width: 320, height: 475))
-        try check(compactHeader.topInset + compactHeader.minimumHeight + PageSpacing.HomeHeading.separation == 72
-                  && compactHeader.minimumHeight >= diameter && compactHeader.titleSize == 28,
-                  "compact heading preserves usable text space")
+        let titleTop = 59 + RootHeaderMetrics.topInset
+        let cardTop = 59 + heading.height
+        try check(titleTop == 75 && heading.diameter == 56 && heading.titleSize == 30 && heading.markHeight == 32,
+                  "the root mark and title share the safe-area-relative axis")
+        try check(cardTop == 165 && cardTop + PageSpacing.homeInset == 181 && PageSpacing.groups == 14,
+                  "independent heading preserves the first card's content origin and group spacing")
+        let compactHeader = RootHeaderMetrics(offset: 64)
+        try check(compactHeader.height == 72 && compactHeader.diameter == diameter
+                  && compactHeader.titleSize == 24 && compactHeader.markHeight == 22,
+                  "compact heading preserves usable text space and the original hit target")
         for width in [CGFloat(320), 360, 375, 390, 430] {
-            for large in [false, true] {
-                let header = PageSpacing.HomeHeading(viewport: CGSize(width: width, height: 700))
-                let edge = PageSpacing.sideMargin(width: width)
-                try check(edge == (width >= 430 ? 20 : width >= 390 ? 18 : width > 360 ? 16 : 12)
-                          && width - 2 * (edge + PageSpacing.homeInset) >= 264,
+            for scale in [CGFloat(1), 1.35] {
+                let edge = PageSpacing.homeMargin(width: width)
+                try check(edge == (width <= 360 ? 12 : 20) && width - 2 * (edge + PageSpacing.homeInset) >= 264,
                           "heading aligns to the outer edge of the card without squeezing the inner text")
-                let labelWidth = width - 2 * edge - PageSpacing.HomeHeading.gap - diameter
-                let titleWidth = 4 * header.titleSize * CGFloat(large ? 1.46 : 1.21) * 1.10
-                let subtitleWidth = 10 * 13 * CGFloat(large ? 1.46 : 1.21) * 1.10
+                let labelWidth = width - 2 * edge - 8 - heading.diameter
+                let titleWidth = 4 * heading.titleSize * CGFloat(1.21) * scale
+                let subtitleWidth = 10 * 13 * CGFloat(1.21) * scale
                 try check(labelWidth >= max(titleWidth, subtitleWidth) && markHeight == 22,
                           "four-character title and currency/date fit beside the full settings target")
                 try check(abs(markHeight * 671 - markWidth * 744) < 0.001
-                          && diameter <= header.minimumHeight,
+                          && diameter <= heading.diameter,
                           "badge and full 44pt glass circle fit the header at every width")
             }
         }
@@ -1983,15 +2127,13 @@ extension Checker {
         try check(mixed[0].selected && mixed.dropFirst().allSatisfy { !$0.selected && !$0.reviewed },
                   "destructive cards are not selected when mixed")
         let input = String(repeating: "中", count: 11_999) + "👋🏾末尾"
-        try check(StudioDraft.clippedMaterial(input).count == 12_000 && StudioDraft.clippedMaterial(input).last == "👋🏾",
-                  "material uses the same grapheme-safe limit everywhere")
         var budget = StudioDraft()
-        budget.material = input
-        try check(budget.outboundMaterial(selection: "额外上下文") == budget.reviewedMaterial,
-                  "confirmation excludes context cut off by the shared request budget")
-        budget.material = String(repeating: "甲", count: 11_998)
-        try check(budget.outboundMaterial(selection: "👋🏾乙") == budget.material + "\n👋🏾",
-                  "material and selected context share one grapheme budget")
+        budget.setPending([.quote(input)])
+        try check(budget.outboundMaterial(selection:"额外上下文") == input + "\n额外上下文",
+                  "explicit quotation and selected context are never clipped")
+        budget.material = "只剩旧提取文字"
+        budget.attachments = nil
+        try check(!budget.materialPlan(selection:nil).canSubmit, "legacy material cannot stand in for an original")
         budget.consumed = true
         try check(budget.outboundMaterial(selection: " 节选 ") == "节选"
                   && budget.outboundMaterial(selection: nil).isEmpty, "consumed material is never sent again")

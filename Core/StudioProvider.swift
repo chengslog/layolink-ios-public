@@ -15,7 +15,7 @@ enum StudioProvider {
         guard !result.isEmpty else { throw ChaoXiError.invalid("当前账号没有可用模型，请检查套餐授权。") }
         return result
     }
-    static func responses(_ prompt: String, instructions: String, model: String, list: [(String,String)], access: String) throws -> URLRequest {
+    static func responses(_ prompt: String, instructions: String, model: String, list: [(String,String)], access: String, parts: [StudioAttachment] = []) throws -> URLRequest {
         guard let id = list.first(where:{ model.isEmpty || model == $0.0 })?.0, access.nonempty != nil else {
             throw ChaoXiError.invalid("请核对授权并重新选择套餐模型。")
         }
@@ -24,8 +24,13 @@ enum StudioProvider {
         request.setValue("Bearer " + access,forHTTPHeaderField:"Authorization")
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.setValue("text/event-stream",forHTTPHeaderField:"Accept")
+        try StudioMaterialPlan(items: parts).validate(.plan)
+        var content: Any = prompt
+        if !parts.isEmpty {
+            content = [["type":"input_text","text":prompt]] + (try parts.map { try $0.content() })
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject:["model":id,"stream":true,"store":false,
-            "instructions":instructions,"input":[["role":"user","content":prompt]]] as [String:Any])
+            "instructions":instructions,"input":[["role":"user","content":content]]] as [String:Any])
         return request
     }
     static func compatibleURL(_ endpoint: String) throws -> URL {

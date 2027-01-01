@@ -21,6 +21,7 @@ import uuid
 from release_versions import RELEASES
 from simulator import choose
 import task_timing
+import route_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("seed", "upgrade", "reopen")
@@ -40,6 +41,7 @@ def inputs():
              "Tools/focused.py", "Tools/focused_xcode.py", "Tools/simulator.py",
              "Tools/package-device.py", "Tools/check-results.py", "Tools/verify-project.py",
              "Tools/test-helpers.py", "Tools/icon.cjs", "Tools/task_timing.py",
+             "Tools/route_profile.py", "Validation/RouteTrace.swift.fragment",
              "Tools/check-mac.sh", "Tools/check-device-symbols.py", "Tools/check-appearance.py"}
     for folder in ("Core", "App", "Brand", "Resources", "Share", "UITests", "ChaoXi.xcodeproj/xcshareddata"):
         for path in (ROOT / folder).rglob("*"):
@@ -129,6 +131,9 @@ class Cases:
     case = re.compile(r"^Test Case '-\[(?:ChaoXiUITests\.)?ChaoXiUITests (test\w+)\]' "
                       r"(started|passed|failed|skipped)(?: \(([\d.]+) seconds?\))?\.?$")
     frame = r"\(" + ", ".join([r"(-?\d+(?:\.\d+)?)"] * 4) + r"\)"
+    pages = ("今天", "待办", "投资手记")
+    edge = r"(-?[0-9]{1,3}(?:\.[0-9]{1,17})?)"
+    left = re.compile(r"ROOT LEFT (" + "|".join(pages) + r") card=" + edge + " layout=" + edge + " ink=" + edge)
     menu = re.compile(r"D\d+ MENU assistant\.(photo|camera|document|link) " + frame + " anchor " + frame)
     ui = re.compile(r"D\d+ (?:(?:ACTIVE )?FILTER " + frame + "(?: back " + frame + ")?"
                     r"|FIRST_FOCUS input=" + frame + " keyboard=" + frame + ")")
@@ -176,7 +181,13 @@ class Cases:
             self.context.append(line)
         elif re.fullmatch(r"ROOT SAFE bar=" + self.frame + " button=" + self.frame, line):
             print(line, flush=True)
-        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|ENTRY|EXIT|PRESENT|POSITION|SETTLE|PROJECT|BACKDROP|CLOSE|DRAFT)(?: -?\d{1,6}){1,20}", line):
+        elif line.startswith("ROOT LEFT "):
+            # Emit a fixed page index and thousandths of a point only.
+            match = self.left.fullmatch(line)
+            if match:
+                values = [round(float(value) * 1000) for value in match.groups()[1:]]
+                print("ROOT LEFT", self.pages.index(match[1]), *values, flush=True)
+        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|PICKER|ENTRY|EXIT|PRESENT|POSITION|SETTLE|PROJECT|BACKDROP|CLOSE|DRAFT|DRAG|PRESS|MOVE|PLACED|UNDOTAP|INSPECT|LOOKUP)(?: -?\d{1,6}){1,20}", line):
             print(line, flush=True)
             self.context.append(line)
         elif re.fullmatch(r"CONTROL [a-zA-Z0-9_.:-]{1,65} " + self.frame, line):
@@ -202,8 +213,15 @@ class Cases:
                 self.context.append(detail[0])
             if re.search(r"\b(?:XCTAssert\w*|XCTFail)\b", line):
                 self.assertion = True
-            if "keyboard" in line.lower() or "focus" in line.lower():
+            # The temporary checkout itself is named "focused-…". Classify
+            # only the diagnostic text and never print free-form messages.
+            message = line.partition("error:")[2].lower()
+            if re.search(r"\b(keyboards?|focus|first responder)\b", message):
                 self.issue = "keyboard.focus"
+            elif "failed to tap" in message:
+                self.issue = "gesture.tap"
+            elif "failed to press" in message or "failed to synthesize" in message:
+                self.issue = "gesture.press"
 
     def finish(self, code, summary):
         counts = dict(totalTestCount=len(self.seen), expectedFailures=0)
@@ -224,7 +242,7 @@ class Cases:
         return records
 
 
-def test_batch(command, tests, folder):
+def test_batch(command, tests, folder, inspection=None, clocks=None):
     if not tests or len(set(tests)) != len(tests) or any(not re.fullmatch(r"test[A-Za-z0-9_]+", t) for t in tests):
         raise ValueError("refusing non-exact XCTest selection")
     folder.mkdir()
@@ -234,6 +252,14 @@ def test_batch(command, tests, folder):
     evidence = Cases(tests)
     with (folder / "simulator.log").open("x", encoding="utf8") as log:
         def observe(line):
+            if clocks is not None and line.startswith("ROUTE_CLOCK"):
+                try:
+                    route_profile.clock_line(clocks, line)
+                except ValueError:
+                    evidence.invalid = True
+                return
+            if inspection and line == "D52 INSPECT 100":
+                inspection()
             if Cases.case.fullmatch(line) or re.fullmatch(r"\*\* TEST (?:EXECUTE )?SUCCEEDED \*\*", line):
                 log.write(line + "\n")
             evidence.observe(line)
@@ -258,7 +284,7 @@ def toolchain():
         raise ValueError("expected Xcode and SDKs 26.x")
     return dict(xcode=version.replace("\n", " "), deviceSDK=sdks[0], simulatorSDK=sdks[1],
                 arch=platform.machine(), scheme="ChaoXi", configuration="Release",
-                optimization="-O", simulatorFixture="DEBUG", predecessorConfiguration="Debug")
+                optimization="-O", simulatorFixture="DEBUG", predecessorConfiguration="Release")
 
 
 def predecessor(sha):
@@ -315,10 +341,11 @@ def simulator(pair, lane, times):
         try:
             with timed(times, "prepare." + lane):
                 device = str(uuid.UUID(output([*SIM, phase, name, *pair]))).upper()
-                phase = "boot"
-                output([*SIM, phase, device])
-                phase = "bootstatus"
-                output([*SIM, phase, device, "-b"])
+                if lane != "ui":
+                    phase = "boot"
+                    output([*SIM, phase, device])
+                    phase = "bootstatus"
+                    output([*SIM, phase, device, "-b"])
         except ERRORS as error:
             print("BLOCKED", lane, phase, type(error).__name__, flush=True)
             raise
@@ -357,48 +384,145 @@ def compact_model(inventory, runtime):
     return ""
 
 
+def document_sample(device):
+    """Seed only this run's disposable simulator. Never use the default booted device."""
+    device = str(uuid.UUID(device)).upper()
+    groups = output([*SIM, "get_app_container", device, "com.apple.DocumentsApp", "groups"])
+    # The local provider owns "On My iPhone", independent of our app's private Documents.
+    locations = [line.split(None, 1)[1] for line in groups.splitlines() if
+                 re.match(r"^group\.com\.apple\.FileProvider\.LocalStorage\s+", line)]
+    if len(locations) != 1:
+        raise ValueError("local provider unavailable")
+    root = Path(locations[0].strip()).resolve(strict=True)
+    if device not in (part.upper() for part in root.parts) or not root.is_dir():
+        raise ValueError("wrong simulator provider")
+    directory = root / "File Provider Storage"
+    if directory.is_symlink():
+        raise ValueError("invalid provider")
+    directory.mkdir(exist_ok=True)
+    with (directory / "DailySample.txt").open("xb") as file:
+        file.write(b"Synthetic document")
+
+
 def ui_command(folder, device):
-    return [*BUILD, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
+    cmd = list(BUILD)
+    project = folder / "instrumented/ChaoXi.xcodeproj"
+    if project.exists():
+        cmd[2] = str(project)
+    return [*cmd, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
             "-derivedDataPath", str(folder / "ui"), *UNSIGNED]
 
 
 def ui_run(folder, device, tests, batch_size, outcomes, times):
+    probes = (task_timing.TEST, route_profile.DEFERRED, route_profile.CONTROL, route_profile.INSPECT)
+    if any(t in tests for t in probes):
+        route_profile.instrument(ROOT, ROOT, folder / "instrumented")
     cmd = ui_command(folder, device)
     with timed(times, "compile.ui"):
         error = compile_target([*cmd, "-quiet", "build-for-testing"], "ui")
         if error:
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
-    size = batch_size or len(tests)
-    ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST)]
+    # On a small hosted Mac, building the optimized target for many minutes
+    # beside SpringBoard can leave both Photos and app launches unresponsive.
+    # Use the same destination, but boot it only when the UI binary is ready.
+    with timed(times, "boot.ui"):
+        output([*SIM, "bootstatus", device, "-b"])
+    if "testDailyDocument" in tests:
+        try:
+            document_sample(device)
+            print("D52 PICKER 1", flush=True)
+        except ERRORS:
+            print("D52 PICKER 0", flush=True)
+            outcomes["testDailyDocument"] = ("blocked","simulator.document")
+            tests = [test for test in tests if test != "testDailyDocument"]
+    if "testDailyPhoto" in tests:
+        # A local, text-free PNG. Do not depend on the simulator's stock photo format.
+        import base64
+        picture = folder / "blank.png"
+        picture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try:
+            output([*SIM,"addmedia",device,str(picture)])
+        except ERRORS as error:
+            print("BLOCKED simulator.photo", type(error).__name__, flush=True)
+            outcomes["testDailyPhoto"] = ("blocked","simulator.photo")
+            tests = [test for test in tests if test != "testDailyPhoto"]
+    size = batch_size or max(len(tests), 1)
+    ordinary = [name for name in tests if name not in (*probes, task_timing.EDITOR_TEST, COMPACT_TEST)]
     batches = [ordinary[i:i + size] for i in range(0, len(ordinary), size)]
     if task_timing.EDITOR_TEST in tests:
         batches.append([task_timing.EDITOR_TEST])
+    if route_profile.INSPECT in tests:
+        batches.append([route_profile.INSPECT])
+    if route_profile.CONTROL in tests:
+        batches.append([route_profile.CONTROL])
     if task_timing.TEST in tests:
         # Measure after the other work, with the same already-built UI test binary.
         batches.append([task_timing.TEST])
+    if route_profile.DEFERRED in tests:
+        batches.append([route_profile.DEFERRED])
     for index, batch in enumerate(batches):
+        clocks = []
         with timed(times, "tests." + str(index + 1)):
             try:
-                outcomes.update(test_batch(cmd, batch, folder / ("batch-" + str(index))))
+                directory = folder / ("batch-" + str(index))
+                if batch == [route_profile.INSPECT]:
+                    # A separate inspection, never concurrent with timings.
+                    with ThreadPoolExecutor(max_workers=1) as worker:
+                        samples = []
+
+                        def inspect():
+                            if not samples:
+                                samples.append(worker.submit(route_profile.sample_inspection, device, output, directory))
+
+                        outcomes.update(test_batch(cmd, batch, directory, inspection=inspect))
+                        if samples:
+                            samples[0].result()
+                        else:
+                            print("PROFILE lookup missing signal", flush=True)
+                elif batch == [route_profile.DEFERRED]:
+                    with timed(times, "tests.deferred"):
+                        outcomes.update(test_batch(cmd, batch, directory, clocks=clocks))
+                elif batch == [task_timing.TEST]:
+                    outcomes.update(test_batch(cmd, batch, directory, clocks=clocks))
+                else:
+                    outcomes.update(test_batch(cmd, batch, directory))
             except ERRORS:
                 outcomes.update(dict.fromkeys(batch, ("unverified", "ui.runner")))
         if batch == [task_timing.EDITOR_TEST]:
             try:
                 task_timing.editor_events(device, output)
+                route_profile.drag_status(route_profile.container(device, output))
             except ERRORS as error:
                 print("TIMING incomplete editor evidence", type(error).__name__, flush=True)
                 if outcomes[task_timing.EDITOR_TEST] == PASSED:
                     outcomes[task_timing.EDITOR_TEST] = ("unverified", "editor.sequence")
-        if batch == [task_timing.TEST] and outcomes[task_timing.TEST] == PASSED:
+        if batch == [route_profile.CONTROL]:
+            with timed(times, "tests.controls"):
+                try:
+                    if outcomes[route_profile.CONTROL] == PASSED:
+                        route_profile.collect(route_profile.container(device, output), "candidate-O", "moves")
+                except ERRORS as error:
+                    print("ROUTE missing moves", type(error).__name__, flush=True)
+                    outcomes[route_profile.CONTROL] = ("unverified", "route.moves")
+                try:
+                    route_profile.controls(device, output, folder, "candidate-O", sample=True)
+                except ERRORS as error:
+                    print("ROUTE missing controls", type(error).__name__, flush=True)
+                    if outcomes[route_profile.CONTROL] == PASSED:
+                        outcomes[route_profile.CONTROL] = ("unverified", "route.controls")
+        if batch in ([task_timing.TEST], [route_profile.DEFERRED]) and outcomes[batch[0]] == PASSED:
+            mode = "taps" if batch == [task_timing.TEST] else "deferred"
             try:
-                task_timing.summarize(task_timing.samples(device, output), "candidate-O")
+                if mode == "taps":
+                    task_timing.summarize(task_timing.samples(device, output), "candidate-O")
+                route_profile.collect(route_profile.container(device, output), "candidate-O", mode, clocks=clocks)
             except ERRORS as error:
-                print("TIMING missing candidate evidence", type(error).__name__, flush=True)
-                outcomes[task_timing.TEST] = ("unverified", "timing.candidate")
+                print("TIMING missing candidate evidence", mode, type(error).__name__, flush=True)
+                outcomes[batch[0]] = ("unverified", "timing.candidate" if mode == "taps" else "route.deferred")
 
 
-def profile_previous(folder, pair, times, optimized=False):
+def profile_previous(folder, pair, times, optimized=False, with_controls=False, with_deferred=False):
     # Separate simulator, copied sources and selection. Never overwrite the
     # pinned predecessor or install a profiling build as the upgrade seed.
     with simulator(pair, "comparison", times) as device:
@@ -410,13 +534,52 @@ def profile_previous(folder, pair, times, optimized=False):
         with timed(times, "compile.comparison"):
             error = compile_target([*cmd, "-quiet", "build-for-testing"], "comparison")
             if error:
-                return error
+                return error, error
         with timed(times, "tests.comparison"):
-            result = test_batch(cmd, [task_timing.TEST], folder / "comparison-test")
-            if result[task_timing.TEST] != PASSED:
-                return "comparison.test"
-            task_timing.summarize(task_timing.samples(device, output), "previous-O" if optimized else "previous-Onone")
-    return ""
+            label = "previous-O" if optimized else "previous-Onone"
+            issue = ""
+            if with_controls:
+                # Same operation order and waits as the candidate. Keep
+                # collecting independent timings even if one route fails.
+                try:
+                    moves = test_batch(cmd, [route_profile.CONTROL], folder / "comparison-scroll")
+                    if moves[route_profile.CONTROL] != PASSED:
+                        issue = "comparison.scroll"
+                    else:
+                        route_profile.collect(route_profile.container(device, output), label, "moves")
+                except ERRORS as error:
+                    print("ROUTE missing previous moves", type(error).__name__, flush=True)
+                    issue = "comparison.scroll"
+                try:
+                    route_profile.controls(device, output, folder, label, sample=True)
+                except ERRORS as error:
+                    print("ROUTE missing previous controls", type(error).__name__, flush=True)
+                    issue = issue or "comparison.controls"
+            try:
+                clocks = []
+                result = test_batch(cmd, [task_timing.TEST], folder / "comparison-test", clocks=clocks)
+                if result[task_timing.TEST] != PASSED:
+                    issue = "comparison.test"
+                else:
+                    task_timing.summarize(task_timing.samples(device, output), label)
+                    route_profile.collect(route_profile.container(device, output), label, "taps", clocks=clocks)
+            except ERRORS as error:
+                print("TIMING missing reference taps", type(error).__name__, flush=True)
+                issue = issue or "comparison.evidence"
+            deferred_issue = ""
+            if with_deferred:
+                with timed(times, "tests.comparison.deferred"):
+                    try:
+                        clocks = []
+                        result = test_batch(cmd, [route_profile.DEFERRED], folder / "comparison-deferred", clocks=clocks)
+                        if result[route_profile.DEFERRED] != PASSED:
+                            deferred_issue = "comparison.deferred"
+                        else:
+                            route_profile.collect(route_profile.container(device, output), label, "deferred", clocks=clocks)
+                    except ERRORS as error:
+                        print("TIMING missing reference control", type(error).__name__, flush=True)
+                        deferred_issue = "comparison.deferred"
+    return issue, deferred_issue
 
 
 def migration(folder, device, outcomes, times):
@@ -565,13 +728,19 @@ def execute(plan, parallel, batch_size):
         comparison = plan.get("compareRelease", False)
         if (task_timing.TEST in tests and "ui" in lanes and
                 (comparison or (plan["phase"] == "first" and "upgrade" in lanes))):
+            with_deferred = comparison and route_profile.DEFERRED in tests
             try:
                 issue = predecessor(plan["scope"]["previous"]) if comparison else ""
+                deferred_issue = issue
                 if not issue:
-                    issue = profile_previous(folder, pair, times, optimized=comparison)
+                    issue, deferred_issue = profile_previous(
+                        folder, pair, times, optimized=comparison,
+                        with_controls=comparison and route_profile.CONTROL in tests, with_deferred=with_deferred)
             except ERRORS as error:
                 print("TIMING missing reference evidence", type(error).__name__, flush=True)
-                issue = "comparison.evidence"
+                issue = deferred_issue = "comparison.evidence"
+            if with_deferred and deferred_issue and outcomes[route_profile.DEFERRED] == PASSED:
+                outcomes[route_profile.DEFERRED] = ("unverified", deferred_issue)
             if issue:
                 print("COMPARISON", issue, flush=True)
                 if outcomes[task_timing.TEST] == PASSED:

@@ -21,28 +21,33 @@ struct ConversationBubble: View {
     let text:String
     let mine:Bool
     var body:some View {
-        Text(text).cx(15).lineSpacing(3).foregroundStyle(Color.ink)
-            .padding(.horizontal,12).padding(.vertical,9)
-            .background(mine ? Color.surfaceTint : Color.surfaceSoft,in:RoundedRectangle(cornerRadius:16))
-            .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
+        if mine {
+            Text(verbatim:text).cx(16).lineSpacing(3).foregroundStyle(Color.ink)
+                .padding(.horizontal,14).padding(.vertical,10)
+                .background(Color.surfaceTint,in:RoundedRectangle(cornerRadius:19))
+                .padding(.leading,32).frame(maxWidth:.infinity,alignment:.trailing)
+        } else {
+            let blocks = JournalBlock.parse(text)
+            VStack(alignment:.leading,spacing:11) {
+                ForEach(blocks.indices,id:\.self) { i in
+                    if case .picture(let label,_) = blocks[i] {
+                        Text(verbatim:label).foregroundStyle(Color.muted)
+                    } else {
+                        JournalReading(block:blocks[i],size:16)
+                    }
+                }
+            }.padding(.horizontal,4).padding(.vertical,7).frame(maxWidth:.infinity,alignment:.leading)
+        }
     }
 }
 
 struct AssistantDeck: View {
     @Environment(AppStore.self) private var app
+    @State private var awayFromEnd = false
     @State private var lastSave: SavedEntries?
     @State private var reediting: AssistantCard?
     @State private var updating = false
     @State private var reportWithFigures = false
-    @State private var articleTarget: UUID?
-    private struct ArticleReplacement: Identifiable {
-        let id: UUID
-        let original: AssistantCard
-        let text: String
-        let generation: UUID
-    }
-    @State private var replacement: ArticleReplacement?
-    @State private var file = false
     @State private var edit: UUID?
     @State private var page = 0
     @State private var plan = ""
@@ -56,8 +61,8 @@ struct AssistantDeck: View {
     @State private var clear = false
     @Binding var working: Bool
     let hasPageReference: Bool
-    @State private var readID: UUID?
-    @State private var readTask: Task<(String,Data?),Error>?
+    let attachmentReader: AssistantAttachmentReader
+    @State private var articleAttachment: UUID?
     @State private var sharedIDs: [UUID] = []
     @State private var removeShare = false
     @Environment(\.scenePhase) private var phase
@@ -155,9 +160,9 @@ struct AssistantDeck: View {
                             app.report = LocalReport()
                         }.disabled(app.assistantBusy)
                     }
-                    if let input = app.studio.request.nonempty, app.assistantReply != nil {
+                    if let input = app.assistantSession.last(where:{ $0.role == "user" })?.text.nonempty, app.assistantReply != nil {
                         Button {
-                            if app.assistantInput.isEmpty { app.assistantInput = input }
+                            if app.assistantInput.isEmpty { app.assistantInput = app.studio.request }
                         } label: { ConversationBubble(text:input,mine:true) }
                             .buttonStyle(.plain).cxID("assistant.reuse").accessibilityHint("再次填入输入框")
                             .frame(maxWidth:.infinity,alignment:.trailing)
@@ -169,7 +174,13 @@ struct AssistantDeck: View {
                         }
                         if answer.action != nil { Button("核对草稿") { app.actOnAnswer() }.cxID("assistant.review") }
                     }
-                    if !app.report.text.isEmpty { report }
+                    if !app.report.text.isEmpty {
+                        if app.report.text != app.assistantReply?.reply {
+                            Text(verbatim:app.report.text).cx(15).lineSpacing(4)
+                                .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                        }
+                        report
+                    }
                     if !cards.isEmpty {
                         Color.clear.frame(height:1).id("draft.start")
                         deck.disabled(app.assistantBusy)
@@ -177,16 +188,27 @@ struct AssistantDeck: View {
                     if working {
                         HStack {
                             ProgressView("正在读取材料…")
-                            if readID != nil { Button("取消读取") { cancelRead() } }
                         }
                     }
                     }
                     }.frame(maxWidth:.infinity,alignment:.topLeading)
                         .id("turn.start")
-                    Color.clear.frame(height:1).id("thread.end")
+                    Color.clear.frame(height:18).id("thread.end")
+                        .onGeometryChange(for:Bool.self) { proxy in
+                            proxy.frame(in:.named("assistant.scroll")).maxY > viewport.size.height + 100
+                        } action: { awayFromEnd = $0 }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.cxID("assistant.thread").scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-                .scrollDismissesKeyboard(.interactively).softScrollEdge(bottomSoft: false)
+                .scrollDismissesKeyboard(.interactively).softScrollEdge()
+                .coordinateSpace(name:"assistant.scroll")
+                .overlay(alignment:.bottomTrailing) {
+                    if awayFromEnd {
+                        Button { proxy.scrollTo("thread.end",anchor:.bottom) } label: {
+                            Image(systemName:"arrow.down").frame(width:44,height:44)
+                                .background(.regularMaterial,in:Circle()).shadow(color:.black.opacity(0.08),radius:4)
+                        }.accessibilityLabel("回到最新消息").cxID("assistant.bottom").padding(6)
+                    }
+                }
             .onAppear {
                 if !thread.isEmpty { proxy.scrollTo(cards.isEmpty && app.assistantReply == nil ? "thread.end" : "turn.start",anchor:cards.isEmpty && app.assistantReply == nil ? .bottom : .top) }
             }
@@ -220,22 +242,15 @@ struct AssistantDeck: View {
             }
         }.cx(14).foregroundStyle(Color.ink)
         .onChange(of:app.report.text) { _, _ in reportWithFigures = false }
-        .onDisappear { cancelRead() }
-        .sheet(isPresented:$file, onDismiss: { articleTarget = nil }) {
-            // An article replacement is intentionally still one file, one
-            // target and one explicit confirmation when existing text changes.
-            AssistantDocumentPicker(multiple: false) { urls in
-                file = false
-                guard let target = articleTarget, urls.count == 1, let url = urls.first else { return }
-                articleTarget = nil
-                load(article:target) {
-                    let properties = try url.resourceValues(forKeys:[.fileSizeKey,.contentTypeKey,.isRegularFileKey])
-                    guard properties.isRegularFile == true, let size = properties.fileSize, size <= 10_000_000 else {
-                        throw ChaoXiError.invalid("请选择不超过 10 MB 的文件。")
-                    }
-                    return try AssistantImport.extract(Data(contentsOf:url),type:properties.contentType ?? .data)
-                }
-            }.ignoresSafeArea()
+        .sheet(isPresented:Binding(get:{ articleAttachment != nil },set:{ if !$0 { articleAttachment = nil } })) {
+            let generation = articleAttachment
+            AssistantDocumentPicker(multiple:true) { urls in
+                articleAttachment = nil
+                guard generation == app.studioGeneration, !urls.isEmpty, app.assistantOpen,
+                      !app.assistantBusy, !app.chatRequiresUnlock, app.spokenConversation == nil else { return }
+                attachmentReader.add(urls.map(AssistantAttachmentSource.file),to:app)
+                app.notice("原件已放入输入栏。说明希望如何修改文章后再发送。")
+            }
         }
         .onChange(of:phase,initial:true) { _, state in
             if state == .active { refreshShares() }
@@ -249,13 +264,6 @@ struct AssistantDeck: View {
             }
         }
         .onChange(of:cards.map(\.id)) { _,_ in page = 0; edit = nil }
-        .alert("替换文章正文？", isPresented:Binding(get:{ replacement != nil },set:{ if !$0 { replacement = nil } }),
-               presenting:replacement) { pending in
-            Button("保留原文",role:.cancel) {}
-            Button("替换正文",role:.destructive) { applyArticle(pending) }
-        } message: { pending in
-            Text("原正文 \(pending.original["正文"].count) 字，新正文 \(pending.text.count) 字。将同时清除旧链接。\n\n" + String(pending.text.prefix(180)))
-        }
         .alert("已有相同安排",isPresented:$showMatch) {
             Button("取消",role:.cancel) { matchingRows = [:] }
             Button(confirmationCards.first?.kind == .edit ? "仍然保存" : "仍然添加") {
@@ -385,7 +393,7 @@ struct AssistantDeck: View {
             } else {
                 HStack {
                     Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.success)
-                    if current, let entry, saved?.entries.count == 1, cards.isEmpty, !entry.kind.taskAction, entry.kind != .removeTrade {
+                    if current, let entry, entry.proposalGroup == nil, saved?.entries.count == 1, cards.isEmpty, !entry.kind.taskAction, entry.kind != .removeTrade {
                         Button { reediting = entry } label: {
                             VStack(alignment:.leading,spacing:4) {
                                 Text(entry.title).font(.body).lineLimit(2)
@@ -395,6 +403,17 @@ struct AssistantDeck: View {
                     } else { Text(message.text).cx(15).lineLimit(3) }
                 }.padding(11).plate(16)
             }
+            if let key = message.linkedRecord, let row = app.workspace.record(key:key) {
+                Button("查看记录") { app.hideAssistant(); app.presentRecord(row,among:[row]) }.hitArea(72,44)
+            } else if let key = message.linkedGroup, let dir = Directory(rawValue:message.groupType ?? ""),
+                      app.workspace.group(dir,id:key) != nil {
+                Button("查看" + dir.rawValue) { app.hideAssistant(); app.openList(.directory(dir,key)) }.hitArea(72,44)
+            } else if let account = message.linkedAccount, app.workspace.ledgerAccounts.contains(account) {
+                Button("查看资金") { app.hideAssistant(); app.go(.funds) }.hitArea(72,44)
+            } else if let key = message.linkedStock, app.workspace.company(key) != nil {
+                Button("查看标的") { app.hideAssistant(); app.go(.company(key)) }.hitArea(72,44)
+            }
+            if let status = message.storage { Text(status).cx(12).foregroundStyle(Color.muted) }
             if current, let saved, saved.entries.last?.id == entry?.id, reediting == nil {
                 Button(saved.entries.count > 1 ? "撤销本批添加" : "撤销") { undoBatch(saved) }
                     .foregroundStyle(Color.action).cxID("studio.undoSave")
@@ -417,43 +436,22 @@ struct AssistantDeck: View {
             defer { if generation == app.studioGeneration { working = false } }
             do {
                 let inbox = try ShareInbox.shared()
-                let (text, image, kind, size) = try await Task.detached(priority: .userInitiated) {
-                    () throws -> (String, Data?, SharedCapture.Kind, Int) in
-                    let capture = try inbox.get(id)
-                    switch capture.kind {
-                    case .text, .link:
-                        return (String(decoding: capture.content, as: UTF8.self), nil, capture.kind, capture.content.count)
-                    case .photo, .pdf:
-                        let value = try AssistantImport.extract(capture.content, type: capture.kind == .photo ? .image : .pdf,
-                                                               countBeforeClipping: true)
-                        return (value.0, value.1, capture.kind, capture.content.count)
-                    }
-                }.value
+                let capture = try await Task.detached(priority: .userInitiated) { try inbox.get(id) }.value
                 guard app.studioGeneration == generation, app.studio == before, app.assistantOpen,
                       account == app.workspace.local.pairedID, !app.assistantBusy, !app.chatRequiresUnlock,
                       app.spokenConversation == nil, app.studio.pendingAttachments.isEmpty,
                       app.assistantInput.isEmpty, cards.isEmpty else { return }
-                let link = kind == .link
-                if link { app.assistantInput = text }
-                else {
-                    var item = StudioAttachment.quote(text, name: "分享的文字")
-                    if kind == .photo || kind == .pdf {
-                        item.kind = kind == .photo ? .photo : .file
-                        item.name = kind == .photo ? "分享的照片" : "分享的文档.pdf"
-                        item.size = size
-                        item.image = image
-                    }
-                    app.studio.setPending([item])
+                var item: StudioAttachment
+                switch capture.kind {
+                case .text: item = .quote(String(decoding:capture.content,as:UTF8.self),name:"分享的文字")
+                case .link: item = .init(kind:.link,name:"分享的链接",source:String(decoding:capture.content,as:UTF8.self),phase:.ready)
+                case .photo: item = .init(kind:.photo,name:"分享的照片",size:capture.content.count,image:capture.content,phase:.ready)
+                case .pdf: item = .init(kind:.file,name:"分享的文档.pdf",size:capture.content.count,file:capture.content,phase:.ready)
                 }
+                app.studio.setPending([item])
                 if app.prefs.keepChat {
-                    let saved: Bool
-                    if link {
-                        app.stash(text,key:"assistant-text")
-                        saved = app.unpack(String.self,key:"assistant-text") == text
-                    } else {
-                        app.stash(app.studio,key:"studio")
-                        saved = app.unpack(StudioDraft.self,key:"studio") == app.studio
-                    }
+                    app.stash(app.studio,key:"studio")
+                    let saved = app.unpack(StudioDraft.self,key:"studio") == app.studio
                     if saved { try inbox.remove(id); refreshShares() }
                 } else { app.notice("已读取，未开启保稿，请在核对后手动移除分享。") }
             } catch {
@@ -462,60 +460,6 @@ struct AssistantDeck: View {
                 app.message = error.localizedDescription
             }
         }
-    }
-    private func cancelRead() {
-        guard readID != nil else { return }
-        readTask?.cancel()
-        readTask = nil
-        readID = nil
-        working = false
-    }
-    private func load(article:UUID, _ operation: @escaping @Sendable () async throws -> (String,Data?)) {
-        guard !working, app.assistantOpen, !app.assistantBusy, !app.chatRequiresUnlock,
-              app.spokenConversation == nil, let original = cards.first(where: { $0.kind == .article && $0.id == article }) else { return }
-        let generation = app.studioGeneration, attempt = UUID()
-        let account = app.workspace.local.pairedID
-        working = true
-        readID = attempt
-        let task = Task.detached(priority:.userInitiated,operation:operation)
-        readTask = task
-        Task {
-            try? await Task.sleep(for:.seconds(30))
-            guard readID == attempt, generation == app.studioGeneration else { return }
-            cancelRead()
-            if app.assistantOpen, account == app.workspace.local.pairedID,
-               !app.chatRequiresUnlock, app.spokenConversation == nil { app.message = "读取材料超时，请重试。" }
-        }
-        Task {
-            let result = await task.result
-            guard readID == attempt, generation == app.studioGeneration else { return }
-            cancelRead()
-            guard account == app.workspace.local.pairedID, app.assistantOpen, !app.assistantBusy,
-                  !app.chatRequiresUnlock, app.spokenConversation == nil, cards.contains(original) else { return }
-            do {
-                let (text,_) = try result.get()
-                guard text.nonempty != nil else { throw ChaoXiError.invalid("附件没有可用正文。") }
-                let pending = ArticleReplacement(id:article, original:original, text:StudioDraft.clippedMaterial(text),
-                                                 generation:generation)
-                if original["正文"].nonempty != nil || original["来源"].nonempty != nil { replacement = pending }
-                else { applyArticle(pending) }
-            } catch { app.message = error.localizedDescription }
-        }
-    }
-    private func applyArticle(_ pending: ArticleReplacement) {
-        guard app.studioGeneration == pending.generation, app.assistantOpen, !app.chatRequiresUnlock,
-              app.spokenConversation == nil else { return }
-        guard !app.assistantBusy, let index = app.studio.cards.firstIndex(of:pending.original) else {
-            app.message = "文章草稿已变更，请重新选择附件。"
-            return
-        }
-        app.priorCards = app.studio.cards
-        app.studio.cards[index]["正文"] = pending.text
-        app.studio.cards[index]["来源"] = ""
-        app.studio.cards[index].external = true
-        app.studio.cards[index].original = pending.text
-        app.studio.cards[index].keepOriginal = false
-        if app.prefs.keepChat { app.stash(app.studio,key:"studio") }
     }
     private var report: some View {
         VStack(alignment:.leading) {
@@ -603,6 +547,12 @@ struct AssistantDeck: View {
             .chromeIdentity("bottomChrome")
     }
     @ViewBuilder private var deck: some View {
+        if app.mayReauthorize && app.outboundCards.isEmpty {
+            Button("用下一条消息修改这组草稿") {
+                app.remoteCardIDs = Set(cards.map(\.id))
+                app.explicitRevision = true
+            }.hitArea(100,44).cxID("studio.revise")
+        }
         if !app.priorCards.isEmpty {
                 Button("撤销修改") {
                     edit = nil
@@ -643,10 +593,51 @@ struct AssistantDeck: View {
                         }
                         app.studio.cards[index] = updated
                     })
+                if card.proposalGroup != nil && edit != card.id && !(card.securityCard && !card.validSelection) {
+                    VStack(alignment:.leading,spacing:6) {
+                        HStack {
+                            if !card.selected {
+                                Button("选择") {
+                                    for i in app.studio.cards.indices where app.studio.cards[i].proposalGroup == card.proposalGroup {
+                                        app.studio.cards[i].selected = true
+                                    }
+                                }.hitArea(48,44)
+                            }
+                            Text(card.kind.rawValue).cx(15,.semibold).flexStart()
+                            Button("编辑") { edit = card.id }.hitArea(48,44).cxID("studio.edit." + card.title)
+                        }
+                        Text(card.confirmationText).cx(15).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                        if card.kind == .trade || card.kind == .amend {
+                            Text("仅登记已成交记录，不会下单").cx(13).foregroundStyle(Color.muted)
+                        }
+                        if card.needsCheck {
+                            if card.kind == .flow && card["类别"] == "分红" {
+                                Toggle("确认税后实际到账金额与归属",isOn:Binding(get:{ card.reviewed && card.manualNet == card.dividendIdentity },set:{ ok in
+                                    var value = binding.wrappedValue
+                                    value.manualNet = ok ? value.dividendIdentity : nil
+                                    value.reviewed = ok
+                                    binding.wrappedValue = value
+                                })).cxID("studio.review")
+                            } else {
+                                Toggle("已逐项核对",isOn:binding.reviewed).cxID("studio.review")
+                            }
+                        }
+                        if cards.count == 1 {
+                            HStack {
+                                Button("取消") { clear = true }.hitArea(52,44).cxID("studio.cancel")
+                                Spacer()
+                                Button(card.kind == .trade ? "确认记账" : "确认保存") { submitCard() }
+                                    .buttonStyle(CapsuleActionStyle()).cxID("studio.accept")
+                                    .disabled(!card.selected || (card.needsCheck && !card.reviewed) || working || app.savingCards)
+                            }
+                        }
+                    }.padding(13).plate(18).id(card.id)
+                } else {
                 StudioRow(card:binding,old:app.priorCards.first(where:{ $0.id == card.id }),edit:$edit,
                           disabled:working || app.savingCards || page > 0,
-                          cancel:{ clear = true },accept:submitCard,attach:{ articleTarget = card.id; file = true })
+                          cancel:{ clear = true },accept:submitCard,attach:{ articleAttachment = app.studioGeneration })
                     .id(card.id)
+                }
             }
         }
     }
@@ -1055,8 +1046,7 @@ private struct StudioRow: View {
                         .accessibilityLabel("选择附件").cxID("studio.article.attach")
                 }
                 if !choices.isEmpty {
-                    Menu { ForEach(choices,id:\.self) { option in Button(option) { value(key).wrappedValue = option } } }
-                    label: { Image(systemName:"chevron.up.chevron.down").hitArea() }.accessibilityLabel("选择" + key)
+                    Menu { ForEach(choices,id:\.self) { option in Button(option) { value(key).wrappedValue = option } } } label: { Image(systemName:"chevron.up.chevron.down").hitArea() }.accessibilityLabel("选择" + key)
                 }
                 }.compactFieldStyle()
             }

@@ -20,7 +20,7 @@ def inspect(path):
         print(path, errors[:12])
     return len(errors)
 
-paths = ['App/AssistantDeck.swift','App/AssistantService.swift','App/PlanSession.swift',
+paths = ['Core/StudioActions.swift','Core/StudioAttachments.swift','App/AssistantAttachments.swift','App/AssistantDeck.swift','App/AssistantService.swift','App/PlanSession.swift',
          'App/StudioSettings.swift','Core/AssistantCards.swift','Core/AssistantReports.swift','Core/PlanProtocol.swift']
 assert not sum(map(inspect, paths))
 print("PASS   Assistant source parsing (tree-sitter, not an SDK typecheck)")

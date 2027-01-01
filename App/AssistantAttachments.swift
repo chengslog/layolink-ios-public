@@ -2,20 +2,40 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import ImageIO
+import QuickLook
+
+/// The document picker imports a byte-for-byte copy instead of opening a
+/// provider's editable original. Only a regular file in our own temporary
+/// directory is ever protected and removed here. Retain it through retries.
+final class AssistantDocumentCopy {
+    let url: URL
+    private let temporary: Bool
+    init(_ url: URL) {
+        self.url = url
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let properties = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        temporary = url.isFileURL && url.resolvingSymlinksInPath().path.hasPrefix(root + "/") &&
+            properties?.isRegularFile == true && properties?.isSymbolicLink != true
+        if temporary {
+            try? FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:url.path)
+        }
+    }
+    deinit { if temporary { try? FileManager.default.removeItem(at:url) } }
+}
 
 /// Both pickers report once, including cancellation. The delegate URL order
-/// and PHPicker's explicit numbered order survive asynchronous extraction.
+/// and PHPicker's explicit numbered order survive asynchronous transfers.
 struct AssistantDocumentPicker: UIViewControllerRepresentable {
     let multiple: Bool
-    let finish: ([URL]) -> Void
+    let finish: ([AssistantDocumentCopy]) -> Void
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private var completion: (([URL]) -> Void)?
-        init(_ completion: @escaping ([URL]) -> Void) { self.completion = completion }
+        private var completion: (([AssistantDocumentCopy]) -> Void)?
+        init(_ completion: @escaping ([AssistantDocumentCopy]) -> Void) { self.completion = completion }
         private func deliver(_ urls: [URL]) {
             let callback = completion
             completion = nil
-            callback?(urls)
+            callback?(urls.map(AssistantDocumentCopy.init))
         }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             deliver(urls)
@@ -24,7 +44,7 @@ struct AssistantDocumentPicker: UIViewControllerRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image, .pdf, .plainText, .text], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
         picker.allowsMultipleSelection = multiple
         picker.delegate = context.coordinator
         return picker
@@ -48,6 +68,7 @@ struct AssistantPhotoPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()
         config.filter = .images
+        config.preferredAssetRepresentationMode = .current
         config.selectionLimit = multiple ? 0 : 1
         if multiple { config.selection = .ordered }
         let picker = PHPickerViewController(configuration: config)
@@ -60,15 +81,15 @@ struct AssistantPhotoPicker: UIViewControllerRepresentable {
 typealias AssistantAttachmentReader = StudioAttachmentReader<AssistantAttachmentSource>
 
 enum AssistantAttachmentSource: StudioAttachmentInput {
-    case photo(NSItemProvider), capture(Data), file(URL), link(String)
+    case photo(NSItemProvider), capture(Data), file(AssistantDocumentCopy), link(String)
     func placeholder(_ ordinal: Int) -> StudioAttachment {
         switch self {
         case .photo(let provider):
             return StudioAttachment(kind: .photo, name: provider.suggestedName?.nonempty ?? "照片 \(ordinal)")
         case .capture(let data):
             return StudioAttachment(kind: .photo, name: "拍摄照片 \(ordinal)", size: data.count)
-        case .file(let url):
-            return StudioAttachment(kind: .file, name: url.lastPathComponent)
+        case .file(let copy):
+            return StudioAttachment(kind: .file, name: copy.url.lastPathComponent)
         case .link(let link):
             return StudioAttachment(kind: .link, name: URL(string: link)?.host ?? "链接", source: link)
         }
@@ -87,7 +108,8 @@ enum AssistantAttachmentSource: StudioAttachmentInput {
         // The provider's URL expires on return. Copy inside the callback, but
         // never keep a detached read waiting for a cancelled iCloud transfer.
         let transfer = AsyncThrowingStream<Data, Error> { continuation in
-            let progress = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, error in
+            let source = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to:.image) == true }
+            let progress = provider.loadFileRepresentation(forTypeIdentifier: source ?? UTType.image.identifier) { url, error in
                 do {
                     if let error { throw error }
                     guard let url else { throw URLError(.cannotDecodeContentData) }
@@ -119,24 +141,18 @@ enum AssistantAttachmentSource: StudioAttachmentInput {
         try Task.checkCancellation()
         switch self {
         case .link(let address):
-            let article = try await ClippedArticle.read(address)
-            return StudioAttachmentOutput(text: article.content, title: article.title ?? article.host)
+            return StudioAttachmentOutput(text:"", size:address.utf8.count)
         case .capture(let image): (data, type) = (image, .image)
-        case .file(let url): (data, type) = try Self.bytes(url)
+        case .file(let copy): (data, type) = try Self.bytes(copy.url)
         case .photo(let provider): (data, type) = (try await Self.photoBytes(provider), .image)
         }
         try Task.checkCancellation()
         await progress(data.count)
         try Task.checkCancellation()
-        let cancellation = Progress(totalUnitCount: 1)
-        return try await withTaskCancellationHandler {
-            let (text, image) = try AssistantImport.extract(data, type: type, countBeforeClipping: true,
-                                                             cancellation: cancellation)
-            try Task.checkCancellation()
-            return StudioAttachmentOutput(text: text, size: data.count, image: image, thumbnail: image.flatMap(Self.thumbnail))
-        } onCancel: {
-            cancellation.cancel()
-        }
+        let image = type.conforms(to:.image)
+        return StudioAttachmentOutput(text:"", size:data.count, image:image ? data : nil,
+                                      thumbnail:image ? Self.thumbnail(data) : nil,
+                                      file:image ? nil : data, mime:type.preferredMIMEType)
     }
 }
 
@@ -332,7 +348,7 @@ private struct ComposerAttachmentMenu: UIViewRepresentable {
             command("照片", "从相册多选", "photo", "assistant.photo", .photos),
             command("拍照", "拍好后确认使用", "camera", "assistant.camera", .camera),
             command("文件", "可多选文档和图片", "doc", "assistant.document", .file),
-            command("链接", "读取网页正文", "link", "assistant.link", .link)
+            command("链接", "发送原始网址", "link", "assistant.link", .link)
         ])
         if #available(iOS 26.0, *) { host.commands = menu }
         else { button.menu = menu }
@@ -354,6 +370,9 @@ struct AssistantComposer<Content: View>: View {
     let focusInput: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var sheet: AttachmentPresentation?
+    // Files dismisses its sheet independently of the delegate callback. Keep
+    // a single-use route until it reports, a different presentation or a reset.
+    @State private var documentRequest: UUID?
     @State private var camera: AttachmentPresentation?
     @State private var address = ""
     @State private var returnFocus: Target = .add
@@ -375,7 +394,7 @@ struct AssistantComposer<Content: View>: View {
                 content()
             }
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
+        .padding(.horizontal, 5).padding(.vertical, 2)
         .sheet(item: $sheet, onDismiss: refocus) { route in
             switch route.kind {
             case .photos:
@@ -401,6 +420,7 @@ struct AssistantComposer<Content: View>: View {
         .onChange(of: app.studioGeneration) { _, _ in
             sheet = nil
             camera = nil
+            documentRequest = nil
             focusGeneration = nil
             presented = false
         }
@@ -421,7 +441,11 @@ struct AssistantComposer<Content: View>: View {
         returnFocus = .add
         focusGeneration = route.generation
         presented = true
+        documentRequest = nil
         switch kind {
+        case .file:
+            documentRequest = route.id
+            sheet = route
         case .camera: camera = route
         case .link:
             address = app.assistantInput.trimmed.hasPrefix("https://") ? app.assistantInput.trimmed : ""
@@ -433,7 +457,9 @@ struct AssistantComposer<Content: View>: View {
         }
     }
     private func receive(_ sources: [AssistantAttachmentSource], for route: AttachmentPresentation) {
-        guard sheet?.id == route.id || camera?.id == route.id else { return }
+        let deliveredAfterDismissal = sheet == nil && camera == nil && documentRequest == route.id
+        guard sheet?.id == route.id || camera?.id == route.id || deliveredAfterDismissal else { return }
+        documentRequest = nil
         sheet = nil
         camera = nil
         guard !sources.isEmpty, app.assistantOpen, app.spokenConversation == nil, route.conversation == app.assistantID,
@@ -453,14 +479,14 @@ struct AssistantComposer<Content: View>: View {
                 TextField(inputHint: "https://", text: $address)
                     .keyboardType(.URL).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().cxID("link.url")
-                Text("读取网页正文，发送给助手前可核对。")
+                Text("发送原始网址，发送给助手前可核对。")
             }.navigationTitle("添加链接").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { receive([], for: route) }.cxID("link.cancel")
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("读取") { receive([.link(address.trimmed)], for: route) }
+                        Button("添加") { receive([.link(address.trimmed)], for: route) }
                             .disabled(address.trimmed.isEmpty).cxID("link.read")
                     }
                 }
@@ -485,52 +511,40 @@ struct AssistantComposer<Content: View>: View {
                     if next.count > old.count, let last = next.last { proxy.scrollTo(last, anchor: .trailing) }
                 }
             }.cxID("assistant.attachments")
-            if review.nearLimit {
-                Text(review.clipped ? "超过 12,000 字，按顺序截取。请核对引用。" : "引用接近 12,000 字上限")
-                    .cx(12, .medium).foregroundStyle(Color.warn).padding(.horizontal, 10)
-                    .cxID("assistant.attachments.limit")
-            }
         }
     }
 
     private func attachment(_ part: StudioMaterialPlan.Part) -> some View {
         let item = part.item
         let remove = (item.phase.processing ? "取消处理" : "移除") + item.name
-        return HStack(alignment: .top, spacing: 0) {
+        return HStack(alignment:.top,spacing:0) {
             Button { open(.preview(item.id)) } label: {
-                HStack(spacing: 8) {
+                HStack(spacing:6) {
                     thumbnail(item)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name).cx(14, .semibold).foregroundStyle(Color.ink).lineLimit(2)
-                        if let label = detail(item) {
-                            Text(label).lineLimit(2).cx(12).foregroundStyle(Color.muted)
-                        }
-                        status(part)
-                    }.frame(width: 105, alignment: .leading)
-                }.frame(minHeight: 82).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityHint("预览" + item.name)
-                .accessibilityFocused($focus, equals: .item(item.id))
-                .contextMenu { orderCommands(item) }
-                .accessibilityActions { orderCommands(item) }
+                    if item.image == nil || item.issue(for:app.studioOptions.provider) != nil {
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(item.name).cx(13,.medium).lineLimit(1)
+                            status(part)
+                        }.frame(maxWidth:142,alignment:.leading)
+                    }
+                }.padding(5).frame(minHeight:64).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("预览 " + item.name)
+                .accessibilityFocused($focus, equals:.item(item.id))
+                .contextMenu { orderCommands(item) }.accessibilityActions { orderCommands(item) }
                 .cxID("assistant.attachment.preview")
-            VStack(spacing: 0) {
+            VStack(spacing:0) {
                 Button { removeItem(item.id) } label: {
-                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                }.accessibilityLabel(remove).cxID("assistant.attachment.remove")
+                    Image(systemName:"xmark.circle.fill").symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.ink,Color.surfaceCardSolid).frame(width:44,height:44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(remove).cxID("assistant.attachment.remove")
                 if case .failed = item.phase {
                     Button {
-                        if !reader.retry(item, in: app) {
-                            open(item.kind == .file ? .file : .photos, replacing: item.id)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                    }.accessibilityLabel("重试" + item.name).cxID("assistant.attachment.retry")
+                        if !reader.retry(item,in:app) { open(item.kind == .file ? .file : .photos,replacing:item.id) }
+                    } label: { Image(systemName:"arrow.clockwise").frame(width:44,height:44) }
+                    .accessibilityLabel("重试" + item.name).cxID("assistant.attachment.retry")
                 }
             }
-        }
-        .padding(.leading, 8).padding(.vertical, 4)
-        .foregroundStyle(Color.inkSecondary)
-        .background(Color.surfaceSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }.background(Color.surfaceSoft,in:RoundedRectangle(cornerRadius:16))
     }
     @ViewBuilder private func orderCommands(_ item: StudioAttachment) -> some View {
         let files = app.studio.pendingAttachments
@@ -575,7 +589,7 @@ struct AssistantComposer<Content: View>: View {
     }
     @ViewBuilder private func thumbnail(_ item: StudioAttachment) -> some View {
         if let bytes = item.thumbnail ?? item.image, let image = UIImage(data: bytes) {
-            Image(uiImage: image).resizable().scaledToFill().frame(width: 82, height: 82)
+            Image(uiImage: image).resizable().scaledToFill().frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).accessibilityHidden(true)
         } else {
             let symbol = switch item.kind {
@@ -593,13 +607,16 @@ struct AssistantComposer<Content: View>: View {
         case .waiting, .reading, .extracting:
             HStack(spacing: 4) {
                 ProgressView().controlSize(.mini)
-                Text(item.phase == .waiting ? "等待中" : item.phase == .reading ? "读取中" : "提取文字中")
+                Text(item.phase == .waiting ? "等待中" : item.phase == .reading ? "读取中" : "准备中")
                     .cx(12)
             }
         case .failed(let error): Text(error).cx(12).foregroundStyle(Color.warn).lineLimit(2)
         case .ready:
-            if item.extracted { Text("已提取文字").cx(12).foregroundStyle(Color.inkSecondary) }
-            if part.clipped { Text(part.sent.isEmpty ? "本轮未包含" : "部分引用").cx(12).foregroundStyle(Color.warn) }
+            if let issue = item.issue(for:app.studioOptions.provider) {
+                Text(issue).cx(12).foregroundStyle(Color.warn).lineLimit(3)
+            } else if let bytes = item.size {
+                Text(ByteCountFormatter.string(fromByteCount:Int64(bytes), countStyle:.file)).cx(12)
+            }
         }
     }
 }
@@ -607,69 +624,57 @@ struct AssistantComposer<Content: View>: View {
 private struct AssistantAttachmentPreview: View {
     @Environment(AppStore.self) private var app
     let part: StudioMaterialPlan.Part
+    @State private var previewURL: URL?
+    @State private var preparedURL: URL?
+    @State private var failure: String?
+    private func releasePreview() {
+        if let url = preparedURL { try? FileManager.default.removeItem(at:url) }
+        preparedURL = nil
+    }
+    private func showFile(_ item:StudioAttachment) {
+        guard app.studioGeneration == generation, !app.chatRequiresUnlock,
+              let bytes = item.file, item.payloadType != nil else { return }
+        let ext = (item.name as NSString).pathExtension.lowercased()
+        guard StudioAttachment.types[ext] != nil else { return }
+        releasePreview()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        do {
+            try bytes.write(to:file,options:[.atomic,.completeFileProtection])
+            preparedURL = file
+            previewURL = file
+            failure = nil
+        } catch { failure = "无法打开预览，原件仍在草稿中。" }
+    }
     let generation: UUID
     let close: () -> Void
-    @State private var edit: String?
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let bytes = part.item.image, let photo = UIImage(data: bytes) {
-                        Image(uiImage: photo).resizable().scaledToFit().frame(maxHeight: 290)
-                            .accessibilityLabel("附件预览" + part.item.name)
-                    }
-                    if let url = URL(string: part.item.source), url.scheme == "https" {
-                        Link("查看原文", destination: url)
-                    }
-                    if case .failed(let message) = part.item.phase {
-                        Text(message).foregroundStyle(Color.warn)
-                    } else if part.item.phase.processing {
-                        ProgressView("正在读取" + part.item.name)
-                    } else {
-                        if part.item.extracted { Text("已提取文字，仅发送核对后的文字。") }
-                        Text("本次引用 \(part.sent.count) 字，共 \(part.item.originalCount) 字")
-                            .cx(14, .medium).foregroundStyle(Color.muted)
-                        if part.clipped { Text(part.sent.isEmpty ? "本轮不会发送此项。" : "已按剩余额度截取。") }
-                        if edit != nil {
-                            TextEditor(text: Binding(get: { edit ?? "" }, set: { edit = StudioDraft.clippedMaterial($0) }))
-                                .frame(minHeight: 180).compactFieldStyle().accessibilityLabel("修订引用文字")
-                        } else {
-                            Text(part.sent).textSelection(.enabled)
-                            if part.item.id != StudioAttachment.selectionID {
-                                Button("修订文字") { edit = part.item.text }
-                            }
-                            Menu("分析方式") {
-                                ForEach(["总结", "翻译", "提取数据与风险", "提取待办", "记录已成交交易", "整理成手记"], id: \.self) { label in
-                                    Button(label) {
-                                        guard generation == app.studioGeneration, !app.chatRequiresUnlock, app.assistantOpen,
-                                              app.spokenConversation == nil, app.assistantInput.isEmpty else { return }
-                                        app.assistantInput = label
-                                        close()
-                                    }
-                                }
-                            }.disabled(!app.assistantInput.isEmpty)
+                let item = part.item
+                VStack(alignment:.leading,spacing:12) {
+                    if let bytes = item.image, let photo = UIImage(data:bytes) {
+                        Image(uiImage:photo).resizable().scaledToFit().accessibilityLabel(item.name)
+                    } else if item.kind == .quotation { Text(item.text).textSelection(.enabled) }
+                    else if item.kind == .link { Text(verbatim:item.source).textSelection(.enabled) }
+                    else {
+                        Image(systemName:"doc").font(.largeTitle)
+                        Text(item.name)
+                        if item.file != nil && item.payloadType != nil {
+                            Button("预览原文件") { showFile(item) }.hitArea(96,44).cxID("assistant.file.preview")
                         }
+                        if let failure { Text(failure).foregroundStyle(Color.warn) }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding()
-            }
-            .navigationTitle(part.item.name).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(edit == nil ? "关闭" : "取消") { close() } }
-                if let edit {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("应用") {
-                            var items = app.studio.pendingAttachments
-                            guard generation == app.studioGeneration, !app.assistantBusy, app.assistantOpen,
-                                  !app.chatRequiresUnlock, app.spokenConversation == nil,
-                                  let i = items.firstIndex(of: part.item) else { return }
-                            items[i].setText(edit)
-                            app.studio.setPending(items)
-                            app.persistAttachments()
-                            close()
-                        }.disabled(edit.nonempty == nil)
-                    }
-                }
-            }
-        }
+                    if let size = item.size { Text("\(size) 字节").foregroundStyle(Color.muted) }
+                    if let issue = item.issue(for:app.studioOptions.provider) { Text(issue).foregroundStyle(Color.warn) }
+                    else { Text("点击发送后才会提交此附件。").foregroundStyle(Color.muted) }
+                }.padding()
+            }.navigationTitle(part.item.name).navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("关闭",action:close) }
+        }.quickLookPreview($previewURL)
+            .onChange(of:previewURL) { _,next in if next == nil { releasePreview() } }
+            .onChange(of:app.studioGeneration) { _,next in if generation != next { previewURL = nil; releasePreview(); close() } }
+            .onChange(of:app.chatRequiresUnlock) { _,locked in if locked { previewURL = nil; releasePreview(); close() } }
+            .onDisappear { if previewURL == nil { releasePreview() } }
+
     }
 }

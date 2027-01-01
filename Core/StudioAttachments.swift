@@ -1,7 +1,6 @@
 import Foundation
 
-/// Binary data stays on the device. Only the reviewed character slice can
-/// become request material. The read attempt changes on every retry.
+/// Names and thumbnails are presentation only. Never substitute them for payload bytes.
 struct StudioAttachment: Codable, Identifiable, Equatable {
     enum Kind: String, Codable { case photo, file, link, quotation }
     enum Phase: Codable, Equatable {
@@ -22,6 +21,8 @@ struct StudioAttachment: Codable, Identifiable, Equatable {
     var originalCount = 0
     var image: Data?
     var thumbnail: Data?
+    var file: Data?
+    var mime: String?
     var phase: Phase = .waiting
     var attempt = UUID()
 
@@ -35,12 +36,63 @@ struct StudioAttachment: Codable, Identifiable, Equatable {
         return item
     }
     mutating func setText(_ value: String) {
-        let trimmed = value.trimmed
-        text = StudioDraft.clippedMaterial(trimmed)
-        originalCount = trimmed.count
-        phase = text.isEmpty ? .failed("没有可用的文字。") : .ready
+        text = value
+        originalCount = value.count
+        phase = value.nonempty == nil ? .failed("没有可用的文字。") : .ready
     }
-    var extracted: Bool { phase == .ready && kind != .quotation }
+    var bytes: Data? { image ?? file }
+    var legacyMissing: Bool {
+        (kind == .photo || kind == .file) && bytes == nil && phase == .ready ||
+        kind == .quotation && originalCount > text.count
+    }
+    var payloadType: String? {
+        guard let data = bytes else { return nil }
+        if data.starts(with: [0xff,0xd8,0xff]) { return "image/jpeg" }
+        if data.starts(with: [137,80,78,71,13,10,26,10]) { return "image/png" }
+        if data.starts(with: Data("RIFF".utf8)), data.dropFirst(8).starts(with: Data("WEBP".utf8)) { return "image/webp" }
+        if image != nil || kind == .photo || mime?.hasPrefix("image/") == true { return nil }
+        let ext = (name as NSString).pathExtension.lowercased()
+        return Self.types[ext]
+    }
+    static let types = [
+        "pdf":"application/pdf","txt":"text/plain","md":"text/markdown","json":"application/json",
+        "html":"text/html","xml":"application/xml","csv":"text/csv","rtf":"application/rtf",
+        "doc":"application/msword","docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "ppt":"application/vnd.ms-powerpoint","pptx":"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "xls":"application/vnd.ms-excel","xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "odt":"application/vnd.oasis.opendocument.text","py":"text/x-python","js":"text/javascript","css":"text/css"
+    ]
+    func issue(for service: StudioOptions.Provider) -> String? {
+        if case .failed(let error) = phase { return error }
+        if phase.processing { return "仍在准备" }
+        if legacyMissing { return "旧稿缺少完整原件，请重新选择" }
+        if service == .local { return "本机整理不支持附件" }
+        switch kind {
+        case .link:
+            guard let url = URL(string:source), ["https","http"].contains(url.scheme?.lowercased() ?? ""),
+                  url.host?.nonempty != nil, url.user == nil, url.password == nil else { return "需有效的网页地址" }
+        case .quotation:
+            if text.nonempty == nil { return "引用为空" }
+        case .file, .photo:
+            if service != .plan { return "此接口尚未验证原件输入，请切换到 ChatGPT" }
+            guard let data = bytes, !data.isEmpty else { return "缺少原件，请重选" }
+            if data.count > 10_000_000 { return "超过单件 10 MB" }
+            if payloadType == nil { return "暂不支持此原件格式，请另选原件" }
+        }
+        return nil
+    }
+    func content() throws -> [String:String] {
+        if let reason = issue(for:.plan) { throw ChaoXiError.invalid(name + " · " + reason) }
+        switch kind {
+        case .link: return ["type":"input_text","text":source]
+        case .quotation: return ["type":"input_text","text":text]
+        case .file, .photo:
+            guard let data = bytes, let type = payloadType else { throw ChaoXiError.invalid("请重新选择原件。") }
+            let url = "data:" + type + ";base64," + data.base64EncodedString()
+            if type.hasPrefix("image/") { return ["type":"input_image","image_url":url,"detail":"high"] }
+            return ["type":"input_file","filename":name,"file_data":url]
+        }
+    }
 }
 
 struct AttachmentRead: Equatable {
@@ -51,32 +103,29 @@ struct AttachmentRead: Equatable {
     let attempt: UUID
 }
 
-/// One ordered plan drives the item previews, the confirmation sheet and the
-/// real payload. Budget Swift Characters (including delimiters), never bytes.
+/// Snapshot the complete ordered set for both review and transport. No content extraction.
 struct StudioMaterialPlan: Equatable {
     struct Part: Identifiable, Equatable {
         let item: StudioAttachment
-        let sent: String
         var id: UUID { item.id }
-        var clipped: Bool { item.phase == .ready && sent.count < max(item.originalCount, item.text.count) }
     }
     let parts: [Part]
-    let text: String
-    var clipped: Bool { parts.contains(where: \.clipped) }
-    var nearLimit: Bool { clipped || text.count >= (StudioDraft.materialLimit * 9 / 10) }
-    var canSubmit: Bool { parts.allSatisfy { $0.item.phase == .ready && !$0.item.text.isEmpty } }
-    init(items: [StudioAttachment]) {
-        var used = 0
-        var result: [Part] = []
-        for item in items {
-            let separator = used == 0 ? 0 : 1
-            let room = max(0, StudioDraft.materialLimit - used - separator)
-            let slice = item.phase == .ready ? String(item.text.prefix(room)) : ""
-            if !slice.isEmpty { used += separator + slice.count }
-            result.append(Part(item: item, sent: slice))
+    init(items: [StudioAttachment]) { parts = items.map(Part.init) }
+    var items: [StudioAttachment] { parts.map(\.item) }
+    var canSubmit: Bool { parts.allSatisfy { $0.item.phase == .ready } }
+    var text: String { items.compactMap { $0.kind == .quotation ? $0.text : $0.kind == .link ? $0.source : nil }.joined(separator:"\n") }
+    func validate(_ provider: StudioOptions.Provider) throws {
+        var issues = [String]()
+        var total = 0
+        for (index,item) in items.enumerated() {
+            total += item.bytes?.count ?? item.text.utf8.count + item.source.utf8.count
+            if let problem = item.issue(for:provider) {
+                issues.append("\(index+1). \(item.name) · \(problem)")
+            } else if total > 20_000_000 || index >= 20 {
+                issues.append("\(index+1). \(item.name) · 超过每次 20 MB 或 20 件的限制")
+            }
         }
-        parts = result
-        text = result.map(\.sent).filter { !$0.isEmpty }.joined(separator: "\n")
+        if !issues.isEmpty { throw ChaoXiError.invalid(issues.joined(separator:"\n") + "\n本轮未发送，已保留全部附件。") }
     }
 }
 
@@ -92,6 +141,8 @@ struct StudioAttachmentOutput {
     var size: Int?
     var image: Data?
     var thumbnail: Data?
+    var file: Data?
+    var mime: String?
 }
 
 /// Provider handles and unfinished operations are never written to the archive.
@@ -181,7 +232,10 @@ struct StudioAttachmentOutput {
                         item.size = output.size
                         item.image = output.image
                         item.thumbnail = output.thumbnail
-                        item.setText(output.text)
+                        item.file = output.file
+                        item.mime = output.mime
+                        if item.kind == .quotation { item.setText(output.text) }
+                        else { item.phase = .ready }
                         if item.phase == .ready { self.sources[id] = nil }
                     case .failure(let error):
                         item.phase = .failed(error.localizedDescription)
@@ -197,7 +251,13 @@ extension StudioDraft {
     // Legacy fields stay decodable and still serve the existing single-item
     // share/reader routes. Promote them once if a user adds another item.
     var allAttachments: [StudioAttachment] {
-        if let attachments { return attachments }
+        if let attachments {
+            return attachments.map { saved in
+                var item = saved
+                if item.legacyMissing { item.phase = .failed("旧稿缺少完整原件，请重选。") }
+                return item
+            }
+        }
         guard material.nonempty != nil else { return [] }
         let kind: StudioAttachment.Kind = image != nil ? .photo : (source.isEmpty ? .quotation : .link)
         let label = kind == .photo ? "照片" : (URL(string: source)?.host ?? "引用文本")
@@ -205,6 +265,7 @@ extension StudioDraft {
                                     source: source, size: image?.count, image: image,
                                     attempt: StudioAttachment.legacyID)
         item.setText(material)
+        if image == nil && source.isEmpty { item.phase = .failed("旧稿仅有文字，请重新选择原件。") }
         return [item]
     }
     var pendingAttachments: [StudioAttachment] { consumed == true ? [] : allAttachments }
@@ -250,7 +311,8 @@ extension AppStore {
     // Reserve the positions together, before starting any provider callback.
     func enqueueAttachments(_ added: [StudioAttachment]) -> [AttachmentRead] {
         guard assistantOpen, !assistantBusy, !chatRequiresUnlock, spokenConversation == nil, !added.isEmpty else { return [] }
-        let items = studio.pendingAttachments + added
+        let existing = studio.pendingAttachments
+        let items = existing + added
         guard Set(items.map(\.id)).count == items.count else { return [] }
         studio.setPending(items)
         persistAttachments()

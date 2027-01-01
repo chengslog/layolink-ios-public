@@ -34,6 +34,7 @@ struct StudioOptions: Codable, Equatable {
 struct AssistantArchive: Codable, Equatable {
     var current: UUID
     var saved: [AssistantThread] = []
+    var applied: [UUID]?
 }
 
 extension LocalEdits {
@@ -60,8 +61,7 @@ struct AssistantThread: Codable, Equatable, Identifiable {
 
 struct StudioDraft: Codable, Equatable {
     var cards: [AssistantCard] = []
-    static let materialLimit = 12_000
-    static func clippedMaterial(_ text: String) -> String { String(text.prefix(materialLimit)) }
+    var dialog: StudioDialog?
     var material = ""
     var attachments: [StudioAttachment]?
     var reviewedMaterial: String { StudioMaterialPlan(items: allAttachments).text }
@@ -149,9 +149,9 @@ struct LocalReport {
         return DayBoundary(calendar.dateInterval(of:unit,for:instant)?.start ?? instant).start
     }
     static let commands = ["每日简报","周复盘","月复盘","投资判断跟踪","持仓对比","交易记录","分红记录","资产收益","账户对账","资金流水","周收益","月收益","季收益","年收益",
-                           "查询待办","过期待办","重复待办","长期待办","项目进度","排程建议","查手记","对比观点","交易理由"]
+                           "查询待办","今天待办","过期待办","重复待办","长期待办","项目进度","排程建议","查手记","对比观点","交易理由"]
     static func read(_ input: String, book: Workspace, today: DayBoundary, locked: Bool) throws -> Self? {
-        let aliases = ["今天有什么待办":"查询待办","我有哪些待办":"查询待办","看看我的持仓":"持仓对比",
+        let aliases = ["今天有什么待办":"今天待办","我有哪些待办":"查询待办","看看我的持仓":"持仓对比",
                        "持仓":"持仓对比","成本":"持仓对比","盈亏":"持仓对比","资产":"资产收益","收益":"资产收益",
                        "交易":"交易记录","分红":"分红记录","周回顾":"周复盘","月回顾":"月复盘","日报":"每日简报",
                        "查看待办":"查询待办","查交易":"交易记录","查持仓":"持仓对比","查分红":"分红记录"]
@@ -187,6 +187,10 @@ struct LocalReport {
         let completed = tasks.filter { $0.done && ($0.completedDate ?? 0) >= cutoff && ($0.completedDate ?? 0) < today.next }
         var lines = [command + " · 本机 " + today.iso], result = Self()
         func list(_ items: [TodoItem]) {
+            if !["每日简报","周复盘","月复盘"].contains(command) {
+                let filter = term.isEmpty ? "" : " · 筛选 " + term
+                lines.append("共 \(items.count) 项" + (items.count > 50 ? " · 显示前 50 项" : "") + filter)
+            }
             lines += items.prefix(50).map { task in
                 let date = task.deadline.map { DayBoundary.iso(DayBoundary.date($0)) } ?? "无截止"
                 return task.title + " · " + date
@@ -201,6 +205,7 @@ struct LocalReport {
         switch command {
         case "过期待办": list(late)
         case "查询待办": list(open)
+        case "今天待办": list(book.tasks(.list(.today),on:today).filter { !$0.done && (term.isEmpty || $0.title.contains(term)) })
         case "重复待办": list(open.filter { (counts[$0.title.trimmed.lowercased()]?.count ?? 0) > 1 || $0.repeatRule != nil })
         case "长期待办": list(open.filter { ($0.created ?? today.start) < today.start - 30 * 86_400_000 })
         case "项目进度":
@@ -356,6 +361,17 @@ extension AppStore {
         explicitRevision = false
         stopStudio()
     }
+    var outboundCards: [AssistantCard] {
+        guard studioOptions.provider != .local else { return [] }
+        guard mayReauthorize, studioOptions.context || explicitRevision,
+              Set(studio.cards.map(\.id)) == remoteCardIDs else { return [] }
+        return studio.cards
+    }
+    var outgoingDialog: StudioDialog? {
+        guard studioOptions.provider != .local, studio.audience == studioOptions.audience,
+              !chatRequiresUnlock, !isLocked else { return nil }
+        return studio.dialog
+    }
     var revisionCards: [AssistantCard] {
         let followUp = studio.cards.count == 1 && studio.cards.first?.question != nil
         let link = followUp && studio.cards.first?.kind == .article && assistantInput.hasPrefix("https://")
@@ -405,8 +421,20 @@ extension AppStore {
         guard !assistantBusy, !chatRequiresUnlock else { return }
         let selected = studio.cards.filter(\.selected)
         let unlocked = !isLocked
+        if selected.contains(where:{ $0.proposalGroup != nil }) {
+            guard unlocked || !selected.contains(where:{ $0.kind.financial || $0.securityCard || $0.originalCompany != nil }),
+                  studio.audience != nil, studio.audience == studioOptions.audience, studioOptions.provider != .local else {
+                message = "会话授权已变化，请解锁并重新生成草稿。"
+                return
+            }
+        }
         let receipt = studio.consumed == true ? nil : studio.image
         let today = day
+        let ledger = Set(workspace.local.conversations?.applied ?? [])
+        if selected.contains(where:{ ledger.contains($0.id) }) {
+            message = "这些操作已有回执，没有再次写入。"
+            return
+        }
         let completed = Set(assistantSession.filter { $0.role == "receipt" }.compactMap(\.context))
         guard !selected.isEmpty, Set(selected.map(\.id)).count == selected.count,
               !selected.contains(where:{ completed.contains($0.id.uuidString) }) else { return }
@@ -415,7 +443,8 @@ extension AppStore {
         if !remaining.cards.isEmpty { remaining.audience = studio.audience }
         func action(_ card:AssistantCard) -> String {
             switch card.kind {
-            case .edit: return "修改"
+            case .edit,.amend,.revise,.directory,.strategy: return "修改"
+            case .reopen,.promote,.duplicate: return card.kind.rawValue
             case .finish: return "完成"
             case .delete,.removeTrade: return "删除"
             default: return "添加"
@@ -431,13 +460,53 @@ extension AppStore {
         let operation = selected.count == 1 ? action(selected[0]) : "保存"
         let result = selected.count == 1 ? "已" + operation + (selected[0].kind.taskAction ? "待办" : selected[0].kind.rawValue) : "已保存 \(selected.count) 项"
         guard perform(result, { book in
-            try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears,allowing:duplicates) { cardID, rowID in
+            try AssistantCard.apply(selected,to:&book,on:today,unlocked:unlocked,receipt:receipt,confirmedClears:confirmedClears,allowing:duplicates,recordLink:{ cardID,key in
+                if let i = history.lastIndex(where:{ $0.context == cardID.uuidString }) { history[i].linkedRecord = key }
+            }) { cardID, rowID in
                 if let index = history.lastIndex(where:{ $0.context == cardID.uuidString }) {
-                    history[index].linkedTaskID = rowID
+                    if selected.contains(where:{ $0.id == cardID && $0.kind == .promote }) {
+                        history[index].linkedGroup = rowID
+                        history[index].groupType = Directory.projects.rawValue
+                    } else { history[index].linkedTaskID = rowID }
                 }
+            }
+            for card in selected where card.proposalGroup != nil {
+                guard let i = history.lastIndex(where:{ $0.context == card.id.uuidString }) else {
+                    throw ChaoXiError.invalid("无法生成完整回执。")
+                }
+                if let key = history[i].linkedTaskID {
+                    guard let row = book.task(key) else { throw ChaoXiError.invalid("待办回读失败。") }
+                    history[i].text = "已" + action(card) + " · " + row.title
+                } else if let key = history[i].linkedRecord {
+                    guard let row = book.record(key:key) else { throw ChaoXiError.invalid("记录回读失败。") }
+                    history[i].linkedStock = row.stockId
+                } else if card.kind == .promote {
+                    guard let id = history[i].linkedGroup, book.group(.projects,id:id) != nil else {
+                        throw ChaoXiError.invalid("新项目回读失败。")
+                    }
+                } else if card.kind == .account || card.kind == .flow {
+                    let account = card.kind == .flow ? card["账户"] : card["标题"]
+                    guard book.ledgerAccounts.contains(account) else { throw ChaoXiError.invalid("账户回读失败。") }
+                    history[i].linkedAccount = account
+                } else if let dir = Directory(rawValue:card.kind == .directory ? card["类别"] : card.kind.rawValue) {
+                    let saved = book.groups(dir).first { item in
+                        if let original = card.originalGroup { return original.id == item.id }
+                        return item.name == card["标题"]
+                    }
+                    guard let saved else { throw ChaoXiError.invalid("分类回读失败。") }
+                    history[i].linkedGroup = saved.id
+                    history[i].groupType = dir.rawValue
+                } else if let company = card.originalCompany { history[i].linkedStock = company.id }
+                else if card.kind == .company || card.kind == .etf {
+                    history[i].linkedStock = book.allCompanies.first(where:{ $0.code == card["代码"] && $0.name == card["标题"] })?.id
+                }
+                let syncable = ![.account,.flow,.shortcut,.alias].contains(card.kind)
+                history[i].storage = book.local.link?.enabled == true && syncable ? "本机已存 · 提交时待同步" : "本机已存"
             }
             if keep {
                 book.local.identifyConversation(assistantID)
+                let savedIDs = (book.local.conversations?.applied ?? []) + selected.filter { $0.proposalGroup != nil }.map(\.id)
+                if !savedIDs.isEmpty { book.local.conversations?.applied = Array(savedIDs.suffix(2048)) }
                 book.local.assistant = history
             }
             if keep && (remaining.parked != nil || !remaining.cards.isEmpty || remaining.hasMaterial) {

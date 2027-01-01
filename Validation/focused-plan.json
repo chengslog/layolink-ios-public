@@ -1,15 +1,54 @@
 {
   "phase": "final",
   "scope": {
-    "id": "v52",
-    "previous": "1f80690add5746e7eefca3bc0ba278ab11a8d9ba",
+    "id": "v53-route",
+    "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
     "groups": {
+      "route-reorder": [
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52"
+      ],
+      "route-observation": [
+        "testTaskRouteLookups53"
+      ],
+      "route-controls": [
+        "testTaskRouteControls53"
+      ],
+      "route-basics": [
+        "testTaskPageRoundTrips",
+        "testArchiveNavigation49"
+      ],
+      "timing": [
+        "testTaskPageTiming52"
+      ],
+      "route-accessibility": [
+        "testTaskRouteDarkLarge53"
+      ],
+      "history-actions": [
+        "testEveningAndLogbook",
+        "testSelectionLogbook"
+      ],
+      "list-commands": [
+        "testSelectionInbox",
+        "testSelectionToday",
+        "testSelectionProject",
+        "testSelectionTodayPreview",
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52",
+        "testFilterAndPureSelection260",
+        "testTaskOrder",
+        "testDismissCardToOriginalRow",
+        "testPlanDatesAndDrop",
+        "testCenteredEmptyListAndReturnFromLeft"
+      ],
       "root-header": [
         "testTodayRootHeaderMotion",
         "testTasksRootHeaderMotion",
         "testInvestmentRootHeaderMotion",
         "testRootHeaderLargeTypeDarkAndNarrow",
-        "testRootHeaderShortContentAndHealthyStatus"
+        "testRootHeaderShortContentAndHealthyStatus",
+        "testCompactPhoneHeaderAndTasks52",
+        "testHomeShortcutsClearFixedDock"
       ],
       "compact-phone": [
         "testCompactPhoneHeaderAndTasks52"
@@ -78,9 +117,6 @@
         "testTaskPageRoundTrips",
         "testCenteredEmptyListAndReturnFromLeft",
         "testDirectorySwipeAndProtection"
-      ],
-      "timing": [
-        "testTaskPageTiming52"
       ],
       "page-swipe": [
         "testLongTaskListInteraction52",
@@ -168,17 +204,83 @@
         "testShortReplyAndMore260",
         "testAttachmentsStayInChat260",
         "testVoiceReturnsToSameChat260",
-        "testStarStartsFresh260"
+        "testStarStartsFresh260",
+        "testChatAnchorAndDismissal",
+        "testAssistantExplicitSelectionAndDraftRecovery",
+        "testAssistantCalendarDraft"
+      ],
+      "route-queries": [
+        "testTaskPageTiming52",
+        "testTaskRouteDeferredQueries53"
+      ],
+      "root-navigation": [
+        "testHomeSyncStatusAndReturnToEachTab",
+        "testTodayHeadingAndTabTrack260",
+        "testStableNavigation49",
+        "testTaskDirectoryRows",
+        "testInvestmentMarketAndVisibility"
+      ],
+      "plan-renewal": [
+        "testPlanRenewalBeforeOpeningService",
+        "testPlanRenewalOnForeground",
+        "testPlanRenewalWithDetailVisible",
+        "testPlanRenewalNeedsAction",
+        "testAuthorizedService50",
+        "testDailyServices",
+        "testStudioUnsignedBuildExplainsMissingLogin",
+        "testLocalAuthorizationEntry"
+      ],
+      "chat-and-voice": [
+        "testStarStartsFresh260",
+        "testShortReplyAndMore260",
+        "testVoiceReturnsToSameChat260",
+        "testDailyAudio",
+        "testVoiceReleaseAndCancelWithoutMicrophone"
+      ],
+      "composer": [
+        "testDailyLayout",
+        "testAttachmentsStayInChat260",
+        "testDailyLink",
+        "testDailyPhoto",
+        "testDailyDocument"
+      ],
+      "proposals": [
+        "testAssistantCalendarDraft",
+        "testStudioSingleTaskEditAndUndo",
+        "testStudioJournalNote",
+        "testStudioFullScreenMixedReview",
+        "testAssistantExplicitSelectionAndDraftRecovery",
+        "testStudioCardOrderKeepsSelectedIdentity",
+        "testTradeReviewAfterBackgroundRelock",
+        "testInvestmentSearchAndTradeRevision",
+        "testStudioFinancialReviewIsMandatory",
+        "testSAssistantTradeReviewDoesNotChangeManualDefault"
+      ],
+      "compact": [
+        "testCompactPhoneHeaderAndTasks52"
+      ],
+      "picker": [
+        "testDailyPhoto",
+        "testDailyDocument"
+      ],
+      "structured": [
+        "testAssistantOriginalOnly",
+        "testAssistantScopedBatch",
+        "testAssistantCompactDark",
+        "testAssistantCalendarDraft"
+      ],
+      "route-renewal": [
+        "testTaskEntryDuringPlanRenewal53"
       ]
     }
   },
   "release": [
-    "0.9.15",
-    "52"
+    "0.9.16",
+    "53"
   ],
-  "inputs": "73346888ddd725126d02c10ec7a2eda1941f9196e24cf9db3e2af0804477fb16",
-  "created": 1798799248,
-  "nonce": "03c9007d2bcf440298adda4fd9162ed7",
+  "inputs": "b87b574b7eb11d47b0dbade2f26e838c842cf1141f6eeb04a0fda5f55ad0f9a9",
+  "created": 1798836385,
+  "nonce": "28ce372f97ee463fa07365311e2afeb1",
   "checks": {
     "device": [
       "final"
@@ -204,10 +306,22 @@
     "testAssistantCalendarDraft": [
       "final"
     ],
+    "testAssistantCompactDark": [
+      "final"
+    ],
     "testAssistantExplicitSelectionAndDraftRecovery": [
       "final"
     ],
+    "testAssistantOriginalOnly": [
+      "final"
+    ],
+    "testAssistantScopedBatch": [
+      "final"
+    ],
     "testAttachmentsStayInChat260": [
+      "final"
+    ],
+    "testAuthorizedService50": [
       "final"
     ],
     "testBuild50VisualAndNavFixes": [
@@ -241,6 +355,24 @@
       "final"
     ],
     "testDProjectCardPreservesHeaderAndNote": [
+      "final"
+    ],
+    "testDailyAudio": [
+      "final"
+    ],
+    "testDailyDocument": [
+      "final"
+    ],
+    "testDailyLayout": [
+      "final"
+    ],
+    "testDailyLink": [
+      "final"
+    ],
+    "testDailyPhoto": [
+      "final"
+    ],
+    "testDailyServices": [
       "final"
     ],
     "testDirectoryOrder": [
@@ -282,6 +414,9 @@
     "testInvestmentSearchAndTradeRevision": [
       "final"
     ],
+    "testLocalAuthorizationEntry": [
+      "final"
+    ],
     "testLongDraftAnchor52": [
       "final"
     ],
@@ -297,6 +432,18 @@
     "testPlanDatesAndDrop": [
       "final"
     ],
+    "testPlanRenewalBeforeOpeningService": [
+      "final"
+    ],
+    "testPlanRenewalNeedsAction": [
+      "final"
+    ],
+    "testPlanRenewalOnForeground": [
+      "final"
+    ],
+    "testPlanRenewalWithDetailVisible": [
+      "final"
+    ],
     "testProjectCalendarAndCardTools": [
       "final"
     ],
@@ -304,6 +451,9 @@
       "final"
     ],
     "testRootHeaderShortContentAndHealthyStatus": [
+      "final"
+    ],
+    "testSAssistantTradeReviewDoesNotChangeManualDefault": [
       "final"
     ],
     "testSelectionAnytime": [
@@ -345,7 +495,22 @@
     "testStarStartsFresh260": [
       "final"
     ],
+    "testStudioCardOrderKeepsSelectedIdentity": [
+      "final"
+    ],
+    "testStudioFinancialReviewIsMandatory": [
+      "final"
+    ],
+    "testStudioFullScreenMixedReview": [
+      "final"
+    ],
+    "testStudioJournalNote": [
+      "final"
+    ],
     "testStudioSingleTaskEditAndUndo": [
+      "final"
+    ],
+    "testStudioUnsignedBuildExplainsMissingLogin": [
       "final"
     ],
     "testSwipeAndOrder": [
@@ -355,6 +520,9 @@
       "final"
     ],
     "testTaskDirectoryRows": [
+      "final"
+    ],
+    "testTaskEntryDuringPlanRenewal53": [
       "final"
     ],
     "testTaskMenusAndEditing": [
@@ -367,6 +535,18 @@
       "final"
     ],
     "testTaskPageTiming52": [
+      "final"
+    ],
+    "testTaskRouteControls53": [
+      "final"
+    ],
+    "testTaskRouteDarkLarge53": [
+      "final"
+    ],
+    "testTaskRouteDeferredQueries53": [
+      "final"
+    ],
+    "testTaskRouteLookups53": [
       "final"
     ],
     "testTasksRootHeaderMotion": [
@@ -384,12 +564,18 @@
     "testTodayRootHeaderMotion": [
       "final"
     ],
+    "testTradeReviewAfterBackgroundRelock": [
+      "final"
+    ],
+    "testVoiceReleaseAndCancelWithoutMicrophone": [
+      "final"
+    ],
     "testVoiceReturnsToSameChat260": [
       "final"
     ]
   },
   "history": {},
   "hypothesis": "",
-  "compareRelease": false,
-  "key": "809c2dfef78ec4413c7de13733ad5017bd731985f1eec675563397619c5184bb"
+  "compareRelease": true,
+  "key": "026737d5732023d8bd95eaab0f75bad67dbfffe1ab439bc8b2c2074c75704beb"
 }

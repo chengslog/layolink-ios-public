@@ -1,0 +1,274 @@
+{
+  "id": "v53-route",
+  "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
+  "groups": {
+    "route-reorder": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52"
+    ],
+    "route-observation": [
+      "testTaskRouteLookups53"
+    ],
+    "route-controls": [
+      "testTaskRouteControls53"
+    ],
+    "route-basics": [
+      "testTaskPageRoundTrips",
+      "testArchiveNavigation49"
+    ],
+    "timing": [
+      "testTaskPageTiming52"
+    ],
+    "route-accessibility": [
+      "testTaskRouteDarkLarge53"
+    ],
+    "history-actions": [
+      "testEveningAndLogbook",
+      "testSelectionLogbook"
+    ],
+    "list-commands": [
+      "testSelectionInbox",
+      "testSelectionToday",
+      "testSelectionProject",
+      "testSelectionTodayPreview",
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testFilterAndPureSelection260",
+      "testTaskOrder",
+      "testDismissCardToOriginalRow",
+      "testPlanDatesAndDrop",
+      "testCenteredEmptyListAndReturnFromLeft"
+    ],
+    "root-header": [
+      "testTodayRootHeaderMotion",
+      "testTasksRootHeaderMotion",
+      "testInvestmentRootHeaderMotion",
+      "testRootHeaderLargeTypeDarkAndNarrow",
+      "testRootHeaderShortContentAndHealthyStatus",
+      "testCompactPhoneHeaderAndTasks52",
+      "testHomeShortcutsClearFixedDock"
+    ],
+    "compact-phone": [
+      "testCompactPhoneHeaderAndTasks52"
+    ],
+    "header-travel": [
+      "testTodayRootHeaderMotion",
+      "testTasksRootHeaderMotion",
+      "testInvestmentRootHeaderMotion"
+    ],
+    "navigation": [
+      "testTodayHeadingAndTabTrack260",
+      "testStableNavigation49",
+      "testCompactColumns49",
+      "testBuild50VisualAndNavFixes",
+      "testHomeShortcutsClearFixedDock",
+      "testHomeSyncStatusAndReturnToEachTab",
+      "testCompactDetailClearance50",
+      "testAppearanceSelectionAndRelaunch",
+      "testFundsAndSettings"
+    ],
+    "shortcuts": [
+      "testTodayAndQuickEntry",
+      "testEveningAndLogbook",
+      "testPeriodAndCompanyActions",
+      "testInvestmentMarketAndVisibility",
+      "testInvestmentSearchAndTradeRevision",
+      "testFloatingNavigationAndDetailAdd",
+      "testChatAnchorAndDismissal",
+      "testStarStartsFresh260"
+    ],
+    "swipe-selection": [
+      "testSelectionInbox",
+      "testSelectionToday",
+      "testSelectionUpcoming",
+      "testSelectionAnytime",
+      "testSelectionSomeday",
+      "testSelectionLogbook",
+      "testSelectionProject",
+      "testSelectionArea",
+      "testSelectionTag",
+      "testSelectionTodayPreview"
+    ],
+    "batch-filter": [
+      "testFilterAndPureSelection260",
+      "testTaskMenusAndEditing",
+      "testTaskPageRoundTrips",
+      "testSwipeAndOrder",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testDBatchRequiresExplicitTarget",
+      "testDirectorySwipeAndProtection",
+      "testDProjectCardPreservesHeaderAndNote"
+    ],
+    "edit-drag": [
+      "testChecklistLiftAndOutsideSave",
+      "testTaskOrder",
+      "testArchiveNavigation49",
+      "testPlanDatesAndDrop",
+      "testDismissCardToOriginalRow",
+      "testInlineSwitchAndInbox",
+      "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+      "testDPickerDragDoesNotReorder"
+    ],
+    "directory-rows": [
+      "testTaskDirectoryRows",
+      "testTaskDirectoryCompactType",
+      "testTaskPageRoundTrips",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testDirectorySwipeAndProtection"
+    ],
+    "page-swipe": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testFilterAndPureSelection260",
+      "testSwipeAndOrder",
+      "testTaskOrder",
+      "testPlanDatesAndDrop",
+      "testArchiveNavigation49",
+      "testTaskPageRoundTrips",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testDBatchRequiresExplicitTarget",
+      "testDProjectCardPreservesHeaderAndNote",
+      "testDismissCardToOriginalRow"
+    ],
+    "card-exit": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testLongDraftAnchor52",
+      "testDismissCardToOriginalRow",
+      "testInlineSwitchAndInbox",
+      "testChecklistLiftAndOutsideSave",
+      "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+      "testDProjectCardPreservesHeaderAndNote",
+      "testTodayAndQuickEntry",
+      "testEveningAndLogbook",
+      "testTaskMenusAndEditing"
+    ],
+    "outside-card": [
+      "testDProjectCardPreservesHeaderAndNote",
+      "testTodayAndQuickEntry",
+      "testEveningAndLogbook",
+      "testInlineSwitchAndInbox",
+      "testDismissCardToOriginalRow",
+      "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+      "testTaskMenusAndEditing",
+      "testPlanDatesAndDrop",
+      "testArchiveNavigation49",
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testDBatchRequiresExplicitTarget",
+      "testChecklistLiftAndOutsideSave"
+    ],
+    "title-and-history": [
+      "testTaskMenusAndEditing",
+      "testTaskPageRoundTrips",
+      "testFilterAndPureSelection260",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testSwipeAndOrder",
+      "testSelectionLogbook",
+      "testEveningAndLogbook",
+      "testLongTaskListInteraction52"
+    ],
+    "reorder-and-status": [
+      "testDirectoryOrder",
+      "testTaskOrder",
+      "testSwipeAndOrder",
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testHomeSyncStatusAndReturnToEachTab",
+      "testEveningAndLogbook"
+    ],
+    "draft-anchor": [
+      "testLongDraftAnchor52"
+    ],
+    "long-lists": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testArchiveNavigation49"
+    ],
+    "project-and-order": [
+      "testDirectoryOrder",
+      "testProjectCalendarAndCardTools",
+      "testDCatalogModes",
+      "testSwipeAndOrder",
+      "testPlanDatesAndDrop"
+    ],
+    "today-and-restore": [
+      "testTodayOwnerFits",
+      "testStudioSingleTaskEditAndUndo",
+      "testAssistantCalendarDraft",
+      "testAssistantExplicitSelectionAndDraftRecovery"
+    ],
+    "assistant-reentry": [
+      "testShortReplyAndMore260",
+      "testAttachmentsStayInChat260",
+      "testVoiceReturnsToSameChat260",
+      "testStarStartsFresh260",
+      "testChatAnchorAndDismissal",
+      "testAssistantExplicitSelectionAndDraftRecovery",
+      "testAssistantCalendarDraft"
+    ],
+    "route-queries": [
+      "testTaskPageTiming52",
+      "testTaskRouteDeferredQueries53"
+    ],
+    "root-navigation": [
+      "testHomeSyncStatusAndReturnToEachTab",
+      "testTodayHeadingAndTabTrack260",
+      "testStableNavigation49",
+      "testTaskDirectoryRows",
+      "testInvestmentMarketAndVisibility"
+    ],
+    "plan-renewal": [
+      "testPlanRenewalBeforeOpeningService",
+      "testPlanRenewalOnForeground",
+      "testPlanRenewalWithDetailVisible",
+      "testPlanRenewalNeedsAction",
+      "testAuthorizedService50",
+      "testDailyServices",
+      "testStudioUnsignedBuildExplainsMissingLogin",
+      "testLocalAuthorizationEntry"
+    ],
+    "chat-and-voice": [
+      "testStarStartsFresh260",
+      "testShortReplyAndMore260",
+      "testVoiceReturnsToSameChat260",
+      "testDailyAudio",
+      "testVoiceReleaseAndCancelWithoutMicrophone"
+    ],
+    "composer": [
+      "testDailyLayout",
+      "testAttachmentsStayInChat260",
+      "testDailyLink",
+      "testDailyPhoto",
+      "testDailyDocument"
+    ],
+    "proposals": [
+      "testAssistantCalendarDraft",
+      "testStudioSingleTaskEditAndUndo",
+      "testStudioJournalNote",
+      "testStudioFullScreenMixedReview",
+      "testAssistantExplicitSelectionAndDraftRecovery",
+      "testStudioCardOrderKeepsSelectedIdentity",
+      "testTradeReviewAfterBackgroundRelock",
+      "testInvestmentSearchAndTradeRevision",
+      "testStudioFinancialReviewIsMandatory",
+      "testSAssistantTradeReviewDoesNotChangeManualDefault"
+    ],
+    "compact": [
+      "testCompactPhoneHeaderAndTasks52"
+    ],
+    "picker": [
+      "testDailyPhoto",
+      "testDailyDocument"
+    ],
+    "structured": [
+      "testAssistantOriginalOnly",
+      "testAssistantScopedBatch",
+      "testAssistantCompactDark",
+      "testAssistantCalendarDraft"
+    ],
+    "route-renewal": [
+      "testTaskEntryDuringPlanRenewal53"
+    ]
+  }
+}

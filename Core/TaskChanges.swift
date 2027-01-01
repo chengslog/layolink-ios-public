@@ -499,6 +499,30 @@ struct TaskSlots: RandomAccessCollection {
     }
 }
 
+// Group by the local civil day. Format the public section ID and heading
+// once, even when many completions share a date. Use the calendar's weekday
+// for that same instant (historical Shanghai offsets are not all +08:00).
+private struct LogbookDay: Hashable {
+    let year: Int
+    let month: Int
+    let day: Int
+
+    init(_ parts: DateComponents) {
+        year = parts.year!
+        month = parts.month!
+        day = parts.day!
+    }
+
+    var id: String { String(format: "log-%04d-%02d-%02d", year, month, day) }
+
+    func label(_ stamp: Int64, weekday: Int, today: DayBoundary) -> String {
+        if today.contains(stamp) { return "今天" }
+        let name = stamp >= today.next && stamp < today.tomorrowEnd
+            ? "明天" : "\(year) 年 \(month) 月 \(day) 日"
+        return name + "  " + DayBoundary.weekdayName(weekday)
+    }
+}
+
 struct TaskBucket: Identifiable {
     let id: String
     let title: String
@@ -617,22 +641,20 @@ extension Workspace {
         case .list(.upcoming):
             groups = PlanPeriod.groups(entries, day: day)
         case .list(.logbook):
-            var positions: [String: Int] = [:]
+            let calendar = DayBoundary.calendar
+            var positions: [LogbookDay?: Int] = [:]
             for item in entries {
                 let raw = item.completedDate ?? item.updated
-                let key = raw.map { "log-" + DayBoundary.iso(DayBoundary.date($0)) } ?? "log-unknown"
+                let parts = raw.map { calendar.dateComponents([.year, .month, .day, .weekday], from: DayBoundary.date($0)) }
+                let key = parts.map(LogbookDay.init)
                 if let index = positions[key] {
                     groups[index].rows.append(item)
-                } else {
-                    let label: String
-                    if let raw {
-                        let date = DayBoundary(DayBoundary.date(raw))
-                        let dayName = raw < day.tomorrowEnd && raw >= day.next
-                            ? "明天" : DayBoundary.display(raw, full: true)
-                        label = day.contains(raw) ? "今天" : dayName + "  " + date.weekday
-                    } else { label = "更早" }
+                } else if let key, let raw, let weekday = parts?.weekday {
                     positions[key] = groups.count
-                    bucket(key, label, [item])
+                    bucket(key.id, key.label(raw, weekday: weekday, today: day), [item])
+                } else {
+                    positions[key] = groups.count
+                    bucket("log-unknown", "更早", [item])
                 }
             }
         case .directory(.projects, let id):

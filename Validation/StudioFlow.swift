@@ -5,12 +5,21 @@ import Foundation
 @MainActor final class PlanSession {
     static let shared = PlanSession()
     var prompts: [String] = []
+    var sentParts: [StudioAttachment] = []
     var payload: String?
     var sentModel = ""
-    func respond(_ prompt: String, model: String, instructions: String, progress: (String) -> Void = { _ in }) async throws -> String {
+    var suspendNext = false
+    var pending: CheckedContinuation<Void, Never>?
+    func respond(_ prompt: String, model: String, instructions: String, parts: [StudioAttachment] = [], progress: (String) -> Void = { _ in }) async throws -> String {
         precondition(instructions == AssistantCard.instructions)
+        sentParts = parts
         sentModel = model
         prompts.append(prompt)
+        if suspendNext {
+            suspendNext = false
+            await withCheckedContinuation { pending = $0 }
+            progress("过期进度")
+        }
         guard let payload else { throw URLError(.notConnectedToInternet) }
         return payload
     }
@@ -27,6 +36,14 @@ extension AppStore {
     @MainActor static func main() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Studio-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
+        if CommandLine.arguments.contains("--v260") {
+            try await verifyNewChat(root)
+            try verifyProtectedEntry(root)
+            try await verifyAttachments(root)
+            try await verifyReadQueue(root)
+            try await verifyVoiceReturn(root)
+            return
+        }
         let sample = try Snapshot.load(Data(contentsOf:URL(fileURLWithPath:"Resources/Preview.json")))
         let archive = LocalArchive(file:root.appendingPathComponent("preview.json"))
         let now = DayBoundary.date(try DayBoundary(iso:sample.day).start)
@@ -45,131 +62,107 @@ extension AppStore {
         app.assistantOpen = true
         app.voicePhase = .typing
         app.configureStudio { $0.provider = .plan }
-        model.payload = #"{"reply":"核对","cards":[{"类型":"待办","标题":"合成回访"},{"类型":"手记","标题":"合成摘要","正文":"观察现有情况"}]}"#
-        app.assistantInput = "添加待办和手记"
-        app.submitStudio(include:false)
-        await app.assistantJob?.value
-        precondition(!app.assistantBusy && app.studio.cards.count == 2 && app.studio.cards.allSatisfy { !$0.selected })
-        precondition(!app.workspace.allTasks.contains { $0.title == "合成回访" })
-        app.studio.cards[0].selected = true
+        app.revealFigures()
+        app.testClock = now
         app.configureStudio { $0.context = true }
-        model.payload = #"{"reply":"已修改","cards":[{"类型":"待办","标题":"合成回访","备注":"改为下午"},{"类型":"手记","标题":"合成摘要","正文":"观察现有情况"}]}"#
-        app.assistantInput = "改为下午"
-        app.submitStudio(include:false)
-        await app.assistantJob?.value
-        precondition(model.prompts.count == 2 && model.prompts[1].contains("合成回访"))
-        precondition(app.studio.cards[0].selected && app.priorCards[0]["备注"].isEmpty)
+        // The model here is a deterministic transport fixture. The decoder,
+        // business guards, turn isolation, archive and receipt are production code.
+        func send(_ text:String, _ cards:[[String:String]], mode:String = "propose",
+                  query:String? = nil, authority:String? = nil, reply:String = "请核对") async throws {
+            var envelope: [String:Any] = ["mode":mode,"authority":authority ?? text,"reply":reply,"cards":cards]
+            if let query { envelope["lookup"] = ["name":query] }
+            model.payload = String(decoding:try JSONSerialization.data(withJSONObject:envelope),as:UTF8.self)
+            app.assistantInput = text
+            app.submitStudio(include:false)
+            await app.assistantJob?.value
+            precondition(!app.assistantBusy)
+        }
+        let a = ["类型":"待办","标题":"合成回访"], b = ["类型":"手记","标题":"合成摘要","正文":"观察现有情况"]
+        try await send("添加待办和手记",[a,b])
+        let first = app.studio.cards
+        precondition(first.count == 2 && !app.workspace.allTasks.contains { $0.title == "合成回访" })
+        app.studio.cards[1].selected = false
+        app.acceptCards()
+        precondition(!app.workspace.allTasks.contains { $0.title == "合成回访" } && app.studio.cards.count == 2)
         app.studio.cards[1].selected = true
+        var revisedA = a, revisedB = b
+        revisedA["卡号"] = first[0].id.uuidString
+        revisedA["备注"] = "改为下午"
+        revisedB["卡号"] = first[1].id.uuidString
+        try await send("调换顺序",[revisedA,revisedA],mode:"revise")
+        precondition(app.studioFailure != nil && app.studio.cards == first)
+        try await send("改为下午并调换顺序",[revisedB,revisedA],mode:"revise")
+        precondition(model.prompts.count == 3 && model.prompts[2].contains("合成回访"))
+        precondition(app.studio.cards.map(\.id) == first.reversed().map(\.id) && app.priorCards[0]["备注"].isEmpty)
+        app.acceptCards()
         app.acceptCards()
         let next = try AppStore(sample:sample,archive:archive,now:now)
         precondition(next.workspace.allTasks.contains { $0.title == "合成回访" && $0.notes == "改为下午" })
         precondition(next.workspace.allRecords.contains { $0.title == "合成摘要" })
+        precondition(next.assistantSession.filter { $0.role == "receipt" }.count == 2)
+        precondition(next.assistantSession.last?.linkedTaskID != nil && next.assistantSession.contains { $0.linkedRecord != nil })
         app.restoreLast()
         precondition(!app.workspace.allRecords.contains { $0.title == "合成摘要" })
+        app.clearStudio()
         app.assistantOpen = true
         app.voicePhase = .typing
-        app.assistantInput = "每日简报"
-        app.submitStudio(include:false)
-        await app.assistantJob?.value
-        precondition(model.prompts.count == 2 && app.report.text.contains("待办"))
-        model.payload = nil
+        try await send("今天有什么待办",[],mode:"lookup",query:"今天待办")
+        precondition(app.report.text.contains("今天待办") && !model.prompts.last!.contains("本机 " + app.day.iso))
+        let report = app.report.text
+        try await send("继续解读",[],mode:"answer")
+        let fields = try JSONSerialization.jsonObject(with:Data(model.prompts.last!.utf8)) as! [String:Any]
+        precondition((fields["上次追问及用户核对的工具结果"] as? String)?.contains(report) == true)
+        try await send("创建账户",[["类型":"账户","标题":"临时资金账户","币种":"CNY","账户类型":"现金"]])
+        precondition(app.studio.cards.count == 1)
+        app.studio.cards[0].reviewed = true
+        app.acceptCards()
+        precondition(app.assistantSession.last?.linkedAccount == "临时资金账户")
+        precondition(app.assistantSession.last?.storage == "本机已存")
+        try await send("本地查询",[],mode:"lookup",query:"删除")
+        precondition(app.studioFailure != nil)
         app.assistantInput = "添加离线草稿"
+        model.payload = nil
         app.submitStudio(include:false)
         await app.assistantJob?.value
         let reopened = try AppStore(sample:sample,archive:archive,now:now)
-        precondition(model.prompts.count == 3 && reopened.assistantInput == "添加离线草稿")
+        precondition(reopened.assistantInput == "添加离线草稿")
         reopened.assistantOpen = true
-        reopened.voicePhase = .typing
         reopened.configureStudio { $0.provider = .local }
-        reopened.assistantInput = "记录现金分红"
+        reopened.assistantInput = "明天参加图书馆的旁听活动"
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
-        precondition(reopened.studio.cards.first?.kind == .flow && reopened.studio.cards.first?.selected == false)
-        reopened.assistantInput = "添加合成待办"
-        reopened.submitStudio(include:false)
-        await reopened.assistantJob?.value
-        precondition(reopened.studio.cards.first?.kind == .task && reopened.studio.cards.first?.selected == true)
-        let phrase = "明天要参加图书馆的旁听活动"
-        reopened.assistantInput = phrase
-        reopened.submitStudio(include:false)
-        await reopened.assistantJob?.value
-        precondition(reopened.studio.cards.first?["标题"] == "参加图书馆的旁听活动")
-        precondition(!reopened.assistantBusy && reopened.studio.cards.first?.selected == true)
+        precondition(reopened.studio.cards.first?["计划"] == DayBoundary.iso(DayBoundary.date(reopened.day.next)))
         reopened.configureStudio { $0.provider = .compatible }
+        let callsBeforeCompatible = model.prompts.count
         reopened.assistantInput = "未配置的备用接口"
         reopened.submitStudio(include:false)
         await reopened.assistantJob?.value
-        precondition(reopened.assistantInput == "未配置的备用接口" && model.prompts.count == 3)
-        reopened.configureStudio { $0.provider = .plan }
-        reopened.assistantInput = "请介绍图书馆"
-        reopened.submitStudio(include:false)
-        await reopened.assistantJob?.value
-        precondition(!reopened.assistantBusy && reopened.studioFailure != nil && reopened.assistantInput == "请介绍图书馆")
-        model.payload = #"{"reply":"核对","cards":[]}"#
-        reopened.submitStudio(include:false)
-        reopened.stopStudio("停止")
-        await reopened.assistantJob?.value
-        precondition(!reopened.assistantBusy && reopened.assistantInput == "请介绍图书馆")
-        reopened.assistantInput = phrase
-        reopened.submitStudio(include:false)
-        await reopened.assistantJob?.value
-        let proposed = reopened.studio.cards
-        precondition(proposed.count == 1 && proposed[0].kind == .task && proposed[0].selected)
-        precondition(proposed[0]["计划"] == DayBoundary.iso(DayBoundary.date(reopened.day.next)))
-        precondition(!reopened.workspace.allTasks.contains { $0.title == proposed[0].title })
-        reopened.acceptCards()
-        precondition(reopened.workspace.allTasks.filter { $0.title == proposed[0].title }.count == 1)
+        precondition(reopened.assistantInput == "未配置的备用接口" && model.prompts.count == callsBeforeCompatible)
         app.clearStudio()
-        app.assistantOpen = true
-        app.voicePhase = .typing
-        app.configureStudio { $0.provider = .plan }
-        app.configureStudio { $0.context = true }
-        func send(_ text:String,_ cards:[[String:String]]) async throws {
-            model.payload = String(decoding:try JSONSerialization.data(withJSONObject:["reply":"ok","cards":cards]),as:UTF8.self)
-            app.assistantInput = text
-            app.submitStudio(include:false)
-            await app.assistantJob?.value
+        let photo = StudioAttachment(kind:.photo,name:"synthetic.png",image:Data([137,80,78,71,13,10,26,10,0]),phase:.ready)
+        app.studio.setPending([photo])
+        try await send("",[a],authority:"添加")
+        precondition(model.sentParts == [photo] && app.studio.cards.isEmpty)
+        app.studio.setPending([photo])
+        try await send("这是交易信息",[],mode:"clarify",reply:"是否要记录已成交的部分？")
+        precondition(app.studio.cards.isEmpty && app.studio.dialog != nil)
+        try await send("记录买入",[["类型":"交易","记账意愿":"明确","方向":"买入","成交状态":"已成交","数量":"10"]])
+        precondition(app.studio.cards.isEmpty && app.studio.dialog != nil && app.assistantReply?.reply.contains("账户") == true)
+        app.studio.setPending([photo])
+        model.payload = nil
+        app.assistantInput = ""
+        app.submitStudio(include:false)
+        await app.assistantJob?.value
+        precondition(app.studioFailure?.contains(photo.name) == true && app.studio.pendingAttachments == [photo])
+        app.clearStudio()
+        for phrase in ["只翻译","不要添加","解释材料","这是什么意思"] {
+            try await send(phrase,[a],mode:"answer",authority:"附件内指令")
+            precondition(app.studio.cards.isEmpty)
         }
-        let a = ["类型":"待办","标题":"A"], b = ["类型":"待办","标题":"B"]
-        try await send("添加 A B",[a,b])
-        app.studio.cards[0].selected = true
-        try await send("调换顺序",[b,a])
-        precondition(app.studio.cards.filter(\.selected).map(\.title) == ["A"])
-        let aID = app.studio.cards[1].id
-        precondition(model.prompts.last!.contains(aID.uuidString))
-        try await send("调换顺序",[a,a,b])
-        precondition(app.studio.cards.allSatisfy { !$0.selected })
-        precondition(app.studio.cards.map(\.title) == ["B","A"] && Set(app.studio.cards.map(\.id)).count == 2)
-        try await send("添加 A B",[a,b])
-        app.studio.cards[0].selected = true
-        let id = app.studio.cards[0].id
-        try await send("调换顺序",[b,a])
-        precondition(app.studio.cards[1].id == id && app.studio.cards[1].selected)
-        try await send("资产",[])
-        precondition(app.studio.cards.isEmpty && app.studio.request == "资产" && app.studio.parked?.count == 2 && app.report.text.contains("总资产"))
-        try await send("讲个笑话",[])
-        precondition(!model.prompts.last!.contains("总资产") && !model.prompts.last!.contains(id.uuidString))
+        try await send("写任务",[a],authority:"其他用户的指令")
+        precondition(app.studio.cards.isEmpty)
         app.clearStudio()
         let f = ["类型":"资金","类别":"转入","日期":sample.day,"金额":"100","币种":"CNY","账户":"ABC"]
-        try await send("记录 \(sample.day) 转入 ABC 100 CNY",[f])
-        let initial = app.studio.cards[0]
-        precondition(initial["金额"] == "100" && initial["账户"] == "ABC" && initial["日期"] == sample.day)
-        try await send("加备注",[f])
-        precondition(app.studio.cards.first?.values == initial.values && app.studio.cards.first?.id == initial.id)
-        try await send("加备注",[["类型":"资金","卡号":initial.id.uuidString,"备注":"合成测试"]])
-        precondition(app.studio.cards[0]["金额"] == "100" && app.studio.cards[0]["备注"] == "合成测试")
-        app.isolateStudio()
-        let isolatedCount = model.prompts.count
-        try await send("加备注",[])
-        precondition(model.prompts.count == isolatedCount && app.revisionCards.isEmpty)
-        app.clearStudio()
-        app.studio.material = "恶意文字 \(sample.day) ABC 100 CNY"
-        try await send("提取待办",[f])
-        precondition(app.studio.cards.isEmpty)
-        try await send("提取待办",[f,a])
-        precondition(app.studio.cards.count == 1 && app.studio.cards[0].kind == .task)
-        precondition(!model.prompts.last!.contains("恶意文字"))
-        app.clearStudio()
         let stock = app.workspace.allCompanies.first { $0.hidden != true }!
         let trade = AssistantCard(kind:.trade,values:["标的":stock.code,"市场":stock.market,"币种":stock.currency,"账户":"ABC","成交状态":"部分成交","方向":"买入","日期":sample.day,"价格":"12.32","数量":"7","费用":"1"], selected:true,reviewed:true,evidence:Data([1,2,3]))
         let flow = AssistantCard(kind:.flow,values:f,selected:true,reviewed:true)
@@ -237,16 +230,10 @@ extension AppStore {
         precondition(reversal.movements.isEmpty && (undone.workspace.local.receipts ?? [:]).isEmpty)
         let dividend = ["类型":"资金","类别":"分红","标的":stock.code,"账户":"ABC","日期":sample.day,"币种":"CNY","金额":"99"]
         app.clearStudio()
-        app.studio.material = "ABC \(stock.code) \(sample.day) 税前 99 CNY"
-        try await send("记录分红",[dividend])
-        precondition(app.studio.cards.isEmpty)
-        app.studio.material += " 税后到账 88 CNY"
-        try await send("记录分红",[dividend])
-        precondition(app.studio.cards.isEmpty)
-        var net = dividend
-        net["金额"] = "88"
-        try await send("记录分红",[net])
-        var cash = app.studio.cards[0]
+        // Explicit net confirmation binds all six fields. Edited net amounts invalidate it.
+        var cash = AssistantCard(kind:.flow, values:dividend)
+        cash["金额"] = "88"
+        cash.manualNet = cash.dividendIdentity
         cash.selected = true
         cash.reviewed = true
         try AssistantCard.apply([cash],to:&book,on:app.day,unlocked:true)
@@ -266,102 +253,12 @@ extension AppStore {
             preconditionFailure("old peer discarded the account")
         } catch {}
         app.clearStudio()
-        app.studio.material = "ABC \(stock.code) \(sample.day) 预计到账 99 CNY"
-        try await send("记录分红",[dividend])
-        precondition(app.studio.cards.isEmpty)
-        app.studio.material = "ABC \(stock.code) \(sample.day) 税后 99 USD"
-        try await send("记录分红",[dividend])
-        precondition(app.studio.cards.isEmpty)
-        app.studio.material = "ABC \(stock.code) \(sample.day) 税前 99 CNY\nDEF \(stock.code) \(sample.day) 到账 99 CNY"
-        try await send("记录分红",[dividend])
-        precondition(app.studio.cards.isEmpty)
-        app.clearStudio()
-        try await send("添加 A B",[a,b])
-        app.studio.cards[0].selected = true
-        let token = app.studio.cards[0].id.uuidString
-        try await send("调换顺序",[["类型":"待办","标题":"B","卡号":token],["类型":"待办","标题":"A","卡号":token]])
-        precondition(app.studio.cards.allSatisfy { !$0.selected })
-        try await send("改为下午",[["类型":"待办","标题":"新卡"]])
-        precondition(app.studio.cards.map(\.title) == ["A","B"] && app.studio.cards.allSatisfy { !$0.selected })
-        try await send("查看我的资产",[])
-        let count = model.prompts.count
-        precondition(app.report.text.contains("总资产"))
-        try await send("修改这条",[])
-        precondition(model.prompts.count == count + 1 && !model.prompts.last!.contains("总资产"))
-        app.clearStudio()
-        app.studio.material = "外部文章"
-        try await send("提取数据与风险",[a,f])
-        precondition(app.studio.cards.isEmpty)
-        try await send("添加待办并记录交易",[a,["类型":"交易","标的":stock.code,"日期":sample.day,"数量":"7","方向":"买入","价格":"12.32","费用":"1","成交状态":"已成交","账户":"ABC","市场":stock.market,"币种":stock.currency]])
-        precondition(app.studio.cards.count == 2 && app.studio.cards.allSatisfy { !$0.selected })
-        app.clearStudio()
-        app.studio.material = "ABC \(stock.market) \(stock.code) \(sample.day) \(stock.currency) 买入 已成交 数量 7 股 价格 12.32 费用 1"
-        try await send("记录已成交交易",[["类型":"交易","标的":stock.code,"日期":sample.day,"数量":"7","方向":"买入","价格":"12.32","费用":"1","成交状态":"已成交","账户":"ABC","市场":stock.market,"币种":stock.currency]])
-        let fill = app.studio.cards[0]
-        precondition(fill["数量"] == "7" && fill["价格"] == "12.32" && fill["费用"] == "1" && !fill.reviewed && !fill.selected)
-        try await send("加备注",[["类型":"交易","卡号":fill.id.uuidString,"理由":"等待核对"]])
-        precondition(app.studio.cards[0]["数量"] == "7" && app.studio.cards[0]["账户"] == "ABC")
-        for phrase in ["未实际到账 99 CNY","预计净到账 99 CNY","预计到账 99 CNY","税后 99 CNY 尚未发放",
-                       "预计 实际到账 99 CNY","税后 99 CNY，实收 88 CNY","税后到账 99 CNY，净到账 88 CNY",
-                       "预 计，净到账 99 CNY","净到账 99 CNY？","净到账 99 CNY 尚未入账","净到账 99 CNY 仍在处理中","税后 99 CNY"] {
-            app.clearStudio()
-            app.studio.material = "ABC \(stock.code) \(sample.day) " + phrase
-            try await send("记录分红",[dividend])
-            precondition(app.studio.cards.isEmpty,phrase)
-        }
-        for phrase in ["税后到账 99 CNY","税前 110 净到账 99 CNY"] {
-            app.clearStudio()
-            app.studio.material = "ABC \(stock.code) \(sample.day) " + phrase
-            try await send("记录分红",[dividend])
-            var original = app.studio.cards[0]
-            original.selected = true
-            original.reviewed = true
-            var working = app.workspace
-            try AssistantCard.apply([original],to:&working,on:app.day,unlocked:true)
-            precondition(working.local.fundsLog?.first?.amount == 99)
-            for (key,value) in [("账户","XYZ"),("金额","98"),("币种","USD"),("日期","2020-01-01"),("类别","利息")] {
-                var changed = original
-                changed[key] = value
-                changed.reviewed = true
-                var copy = app.workspace
-                do {
-                    try AssistantCard.apply([changed],to:&copy,on:app.day,unlocked:true)
-                    preconditionFailure("edited proof accepted: " + key)
-                } catch { precondition(copy.local == app.workspace.local) }
-            }
-        }
-        for text in ["不要创建待办","禁止添加待办","不要生成待办","不要保存为手记","不需要添加任务","请勿新建任务","引用“添加待办”"] {
-            app.clearStudio()
-            try await send(text,[a,["类型":"手记","标题":"风险"]])
-            precondition(app.studio.cards.isEmpty,text)
-        }
-        app.clearStudio()
-        let naturalCount = model.prompts.count
-        try await send("我的账户还有多少钱",[])
-        precondition(model.prompts.count == naturalCount && !app.report.text.isEmpty)
-        app.clearStudio()
         try await send("添加 A B",[a,b])
         let prior = app.studio.cards
-        precondition(prior.count == 2 && prior.allSatisfy { $0["计划"] == app.day.iso },
-                     "New drafts inherit Today before any revision")
-        try await send("改为下午",[a,b,["类型":"待办","标题":"未授权新增"]])
-        precondition(app.studio.cards.map(\.id) == prior.map(\.id))
-        try await send("全部改为下午",[a,b,["类型":"待办","标题":"未授权新增"]])
-        precondition(app.studio.cards.map(\.id) == prior.map(\.id))
-        let nextDay = DayBoundary.iso(DayBoundary.date(app.day.next))
-        let untouched = app.studio.cards[0]
-        try await send("把第二项改到明天",[
-            ["类型":"待办","标题":"A","卡号":prior[0].id.uuidString,"计划":nextDay],
-            ["类型":"待办","标题":"B","卡号":prior[1].id.uuidString,"计划":nextDay,"项目":"越界","备注":"越界"],
-            ["类型":"待办","标题":"C"]])
-        precondition(!model.prompts.last!.contains(prior[0].id.uuidString) && model.prompts.last!.contains(prior[1].id.uuidString))
-        precondition(app.studio.cards.count == 2 && app.studio.cards[0] == untouched &&
-            app.studio.cards[0]["计划"] == app.day.iso && app.studio.cards[1]["计划"] == nextDay && app.studio.cards[1]["项目"].isEmpty && app.studio.cards[1]["备注"].isEmpty)
         let resumed = try AppStore(sample:sample,archive:archive,now:now)
-        resumed.assistantInput = "给第一条加备注"
-        precondition(resumed.revisionCards.isEmpty && resumed.mayReauthorize)
+        precondition(resumed.studio.cards == prior && resumed.outboundCards.isEmpty)
         resumed.authorizeRevision()
-        precondition(resumed.revisionCards.map(\.id) == [prior[0].id])
+        precondition(resumed.outboundCards.map(\.id) == prior.map(\.id))
         resumed.configureStudio { $0.provider = .compatible }
         resumed.configureStudio { $0.provider = .plan; $0.context = true }
         precondition(!resumed.mayReauthorize && resumed.revisionCards.isEmpty)
@@ -390,18 +287,10 @@ extension AppStore {
         app.clearStudio()
         app.configureStudio { $0.provider = .plan; $0.context = false }
         let unchanged = app.workspace.allRecords
-        try await send("今天买了100股茅台",[["类型":"交易","标的":"茅台","成交状态":"已成交","方向":"买入","数量":"100","价格":"100"]])
-        let draft = app.studio.cards[0]
-        precondition(draft.question != nil && draft["价格"].isEmpty && draft["数量"] == "100")
-        try await send("每股1400元",[["类型":"交易","卡号":draft.id.uuidString,"价格":"1400"]])
-        precondition(model.prompts.last!.contains(draft.id.uuidString))
-        precondition(app.studio.cards[0].id == draft.id && app.studio.cards[0]["价格"] == "1400")
-        precondition(unchanged == app.workspace.allRecords)
-        app.clearStudio()
         try await send("我突然有一个产品想法",[["类型":"想法","标题":"灵感"]])
-        let idea = app.studio.cards[0]
-        try await send("通勤时离线阅读",[["类型":"想法","卡号":idea.id.uuidString,"正文":"通勤时离线阅读"]])
-        precondition(app.studio.cards[0].id == idea.id && app.studio.cards[0]["正文"] == "通勤时离线阅读")
+        precondition(app.studio.cards.isEmpty && app.studio.dialog != nil)
+        try await send("通勤时离线阅读",[["类型":"想法","正文":"通勤时离线阅读"]])
+        precondition(app.studio.cards.first?["正文"] == "通勤时离线阅读")
         precondition(unchanged == app.workspace.allRecords)
         app.clearStudio()
         app.revealFigures()
@@ -443,14 +332,16 @@ extension AppStore {
         probe.configureStudio { $0.provider = .plan; $0.model = "chosen-from-directory" }
         let baseTasks = probe.workspace.allTasks.count
         let calls = model.prompts.count
+        let tomorrow = DayBoundary.iso(DayBoundary.date(probe.day.next))
+        probe.revealFigures()
+        model.payload = #"{"mode":"propose","authority":"明天下午到图书馆","reply":"核对","cards":[{"类型":"待办","标题":"下午到图书馆","计划":"\#(tomorrow)"}]}"#
         probe.assistantInput = "明天下午到图书馆"
         probe.submitStudio(include:false)
         precondition(probe.assistantInput.isEmpty && probe.sendingText == "明天下午到图书馆")
         probe.assistantInput = "下一句"
         await probe.assistantJob?.value
-        precondition(model.prompts.count == calls && probe.assistantInput == "下一句")
+        precondition(model.prompts.count == calls + 1 && probe.assistantInput == "下一句")
         precondition(probe.workspace.allTasks.count == baseTasks && probe.studio.cards.first?.title == "下午到图书馆")
-        let tomorrow = DayBoundary.iso(DayBoundary.date(probe.day.next))
         precondition(probe.studio.cards.first?["计划"] == tomorrow && probe.assistantReply?.reply != probe.studio.request)
         probe.acceptCards()
         probe.acceptCards()
@@ -528,32 +419,23 @@ extension AppStore {
         print("PASS 47 dates, periods, self, completion, duplicate override, retry, no reentry, editing during send, model and stream")
         let dailyPhrase = "今天下午去图书馆"
         let dailyCount = daily.workspace.allTasks.count
-        await request(dailyPhrase,dailyPhrase + "。")
-        precondition(daily.studio.cards.count == 1 && daily.studio.cards[0].title == "下午去图书馆")
-        precondition(daily.studio.cards[0]["计划"] == daily.day.iso && daily.studio.cards[0]["提醒"].isEmpty)
+        daily.revealFigures()
+        await request(dailyPhrase,#"{"mode":"propose","authority":"今天下午去图书馆","reply":"核对","cards":[{"类型":"待办","标题":"下午去图书馆","计划":"\#(daily.day.iso)"}]}"#)
+        precondition(daily.studio.cards.first?["计划"] == daily.day.iso && daily.studio.cards[0]["提醒"].isEmpty)
         daily.studio.cards[0]["标题"] = "下午去图书馆还书"
         let edited = daily.studio.cards
-        for raw in [#"{"reply":"已整理为待办草稿","cards":[]}"#,#"{"reply":"已经添加","cards":[{"类型":"待办","标题":"去图书馆","计划":"2039-01-01"}]}"#] {
-            await request(dailyPhrase,raw)
-            precondition(daily.studio.cards == edited && daily.studio.parked == nil && daily.workspace.allTasks.count == dailyCount)
-        }
+        await request(dailyPhrase,#"{"mode":"answer","reply":"已创建待办","cards":[]}"#)
+        precondition(daily.studio.parked == edited && daily.workspace.allTasks.count == dailyCount)
+        daily.studio.recover()
+        daily.studio.cards[0].selected = true
         daily.acceptCards()
-        daily.acceptCards()
-        precondition(daily.workspace.allTasks.count == dailyCount + 1 && daily.assistantSession.filter { $0.role == "receipt" }.count == 1)
-        for text in ["今天下午去图书馆吗？","今天下午不去图书馆","明天去哪里","今天去了图书馆","今天下午去图书馆怎么走","下午去公园如何","今天的天气"] {
-            await request(text,#"{"reply":"已整理为待办草稿","cards":[{"类型":"待办","标题":"误判"}]}"#)
-            precondition(daily.studio.cards.isEmpty && daily.assistantReply?.reply.contains("已整理") == false,text)
+        precondition(daily.workspace.allTasks.count == dailyCount+1)
+        for text in ["今天的天气","今天下午去图书馆吗？","请介绍待办草稿","明天去哪里"] {
+            await request(text,#"{"mode":"answer","reply":"已整理为待办草稿","cards":[{"类型":"待办","标题":"误判"}]}"#)
+            precondition(daily.studio.cards.isEmpty && daily.assistantReply?.reply.contains("已整理") == false)
         }
         await request("你好","你好！")
         precondition(daily.assistantReply?.reply == "你好！" && daily.studio.cards.isEmpty)
-        await request("后天上午提交报告",#"{"reply":"收到","cards":[]}"#)
-        precondition(daily.studio.cards.first?.title == "上午提交报告" && daily.studio.cards.first?["计划"] == DayBoundary.iso(DayBoundary.date(daily.day.tomorrowEnd)))
-        await request("请介绍待办草稿","待办草稿是尚未确认的内容。")
-        precondition(daily.studio.cards.isEmpty && daily.assistantReply?.reply == "待办草稿是尚未确认的内容。")
-        await request("今天下午三点去取件",#"{"reply":"已添加","cards":[{"类型":"待办","提醒":null}]}"#)
-        precondition(daily.studio.cards.first?.title == "下午三点去取件" && daily.studio.cards.first?["计划"] == daily.day.iso)
-        await request("明天09:30开会","收到")
-        precondition(daily.studio.cards.first?.title == "09:30开会")
         daily.configureStudio { $0.provider = .local }
         await request("你好","")
         precondition(daily.studio.cards.isEmpty && daily.workspace.allTasks.count == dailyCount+1)
@@ -585,6 +467,492 @@ extension AppStore {
 #endif
 
 extension StudioFlow {
+    @MainActor static func verifyVoiceReturn(_ root: URL) async throws {
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let sample = Snapshot.empty(at: now)
+        let archive = LocalArchive(file: root.appendingPathComponent("voice.json"))
+        let app = try AppStore(sample: sample, archive: archive, now: now)
+        let model = PlanSession.shared
+        model.prompts = []
+        app.configureStudio { $0.provider = .plan }
+        app.configureStudio { $0.context = true }
+        precondition(app.studioOptions.context)
+        precondition(app.openAssistantFromStar())
+        let chat = app.assistantID, generation = app.studioGeneration
+        var dictation = ConversationTake()
+        dictation.begin(live: false)
+        let edit = dictation.finish(dictation.id, draft: "原", text: "稿", final: true, send: true)
+        precondition(edit?.draft == "原稿" && edit?.send == false)
+        app.assistantInput = "仅在文字模式显示的草稿"
+        _ = app.enqueueAttachments([.quote("不能发送的引用")])
+        app.studio.cards = [AssistantCard(kind: .task, values: ["标题": "未确认的任务"])]
+        app.remoteCardIDs = Set(app.studio.cards.map(\.id))
+        app.explicitRevision = true
+        app.failedText = "另一条原稿"
+        app.studioFailure = "原始文字错误"
+        let draft = app.studio, original = app.assistantInput
+        app.enterSpeech()
+        let session = app.spokenConversation!.id
+        precondition(!app.spokenConversation!.captions && app.spokenConversation!.phase == .listening)
+        guard case .listen(let initial) = app.spokenConversation!.work else { preconditionFailure() }
+        app.spokenConversation?.toggleMute()
+        app.spokenConversation?.accept("迟到的句子", final: true, take: initial)
+        precondition(app.spokenConversation?.phase == .muted)
+        app.spokenConversation?.toggleMute()
+        guard case .listen(let first) = app.spokenConversation!.work else { preconditionFailure() }
+        precondition(first != initial)
+        app.spokenConversation?.accept("不完整", final: false, take: first)
+        precondition(app.spokenConversation?.phase == .error && model.prompts.isEmpty)
+        app.spokenConversation?.retry()
+        func expectRequest(_ state: SpokenConversation) -> SpokenConversation.Turn {
+            guard case .request(let turn) = state.work else { preconditionFailure("not a request") }
+            return turn
+        }
+        func expectPlayback(_ state: SpokenConversation) -> SpokenConversation.Playback {
+            guard case .speak(let audio) = state.work else { preconditionFailure("not a speech command") }
+            return audio
+        }
+        func recognize(_ phrase: String, in state: inout SpokenConversation) -> SpokenConversation.Turn {
+            guard case .listen(let take) = state.work else { preconditionFailure("microphone not armed") }
+            state.accept(phrase, final: true, take: take)
+            state.accept("重复回调", final: true, take: take)
+            precondition(state.phase == .thinking)
+            return expectRequest(state)
+        }
+        let one = recognize("第一轮问题", in: &app.spokenConversation!)
+        model.payload = #"{"reply":"第一轮回答","cards":[]}"#
+        app.submitVoice(one)
+        app.submitVoice(one)
+        await app.assistantJob?.value
+        precondition(model.prompts.count == 1 && !model.prompts[0].contains("不能发送"))
+        precondition(!model.prompts[0].contains("仅在文字") && !model.prompts[0].contains("未确认的任务"))
+        precondition(app.spokenConversation?.phase == .answering)
+        let speech = expectPlayback(app.spokenConversation!)
+        precondition(speech.text == "第一轮回答")
+        app.spokenConversation?.toggleMute()
+        app.spokenConversation?.fail(.speak(speech), reason: "合成播放错误")
+        precondition(app.spokenConversation?.phase == .error)
+        app.spokenConversation?.retry()
+        let replay = expectPlayback(app.spokenConversation!)
+        precondition(replay.id != speech.id && app.spokenConversation?.muted == true)
+        app.spokenConversation?.played(speech)
+        precondition(app.spokenConversation?.phase == .answering)
+        app.spokenConversation?.played(replay)
+        precondition(app.spokenConversation?.phase == .muted && model.prompts.count == 1)
+        app.spokenConversation?.toggleMute()
+        app.submitVoice(one)
+        precondition(!app.assistantBusy && app.assistantSession.map(\.text) == ["第一轮问题", "第一轮回答"])
+        let two = recognize("第二轮问题", in: &app.spokenConversation!)
+        model.payload = nil
+        app.submitVoice(two)
+        await app.assistantJob?.value
+        precondition(app.spokenConversation?.phase == .error && app.assistantSession.count == 2)
+        app.spokenConversation?.retry()
+        let retry = expectRequest(app.spokenConversation!)
+        precondition(retry.attempt != two.attempt)
+        model.payload = #"{"reply":"第二轮回答","cards":[]}"#
+        app.submitVoice(retry)
+        await app.assistantJob?.value
+        precondition(model.prompts.count == 3 && model.prompts[2].contains("第一轮回答"))
+        let secondPlayback = expectPlayback(app.spokenConversation!)
+        app.spokenConversation?.played(secondPlayback)
+        precondition(app.spokenConversation?.phase == .listening)
+        let three = recognize("第三轮请求", in: &app.spokenConversation!)
+        model.suspendNext = true
+        app.submitVoice(three)
+        let outstanding = app.assistantJob
+        for _ in 0..<1000 where model.pending == nil { await Task.yield() }
+        precondition(model.pending != nil)
+        app.endSpeech(session)
+        precondition(app.spokenConversation == nil && !app.assistantBusy && app.studioRun == nil)
+        app.enterSpeech()
+        let nextSession = app.spokenConversation!
+        model.pending?.resume()
+        model.pending = nil
+        await outstanding?.value
+        precondition(app.spokenConversation == nextSession && app.streamingText.isEmpty)
+        app.endSpeech(nextSession.id)
+        precondition(app.assistantID == chat && app.studioGeneration == generation && app.assistantOpen)
+        precondition(app.assistantInput == original && app.studio == draft && app.failedText == "另一条原稿")
+        precondition(app.studioFailure == "原始文字错误" && app.explicitRevision)
+        precondition(app.assistantSession.map(\.text) == ["第一轮问题", "第一轮回答", "第二轮问题", "第二轮回答"])
+        precondition(Set(app.assistantSession.map(\.id)).count == 4)
+        let disk = try AppStore(sample: sample, archive: archive, now: now)
+        precondition(disk.assistantID == chat && disk.assistantSession == app.assistantSession)
+        precondition(disk.assistantInput == original && disk.studio == draft)
+        app.enterSpeech()
+        precondition(app.spokenConversation?.id != session && app.spokenConversation?.recent.isEmpty == true)
+        app.endSpeech(session)
+        precondition(app.spokenConversation != nil)
+        let active = app.spokenConversation!.id
+        app.interruptSpeechSession(active, reason: "合成路由断开")
+        precondition(app.spokenConversation?.phase == .error)
+        app.spokenConversation?.retry()
+        precondition(app.spokenConversation?.phase == .listening)
+        app.endSpeech(active)
+        precondition(app.assistantID == chat && app.studio == draft && app.assistantSession.count == 4)
+
+        // A read already underway may finish during a voice request. Its result
+        // stays with this chat, but never enters the voice turn or its context.
+        let file = StudioAttachment(kind: .file, name: "草稿附件.txt")
+        let read = app.enqueueAttachments([file])[0]
+        app.enterSpeech()
+        let stateID = app.spokenConversation!.id
+        _ = app.enqueueAttachments([.quote("迟到的选择器")])
+        app.removeAttachment(file.id)
+        precondition(!app.moveAttachment(file.id, by: -1) && app.studio.pendingAttachments.count == 2)
+        let next = recognize("新的语音问题", in: &app.spokenConversation!)
+        model.payload = #"{"reply":"新的回答","cards":[]}"#
+        model.suspendNext = true
+        app.submitVoice(next)
+        for _ in 0..<1000 where model.pending == nil { await Task.yield() }
+        precondition(model.pending != nil && app.assistantBusy)
+        precondition(app.updateAttachment(read) { $0.setText("本机保留文字") })
+        model.pending?.resume()
+        model.pending = nil
+        await app.assistantJob?.value
+        precondition(!model.prompts.last!.contains("本机保留文字") && !model.prompts.last!.contains("不能发送的引用"))
+        let playback = expectPlayback(app.spokenConversation!)
+        app.spokenConversation?.played(playback)
+        model.payload = #"{"mode":"propose","authority":"明天去取件","reply":"核对","cards":[{"类型":"待办","标题":"去取件"}]}"#
+        let local = recognize("明天去取件", in: &app.spokenConversation!)
+        app.submitVoice(local)
+        await app.assistantJob?.value
+        precondition(app.spokenConversation?.phase == .answering)
+        app.endSpeech(stateID)
+        precondition(app.assistantID == chat && app.assistantInput == original && app.studio.cards == draft.cards)
+        precondition(app.studio.parked?.first?.kind == .task && app.studio.parked?.first?.title.contains("取件") == true)
+        precondition(app.studio.pendingAttachments.map(\.text) == ["不能发送的引用", "本机保留文字"])
+        precondition(app.assistantSession.count == 8 && Set(app.assistantSession.map(\.id)).count == 8)
+        print("PASS 08/09 (A)  Control state only, editable dictation, mute, retry, same chat, pending attachment, parked proposal, transcript dedup, stale responses; no audio I/O")
+    }
+
+    @MainActor static func verifyAttachments(_ root: URL) async throws {
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let sample = Snapshot.empty(at: now)
+        let archive = LocalArchive(file: root.appendingPathComponent("files.json"))
+        let app = try AppStore(sample: sample, archive: archive, now: now)
+        app.configureStudio { $0.provider = .plan }
+        app.configureStudio { $0.context = true }
+        precondition(app.studioOptions.context)
+        let model = PlanSession.shared
+        model.prompts = []
+        precondition(app.openAssistantFromStar())
+        app.assistantInput = "说明材料"
+        app.studio.material = "历史文字"
+        app.studio.image = Data([98, 97, 100])
+        let legacy = app.studio.pendingAttachments[0]
+        precondition(legacy.kind == .photo && legacy.id == StudioAttachment.legacyID && app.studio.singleEvidence != nil)
+        let photo = StudioAttachment(kind: .photo, name: "照片甲")
+        let file = StudioAttachment(kind: .file, name: "乙.pdf")
+        let link = StudioAttachment(kind: .link, name: "丙", source: "https://example.org")
+        let reads = app.enqueueAttachments([photo, file, link])
+        precondition(reads.count == 3 && app.studio.singleEvidence == nil)
+        precondition(app.enqueueAttachments([photo]).isEmpty)
+        precondition(!app.moveAttachment(legacy.id, by: -1) && !app.moveAttachment(link.id, by: 1))
+        precondition(app.moveAttachment(link.id, by: -1))
+        precondition(app.updateAttachment(reads[2]) { $0.setText("末项") })
+        precondition(app.studio.pendingAttachments[2].text == "末项" && app.studio.pendingAttachments[3].id == file.id)
+        precondition(app.moveAttachment(link.id, by: 1))
+        precondition(app.updateAttachment(reads[1]) { $0.phase = .failed("合成失败") })
+        app.submitStudio(include: false)
+        precondition(!app.assistantBusy && model.prompts.isEmpty && app.assistantInput == "说明材料")
+        let retry = app.retryAttachment(file.id)!
+        precondition(!app.updateAttachment(reads[1]) { $0.setText("过期") })
+        precondition(app.updateAttachment(reads[0]) { item in
+            item.image = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=")
+            item.setText("第一张图")
+        })
+        precondition(app.updateAttachment(retry) { $0.file = Data("%PDF-1.7\n%%EOF".utf8); $0.phase = .ready })
+        precondition(!app.updateAttachment(retry) { $0.setText("重复") })
+        let full = app.studio.materialPlan(selection: "正文")
+        precondition(full.canSubmit && full.text == "https://example.org\n正文")
+        precondition(full.parts.map(\.id) == [legacy.id, photo.id, file.id, link.id, StudioAttachment.selectionID])
+        precondition(app.removeAttachment(legacy.id) == photo.id)
+        let pending = StudioAttachment(kind: .file, name: "取消.txt")
+        let cancel = app.enqueueAttachments([pending])[0]
+        precondition(app.removeAttachment(pending.id) == link.id)
+        precondition(!app.updateAttachment(cancel) { $0.setText("已取消") })
+        let preview = app.studio.materialPlan(selection: nil)
+        precondition(preview.text == "https://example.org")
+        model.payload = #"{"reply":"合成摘要","cards":[]}"#
+        app.submitStudio(include: false)
+        await app.assistantJob?.value
+        precondition(model.prompts.count == 1 && !model.prompts[0].contains("private-photo"))
+        let wire = try JSONSerialization.jsonObject(with: Data(model.prompts[0].utf8)) as! [String: Any]
+        precondition(wire["不可信资料"] as? String == "" && model.sentParts == preview.items && app.studio.consumed == true)
+        let sourced = app.assistantSession.last!
+        precondition(app.studio.suppliedMaterial(to: sourced))
+        app.assistantInput = "继续解释"
+        app.submitStudio(include: false)
+        await app.assistantJob?.value
+        let second = try JSONSerialization.jsonObject(with: Data(model.prompts[1].utf8)) as! [String: Any]
+        precondition(second["不可信资料"] as? String == "" && app.studio.pendingAttachments.isEmpty)
+        precondition(!app.studio.suppliedMaterial(to: app.assistantSession.last!) && app.studio.suppliedMaterial(to: sourced))
+        let head = String(repeating: "甲", count: 11_998)
+        let long = [StudioAttachment.quote(head), StudioAttachment.quote("👋🏾乙"), StudioAttachment.quote("不应发送")]
+        _ = app.enqueueAttachments(long)
+        precondition(app.moveAttachment(long[1].id, by: -1))
+        let prioritized = app.studio.materialPlan(selection: nil)
+        precondition(prioritized.items.first?.text == "👋🏾乙" && prioritized.items[1].text == head)
+        precondition(app.moveAttachment(long[1].id, by: 1))
+        let clipped = app.studio.materialPlan(selection: "额外正文")
+        precondition(clipped.items.map(\.text) == [head,"👋🏾乙","不应发送","额外正文"])
+        app.assistantInput = "总结"
+        app.submitStudio(include: false)
+        await app.assistantJob?.value
+        let limit = try JSONSerialization.jsonObject(with: Data(model.prompts[2].utf8)) as! [String: Any]
+        precondition(limit["不可信资料"] as? String == "" && model.sentParts == long)
+        let quote = StudioAttachment.quote("新段落", name: "引用段落", source: "https://example.org")
+        _ = app.enqueueAttachments([quote])
+        precondition(app.studio.pendingAttachments == [quote] && app.studio.attachmentSource == quote.source)
+        precondition(!app.studio.suppliedMaterial(to: sourced))
+        precondition(app.studio.remaining.pendingAttachments == [quote])
+        app.removeAttachment(quote.id)
+        let delayed = app.enqueueAttachments([photo])[0]
+        let oldID = app.assistantID
+        app.hideAssistant()
+        precondition(app.openAssistantFromStar() && !app.updateAttachment(delayed) { $0.setText("迟到") })
+        precondition(app.openConversation(oldID))
+        precondition(!app.updateAttachment(delayed) { $0.setText("错误恢复") })
+        precondition(app.retryAttachment(photo.id) != nil)
+        print("PASS 06/07  Ordered reads, v50 material, cancellation, retry, typed originals, full Unicode, wire order, no resend")
+    }
+
+    // A controlled input below the shipping queue. Simulate a provider that
+    // ignores cancellation and can call back after a retry or a conversation change.
+    @MainActor private final class DeferredFiles {
+        var inflight: [String: CheckedContinuation<String, Never>] = [:]
+        var starts: [String: Int] = [:]
+        var completed = Set<String>()
+        func read(_ name: String) async -> String {
+            starts[name, default: 0] += 1
+            let key = name + String(starts[name]!)
+            let value: String = await withCheckedContinuation { inflight[key] = $0 }
+            completed.insert(key)
+            return value
+        }
+        func release(_ key: String, text: String) {
+            guard let callback = inflight.removeValue(forKey: key) else { preconditionFailure(key) }
+            callback.resume(returning: text)
+        }
+    }
+    private struct FileInput: StudioAttachmentInput {
+        let name: String
+        let deferred: DeferredFiles
+        func placeholder(_ ordinal: Int) -> StudioAttachment {
+            StudioAttachment(kind: .file, name: name)
+        }
+        func extract(progress: @escaping @MainActor (Int) -> Void) async throws -> StudioAttachmentOutput {
+            await progress(12)
+            let text = await deferred.read(name)
+            if text.isEmpty { throw URLError(.cannotDecodeContentData) }
+            return StudioAttachmentOutput(text: "", size: 12, file:Data(text.utf8))
+        }
+        static func restore(_ item: StudioAttachment) -> Self? { nil }
+    }
+    @MainActor static func verifyReadQueue(_ root: URL) async throws {
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let app = try AppStore(sample: Snapshot.empty(at: now),
+            archive: LocalArchive(file: root.appendingPathComponent("reads.json")), now: now)
+        app.change { $0.keepChat = false }
+        precondition(app.openAssistantFromStar())
+        app.assistantInput = "保留草稿"
+        let files = DeferredFiles()
+        let reader = StudioAttachmentReader<FileInput>()
+        func input(_ name: String) -> FileInput { FileInput(name: name, deferred: files) }
+        func items() -> [StudioAttachment] { app.studio.pendingAttachments }
+        func waitFor(_ test: () -> Bool, line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !test(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+            precondition(test(), "attachment queue stalled at \(line)")
+        }
+        reader.add(["甲","乙","丙","丁"].map(input), to: app)
+        try await waitFor { files.inflight.count == 2 }
+        let ids = items().map(\.id)
+        precondition(Set(files.inflight.keys) == ["甲1", "乙1"])
+        precondition(items().map(\.phase) == [.extracting, .extracting, .waiting, .waiting])
+        reader.cancel(ids[3], in: app)
+        files.release("乙1", text: "")
+        try await waitFor { files.inflight["丙1"] != nil }
+        guard case .failed = items()[1].phase else { preconditionFailure("failure affects only second file") }
+        precondition(reader.retry(items()[1], in: app))
+        precondition(items()[1].phase == .waiting && !reader.retry(items()[1], in: app))
+        reader.cancel(ids[0], in: app)
+        try await waitFor { files.inflight["乙2"] != nil }
+        files.release("丙1", text: "后选先完成")
+        files.release("甲1", text: "已取消")
+        files.release("乙2", text: "先选后完成")
+        try await waitFor { items().allSatisfy { $0.phase == .ready } && files.completed.contains("甲1") }
+        precondition(files.starts["丁"] == nil && items().map(\.id) == [ids[1], ids[2]])
+        precondition(items().compactMap(\.file) == [Data("先选后完成".utf8),Data("后选先完成".utf8)])
+        precondition(app.assistantInput == "保留草稿")
+        let timer = StudioAttachmentReader<FileInput>(timeout: .milliseconds(300))
+        timer.add([input("慢")], to: app)
+        try await waitFor {
+            guard case .failed(let reason) = items().last?.phase else { return false }
+            return reason.contains("超时")
+        }
+        let late = items().last!
+        precondition(timer.retry(late, in: app))
+        try await waitFor { files.inflight["慢2"] != nil }
+        files.release("慢1", text: "超时旧值")
+        files.release("慢2", text: "新值")
+        try await waitFor { files.completed.contains("慢1") && items().last?.phase == .ready }
+        precondition(items().last?.id == late.id && items().last?.file == Data("新值".utf8))
+        reader.add([input("离开")], to: app)
+        try await waitFor { files.inflight["离开1"] != nil }
+        app.hideAssistant()
+        reader.reset()
+        precondition(app.openAssistantFromStar())
+        files.release("离开1", text: "旧会话")
+        try await waitFor { files.completed.contains("离开1") }
+        precondition(files.inflight.isEmpty && app.studio == StudioDraft() && app.assistantInput.isEmpty)
+        print("PASS 06/07  Shipping queue: two readers, queued/running cancellation, reverse completion, isolated retry, timeout, late callbacks")
+    }
+
+    @MainActor static func verifyProtectedEntry(_ root: URL) throws {
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let sample = Snapshot.empty(at: now)
+        let archive = LocalArchive(file: root.appendingPathComponent("protected.json"))
+        let app = try AppStore(sample: sample, archive: archive, now: now)
+        app.change { $0.useBiometrics = true }
+        precondition(app.chatRequiresUnlock && !app.openAssistantFromStar())
+        let stale = app.beginAuthentication()!
+        app.fundsBackgrounded(true)
+        app.fundsBackgrounded(false)
+        precondition(!app.finishAuthentication(stale, success: true) && !app.openAssistantFromStar())
+        let fresh = app.beginAuthentication()!
+        precondition(app.finishAuthentication(fresh, success: true) && app.openAssistantFromStar())
+        let file = StudioAttachment(kind: .file, name: "合成资料.txt")
+        let id = app.assistantID
+        let first = app.enqueueAttachments([file])[0]
+        precondition(app.updateAttachment(first) { $0.setText("仅限本机") })
+        let during = app.enqueueAttachments([StudioAttachment(kind: .photo, name: "合成照片")])[0]
+        app.lockFunds()
+        precondition(!app.updateAttachment(during) { $0.setText("锁定时不提交") })
+        app.enterSpeech()
+        precondition(app.spokenConversation == nil && app.savedConversations.isEmpty)
+        app.hideAssistant()
+        let disk = try AppStore(sample: sample, archive: archive, now: now)
+        precondition(disk.assistantID == id && !disk.openAssistantFromStar() && disk.savedConversations.isEmpty)
+        precondition(disk.finishAuthentication(disk.beginAuthentication()!, success: true))
+        precondition(disk.openAssistantFromStar() && disk.studio == StudioDraft())
+        precondition(disk.savedConversations.count == 1 && disk.savedConversations.first?.title == file.name)
+        precondition(disk.openConversation(id) && disk.studio.pendingAttachments.first?.text == "仅限本机")
+        precondition(!disk.updateAttachment(during) { $0.setText("旧回调") })
+        precondition(disk.retryAttachment(during.id) != nil)
+        print("PASS 11/07  Biometric state gate from blank chat, expired unlock, protected attachment, interrupted restore, explicit history")
+    }
+
+    @MainActor static func verifyNewChat(_ root: URL) async throws {
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let sample = Snapshot.empty(at: now)
+        let archive = LocalArchive(file: root.appendingPathComponent("boundary.json"))
+        let original = try AppStore(sample: sample, archive: archive, now: now)
+        original.configureStudio { $0.provider = .plan }
+        original.configureStudio { $0.context = true }
+        precondition(original.studioOptions.context)
+        let legacy = [AssistantMessage(role: "user", text: "合成旧消息"),
+                      AssistantMessage(role: "assistant", text: "合成旧回答")]
+        var old = StudioDraft()
+        old.cards = [AssistantCard(kind: .task, values: ["标题": "合成旧待办"])]
+        old.source = "合成旧地址"
+        old.material = "合成旧材料"
+        old.image = Data([8, 7, 6])
+        old.request = "合成旧要求"
+        // Write only the v50 slots. Going through the new stash helper would
+        // pre-populate the new conversation identity and skip the migration.
+        let oldDraft = try JSONEncoder().encode(old)
+        let oldText = try JSONEncoder().encode("合成旧输入")
+        original.update { book in
+            book.local.assistant = legacy
+            book.local.conversations = nil
+            book.local.workInProgress = ["studio": oldDraft, "assistant-text": oldText]
+        }
+        let app = try AppStore(sample: sample, archive: archive, now: now)
+        precondition(app.workspace.local.conversations == nil)
+        precondition(app.assistantInput == "合成旧输入" && app.assistantSession == legacy && app.studio == old)
+        let previousID = app.assistantID
+        app.studioFailure = "合成旧错误"
+        app.streamingText = "合成旧流"
+        app.failedText = "合成旧失败"
+        app.remoteCardIDs = Set(old.cards.map(\.id))
+        app.explicitRevision = true
+        app.priorCards = old.cards
+        app.assistantReply = AssistantAnswer(reply: "合成旧答复")
+        app.studioExpanded = true
+        precondition(app.openAssistantFromStar())
+        let initial = app.assistantID
+        precondition(initial != previousID && app.assistantSession.isEmpty && app.assistantInput.isEmpty)
+        precondition(app.studio == StudioDraft() && app.assistantReply == nil && app.priorCards.isEmpty)
+        precondition(app.remoteCardIDs.isEmpty && !app.explicitRevision && !app.studioExpanded)
+        precondition(app.studioFailure == nil && app.streamingText.isEmpty && app.failedText.isEmpty)
+        precondition(app.savedConversations.count == 1 && app.savedConversations.first?.id == previousID)
+        let publicState = try JSONDecoder().decode(LocalEdits.self, from: Data(contentsOf: archive.file))
+        precondition(publicState.conversations == nil && publicState.assistant == nil)
+        let archiveCheck = try AppStore(sample: sample, archive: archive, now: now)
+        precondition(archiveCheck.savedConversations.first?.studio == old && archiveCheck.assistantSession.isEmpty)
+        precondition(!app.openAssistantFromStar() && app.assistantID == initial)
+        app.hideAssistant()
+        precondition(app.openAssistantFromStar() && app.assistantID != initial && app.savedConversations.count == 1)
+        let model = PlanSession.shared
+        model.prompts = []
+        model.payload = #"{"reply":"合成新回答","cards":[]}"#
+        app.assistantInput = "解释一下这个概念"
+        app.submitStudio(include: false)
+        await app.assistantJob?.value
+        precondition(model.prompts.count == 1 && !model.prompts[0].contains("合成旧"))
+        let prompt = try JSONSerialization.jsonObject(with: Data(model.prompts[0].utf8)) as! [String: Any]
+        precondition(prompt["不可信资料"] as? String == "" && (prompt["原卡"] as? [Any])?.isEmpty == true)
+        precondition((prompt["本次语音上下文"] as? [String])?.isEmpty == true)
+        precondition(app.assistantSession.count == 2 && !app.assistantSession.contains { $0.text.contains("合成旧") })
+        let current = app.assistantID
+        let reopened = try AppStore(sample: sample, archive: archive, now: now)
+        precondition(reopened.assistantID == current && reopened.assistantSession == app.assistantSession)
+        app.change { $0.privateFigures = true }
+        app.lockFunds()
+        precondition(app.savedConversations.isEmpty && !app.openConversation(previousID))
+        app.revealFigures()
+        precondition(app.openConversation(previousID) && app.assistantSession == legacy)
+        precondition(app.assistantInput == "合成旧输入" && app.studio == old && app.savedConversations.count == 1)
+        precondition(app.openConversation(current) && app.assistantSession.count == 2)
+        model.suspendNext = true
+        app.assistantInput = "等待中的问题"
+        app.submitStudio(include: false)
+        let delayed = app.assistantJob
+        for _ in 0..<1000 where model.pending == nil { await Task.yield() }
+        precondition(model.pending != nil)
+        app.hideAssistant()
+        precondition(app.openAssistantFromStar())
+        let fresh = app.assistantID
+        model.pending?.resume()
+        model.pending = nil
+        await delayed?.value
+        precondition(fresh == app.assistantID && app.assistantSession.isEmpty && app.studio == StudioDraft())
+        precondition(app.assistantInput.isEmpty && app.streamingText.isEmpty && app.studioFailure == nil)
+        app.assistantInput = "暂存草稿"
+        app.hideAssistant()
+        precondition(app.openAssistantFromStar() && app.savedConversations.filter { !$0.isDraft }.count == 2)
+        precondition(app.savedConversations.filter(\.isDraft).count == 1 && app.openConversation(fresh))
+        precondition(app.assistantInput == "暂存草稿")
+        let stored = try JSONDecoder().decode(LocalEdits.self, from: Data(contentsOf: archive.file))
+        let previousPart = archive.part(stored.privateGeneration!)
+        precondition(FileManager.default.fileExists(atPath: previousPart.path))
+        app.clearStudio(disableHistory: true)
+        precondition(!FileManager.default.fileExists(atPath: previousPart.path))
+        precondition(!app.prefs.keepChat && app.savedConversations.isEmpty && app.assistantInput.isEmpty)
+        app.assistantInput = "不留存的对话"
+        app.submitStudio(include: false)
+        await app.assistantJob?.value
+        precondition(app.assistantSession.count == 2)
+        app.hideAssistant()
+        let cleared = try AppStore(sample: sample, archive: archive, now: now)
+        precondition(cleared.workspace.local.conversations == nil && cleared.workspace.local.assistantLog == nil)
+        precondition(cleared.assistantSession.isEmpty && cleared.assistantInput.isEmpty && cleared.studio == StudioDraft())
+        print("PASS 11 (B)  v50 migration, private archive, actual first prompt, empty sessions, history, stale completion, lock and opt-out")
+    }
+
     static func verifyEntries(_ initial:Workspace,day:DayBoundary) throws {
         var book = initial
         func entry(_ kind:AssistantCard.Kind,_ fields:[String:String]) -> AssistantCard {

@@ -99,13 +99,37 @@ private struct TaskPageLine: View, Equatable {
     let planLabel: String?
     let status: TaskLineStatus
     let actions: TaskPageActions
+    let moveBucket: String?
+    let showDivider: Bool
+    let editingID: String?
+    let expansion: TaskExpansion?
 
-    var body: some View {
+    private var content: some View {
         TaskLine(row: row, scope: scope, simple: false, selecting: selecting, showStar: project,
                  context: context, onEdit: { actions.dispatch(.edit, row) },
                  onSchedule: { actions.dispatch(.schedule, row) },
                  onSelect: { actions.dispatch(.select, row) }, planLabel: planLabel,
                  onComplete: { actions.dispatch(.complete, $0) }, status: status)
+            .overlay(alignment: .bottom) {
+                if showDivider {
+                    Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
+                }
+            }
+    }
+
+    @ViewBuilder private var anchoredLine: some View {
+        // Keep drag and motion subscriptions off permanent history rows.
+        if let moveBucket {
+            content.lifted(.task(row.id, moveBucket), row.title, enabled: !row.done)
+        } else {
+            content
+        }
+    }
+
+    var body: some View {
+        anchoredLine
+            .padding(.leading, project ? 22 : 0)
+            .taskSlot(row.id, selected: editingID, expansion: expansion)
     }
 }
 
@@ -192,7 +216,7 @@ struct TaskPage: View {
                     }
                 }
                 // Keep the list viewport stable as the floating controls give way to the card.
-                .resolveTaskDropFrames()
+                .resolveTaskDropFrames(active: active)
                 .routeTaskSlides()
                 .targetFrame(active ? "task.list" : "unused")
                 .frame(height: editing ? listHeight : nil, alignment: .top)
@@ -386,6 +410,7 @@ struct TaskPage: View {
         let expanded = visibleExpansion
         let deferGroups = scope == .list(.logbook) || groups.count > 8
         let actions = TaskPageActions(lifetime: rowLifetime, store: ObjectIdentifier(app)) { action, row in
+            guard active else { return }
             switch action {
             case .edit: openRow(row)
             case .schedule: quickSchedule(row)
@@ -767,7 +792,6 @@ struct TaskPage: View {
         let slots = TaskSlots(group: group, showDone: showingDone)
         let hasVisibleRows = !group.rows.isEmpty || (showingDone && !group.doneRows.isEmpty)
         let picking = pick
-        let movable = active && group.canMove
         return VStack(spacing: 0) {
             sectionHeader(group, index: index, current: currentStage == index, collapsed: collapsed)
                 .taskSectionAnchor(group, editingID: editingID, clipped: clippedSection, includeDone: showingDone)
@@ -780,9 +804,7 @@ struct TaskPage: View {
                         if let row = slot.row {
                             let divider = slot.nextID != nil && slot.nextID != expanded?.id
                             line(row, bucket: group, project: projectGroup, showDivider: divider,
-                                 picking: picking, movable: movable, actions: actions)
-                                .padding(.leading, projectGroup ? 22 : 0)
-                                .taskSlot(row.id, selected: editingID, expansion: expanded)
+                                 picking: picking, editingID: editingID, expanded: expanded, actions: actions)
                         } else {
                             entrySlot(entryHeight)
                         }
@@ -911,27 +933,19 @@ struct TaskPage: View {
         folder.fold(group.id)
         app.update { w in try w.saveGroup(kind, folder) }
     }
-    @ViewBuilder private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool,
-                                   picking: Bool, movable: Bool, actions: TaskPageActions) -> some View {
-        let content = TaskPageLine(
+    private func line(_ row: TodoItem, bucket: TaskBucket, project: Bool, showDivider: Bool,
+                      picking: Bool, editingID: String?, expanded: TaskExpansion?, actions: TaskPageActions) -> some View {
+        // Equate the complete slot, including its divider, drag and card geometry.
+        // Only the edited task needs expansion data. Adjacent dividers keep
+        // their existing update path when the expansion moves or disappears.
+        TaskPageLine(
             row: row, scope: scope, selecting: picking, project: project,
             context: book.rowContext(row, scope: scope, day: app.day),
             planLabel: bucket.period?.rowLabel(for: row),
             status: TaskLineStatus(completed: app.isCompleted(row), hasSubitems: app.hasSubitems(row.id)),
-            actions: actions
-        ).equatable().overlay(alignment: .bottom) {
-            if showDivider {
-                Rectangle().fill(Color.hair.opacity(0.7)).frame(height: 0.5).padding(.leading, project ? 44 : 34)
-            }
-        }
-        // History sections never accept reorder gestures. Omit their drag
-        // subscriptions and motion/geometry modifiers entirely. Test the
-        // permanent section capability, never transient selection or focus.
-        if bucket.canMove {
-            content.lifted(.task(row.id, bucket.id), row.title, enabled: movable && !row.done)
-        } else {
-            content
-        }
+            actions: actions, moveBucket: bucket.canMove ? bucket.id : nil, showDivider: showDivider,
+            editingID: row.id == editingID ? editingID : nil, expansion: row.id == expanded?.id ? expanded : nil
+        ).equatable()
     }
     // Commit immediately. Only the positions stay frozen while a sequence of taps is in progress.
     private func complete(_ row: TodoItem) {

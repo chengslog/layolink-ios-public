@@ -65,6 +65,12 @@ struct StartView: View {
                     }
                     .environment(\.cxSmallerText, app.prefs.smallerText == true)
                     .task { await refresh(app) }
+                    .onChange(of: PlanSession.Scope(app), initial: true) { _, _ in
+                        PlanSession.shared.activate(app, foreground: phase == .active && !app.chatRequiresUnlock)
+                    }
+                    .onChange(of: phase == .active && !app.chatRequiresUnlock) { _, active in
+                        PlanSession.shared.activate(app, foreground: active)
+                    }
                     .onChange(of: QuickIntentRoute.available(app) && app.studio.cards.isEmpty && !app.isLocked) { _, available in
                         if available && phase == .active { QuickIntentRoute.handlePending() }
                     }
@@ -219,7 +225,7 @@ struct RootView: View {
                             }
                             ActionDock(voice: voice, dock: dock, viewportHeight: g.size.height - dock.bottom, viewportWidth: g.size.width)
                                 .padding(.horizontal, DockLayout.horizontalInset(for: g.size.width))
-                        }.padding(.bottom, dock.bottom)
+                        }.padding(.bottom, app.assistantOpen && dock.bottom > 18 ? dock.bottom - 6 : dock.bottom)
                             .background {
                                 if app.assistantOpen {
                                     Horizon(tab: app.tab, detail: true).ignoresSafeArea(.container).allowsHitTesting(false)

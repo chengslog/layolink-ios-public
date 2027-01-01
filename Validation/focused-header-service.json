@@ -1,0 +1,25 @@
+{
+  "id": "root-title-and-plan-renewal",
+  "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
+  "groups": {
+    "root-header": [
+      "testTodayRootHeaderMotion", "testTasksRootHeaderMotion", "testInvestmentRootHeaderMotion",
+      "testRootHeaderLargeTypeDarkAndNarrow", "testRootHeaderShortContentAndHealthyStatus",
+      "testCompactPhoneHeaderAndTasks52", "testHomeShortcutsClearFixedDock"
+    ],
+    "root-navigation": [
+      "testHomeSyncStatusAndReturnToEachTab", "testTodayHeadingAndTabTrack260",
+      "testStableNavigation49", "testTaskDirectoryRows", "testInvestmentMarketAndVisibility"
+    ],
+    "plan-renewal": [
+      "testPlanRenewalBeforeOpeningService", "testPlanRenewalOnForeground",
+      "testPlanRenewalWithDetailVisible", "testPlanRenewalNeedsAction",
+      "testAuthorizedService50", "testDailyServices", "testStudioUnsignedBuildExplainsMissingLogin",
+      "testLocalAuthorizationEntry"
+    ],
+    "assistant-reentry": [
+      "testChatAnchorAndDismissal", "testShortReplyAndMore260", "testStarStartsFresh260",
+      "testAssistantExplicitSelectionAndDraftRecovery", "testAssistantCalendarDraft"
+    ]
+  }
+}

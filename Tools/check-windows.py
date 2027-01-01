@@ -23,7 +23,11 @@ def main():
     subprocess.run([swift, "--version"], check=True)
     with tempfile.TemporaryDirectory(prefix="ChaoXi-") as tmp:
         binary = str(Path(tmp) / "CheckChaoXi.exe")
-        build = [swift, "-swift-version", "5", "-warnings-as-errors", "-whole-module-optimization", "-num-threads", "3", *sys.argv[1:], *core,
+        # The unoptimised domain harness keeps nested workspace and assistant
+        # snapshots on the main thread. Only this temporary Windows executable
+        # needs a larger stack. Keep an explicit caller override if supplied.
+        stack = [] if any(arg.lower().startswith(("/stack:", "-stack:")) for arg in sys.argv[1:]) else ["-Xlinker", "/STACK:4194304"]
+        build = [swift, "-swift-version", "5", "-warnings-as-errors", "-whole-module-optimization", "-num-threads", "3", *stack, *sys.argv[1:], *core,
                  str(ROOT / "Validation" / "main.swift"), "-o", binary]
         subprocess.run(build, cwd=ROOT, check=True)
         subprocess.run([binary, str(ROOT)], cwd=ROOT, check=True)

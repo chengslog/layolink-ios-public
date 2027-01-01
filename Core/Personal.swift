@@ -38,7 +38,10 @@ extension DayBoundary {
         return Self.display(millis, clock: true)
     }
     var weekday: String {
-        ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][Self.calendar.component(.weekday, from: Self.date(start)) - 1]
+        Self.weekdayName(Self.calendar.component(.weekday, from: Self.date(start)))
+    }
+    static func weekdayName(_ number: Int) -> String {
+        ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][number - 1]
     }
     func adding(_ delta: Int) -> Int64 { start + Int64(delta) * Self.dayLength }
 }
@@ -164,6 +167,12 @@ struct AssistantMessage: Codable, Equatable, Identifiable {
     var text: String
     var context: String?
     var linkedTaskID: String?
+    var linkedRecord: String?
+    var linkedStock: String?
+    var linkedGroup: String?
+    var linkedAccount: String?
+    var groupType: String?
+    var storage: String?
     var date = Date()
 }
 

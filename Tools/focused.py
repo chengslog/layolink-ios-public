@@ -13,6 +13,7 @@ import uuid
 
 from focused_xcode import ROOT, STAGES, COMPACT_MODELS, COMPACT_TEST, inputs, preflight, execute
 from task_timing import TEST as TIMING_TEST
+from route_profile import CONTROL, DEFERRED
 from release_versions import VERSION, BUILD
 
 PHASES = ("first", "repair", "final")
@@ -73,8 +74,8 @@ def validate(plan, current=True):
             (plan["phase"] == "repair" or checks == full), "invalid or incomplete selection")
     require(plan["release"] == [VERSION, BUILD], "release changed")
     compare = plan.get("compareRelease", False)
-    require(type(compare) is bool and (not compare or plan["phase"] == "repair" and TIMING_TEST in checks),
-            "Release comparison needs the timing test in a repair round")
+    require(type(compare) is bool and (not compare or plan["phase"] in ("repair", "final") and TIMING_TEST in checks),
+            "Release comparison needs the timing test in a repair round or final")
     if current:
         require(plan["inputs"] == inputs(), "candidate or tools changed, prepare a fresh plan")
         require(-300 <= time.time() - plan["created"] <= AGE, "expired or future plan")
@@ -93,7 +94,7 @@ def inspect(plan, result):
     environment = result["environment"]
     require(environment["configuration"] == "Release" and environment["scheme"] == "ChaoXi"
             and environment.get("optimization") == "-O" and environment.get("simulatorFixture") == "DEBUG"
-            and environment.get("predecessorConfiguration") == "Debug"
+            and environment.get("predecessorConfiguration") == "Release"
             and environment["xcode"].startswith("Xcode 26.") and environment["arch"]
             and all(environment[k].startswith("26.") for k in ("deviceSDK", "simulatorSDK")),
             "unexpected build environment")
@@ -112,6 +113,12 @@ def inspect(plan, result):
             expected.add("compile.device")
         if plan.get("compareRelease"):
             expected.update(["prepare.comparison", "compile.comparison", "tests.comparison"])
+        if CONTROL in outcomes:
+            expected.add("tests.controls")
+        if DEFERRED in outcomes:
+            expected.add("tests.deferred")
+            if plan.get("compareRelease"):
+                expected.add("tests.comparison.deferred")
         if "upgrade" in outcomes:
             expected.update(["prepare.upgrade", "compile.seed", "compile.upgrade", *("migration." + s for s in STAGES)])
         if any(t.startswith("test") for t in outcomes):
@@ -170,8 +177,8 @@ def prepare(phase, scope, after=None, touched=(), hypothesis="", compare_release
     if phase != "repair":
         include(full, phase)
     require(checks, "empty repair, use final or declare a directly affected group")
-    require(not compare_release or phase == "repair" and TIMING_TEST in checks,
-            "Release comparison needs the timing test in a repair round")
+    require(not compare_release or phase in ("repair", "final") and TIMING_TEST in checks,
+            "Release comparison needs the timing test in a repair round or final")
     plan = dict(phase=phase, scope=scope, release=[VERSION, BUILD], inputs=inputs(),
                 created=int(time.time()), nonce=uuid.uuid4().hex, checks=checks,
                 history=history, hypothesis=hypothesis, compareRelease=compare_release)

@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -946,6 +947,7 @@ private struct RootHeading: View {
     @State private var showPoll = false
     @State private var retained: HomeSyncStatus?
     let title: String
+    let inkInset: CGFloat
     let hint: String?
     let metrics: RootHeaderMetrics
 
@@ -963,7 +965,13 @@ private struct RootHeading: View {
         RootHeaderLabels(metrics: metrics, persistent: persistent) {
             Text(title).cx(metrics.titleSize, .bold, capped: true)
                 .tracking(-0.02 * metrics.titleSize).lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader).cxID("home.title")
+                .foregroundStyle(Color.ink)
+                // Keep the layout and accessibility column on the card edge.
+                // Only the ink moves, never the subtitle, status or hit targets.
+                .offset(x: -inkInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
+                .accessibilityAddTraits([.isStaticText, .isHeader]).cxID("home.title")
             let subtitle = Text(hint ?? homeDate(app)).cx(12, capped: true).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.inkSecondary)
             if visible {
@@ -1042,21 +1050,33 @@ struct HomeFeed<Content: View>: View {
     let title: String
     let hint: String?
     private let cards: Content
+    private let leadingEm: CGFloat
 
-    // Build the data-heavy cards in the parent, outside the scroll observation.
+    // Resolve the system font's actual fallback glyph once with the cards,
+    // outside the scroll observation. A text frame includes its side bearing.
     init(title: String, hint: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.hint = hint
+        let first = NSAttributedString(string: String(title.prefix(1)), attributes: [
+            .font: UIFont.systemFont(ofSize: 30, weight: .bold), .tracking: -0.6
+        ])
+        let line = CTLineCreateWithAttributedString(first)
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        leadingEm = ink.isEmpty ? 0 : ink.minX / 30
         cards = content()
     }
 
     var body: some View {
-        let metrics = RootHeaderMetrics(offset: offset, textScale: textScale * (large ? 1.10 : small ? 0.93 : 1))
+        let scale = textScale * (large ? 1.10 : small ? 0.93 : 1)
+        let metrics = RootHeaderMetrics(offset: offset, textScale: scale)
         scrolling(metrics)
             .coordinateSpace(name: feedSpace)
             .scrollIndicators(.hidden)
             .softScrollEdge(bottomSoft: true)
-            .overlay(alignment: .top) { RootHeading(title: title, hint: hint, metrics: metrics) }
+            .overlay(alignment: .top) {
+                RootHeading(title: title, inkInset: leadingEm * metrics.titleSize * min(scale, 1.35),
+                            hint: hint, metrics: metrics)
+            }
             .background { Horizon(tab: app.tab) }
             .toolbar(.hidden, for: .navigationBar)
     }

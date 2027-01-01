@@ -1,5 +1,24 @@
 import SwiftUI
 
+extension PlanSession.State {
+    var tone: StatusTone {
+        switch self {
+        case .authorized: return .success
+        case .expired, .consent, .login: return .warn
+        case .absent, .signedOut, .unavailable: return .neutral
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .authorized: return "ChatGPT"
+        case .consent: return "未授权"
+        case .signedOut: return "未登录"
+        default: return rawValue
+        }
+    }
+}
+
 enum StatusTone {
     case success, warn, danger, accent, neutral
 
@@ -640,11 +659,8 @@ struct PreferenceView: View {
         case .local: return ("本机整理", .neutral)
         case .compatible: return app.prefs.endpoint.isEmpty ? ("未配置", .neutral) : ("兼容接口", .neutral)
         case .plan:
-            let status = PlanSession.shared.status
-            if status.hasSuffix(" · 已授权") { return ("ChatGPT", .success) }
-            if status.hasSuffix(" · 需刷新") { return ("需刷新", .warn) }
-            if status.hasSuffix(" · 未授权套餐") { return ("未授权", .warn) }
-            return ("未登录", .neutral)
+            let state = PlanSession.shared.status.state
+            return (state.badge, state.tone)
         }
     }
 
