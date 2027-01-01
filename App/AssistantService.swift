@@ -2,53 +2,6 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-#if !STUDIO_SIMULATION
-import SwiftUI
-import PDFKit
-import ImageIO
-import Vision
-import UniformTypeIdentifiers
-
-enum AssistantImport {
-    static func extract(_ data: Data, type: UTType, countBeforeClipping: Bool = false,
-                        cancellation: Progress? = nil) throws -> (String,Data?) {
-        func extracted(_ text: String) -> String {
-            countBeforeClipping ? text : StudioDraft.clippedMaterial(text)
-        }
-        guard data.count <= 10_000_000 else { throw ChaoXiError.invalid("附件限 10 MB。") }
-        if type.conforms(to:.pdf), let pdf = PDFDocument(data:data), let text = pdf.string?.nonempty {
-            return (extracted(text),nil)
-        }
-        if type.conforms(to:.text), let text = String(data:data,encoding:.utf8)?.nonempty {
-            return (extracted(text),nil)
-        }
-        guard type.conforms(to: .image), let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = info[kCGImagePropertyPixelWidth] as? NSNumber,
-              let height = info[kCGImagePropertyPixelHeight] as? NSNumber,
-              width.doubleValue * height.doubleValue < 40_000_000 else {
-            throw ChaoXiError.invalid("请使用图片、可复制文本的 PDF 或 UTF-8 文档。")
-        }
-        // Captures often store orientation as EXIF rather than rotating pixels.
-        let raw = (info[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
-        let orientation = CGImagePropertyOrientation(rawValue: raw) ?? .up
-        let request = VNRecognizeTextRequest()
-        request.recognitionLanguages = ["zh-Hans","en-US"]
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        cancellation?.cancellationHandler = { request.cancel() }
-        defer { cancellation?.cancellationHandler = nil }
-        try Task.checkCancellation()
-        try VNImageRequestHandler(data: data, orientation: orientation, options: [:]).perform([request])
-        try Task.checkCancellation()
-        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator:"\n")
-        guard !text.isEmpty else { throw ChaoXiError.invalid("没有识别出文字。") }
-        return (extracted(text),data)
-    }
-}
-
-#endif
-
 extension AppStore {
     // Search never posts a card. A changed account, draft or lock invalidates the response.
     func verifyListing(_ snapshot: AssistantCard, lookup: (String) async throws -> [SecurityMatch]) async {
@@ -67,30 +20,33 @@ extension AppStore {
         else if studio.cards[index].candidates?.isEmpty == true { notice("名称与代码未匹配，请核对后重试。") }
         if prefs.keepChat { stash(studio,key:"studio") }
     }
-    private func generatePlan(_ prompt: String, model: String, retrying: Bool, run:UUID) async throws -> String {
+    private func generatePlan(_ prompt: String, model: String, retrying: Bool, parts:[StudioAttachment], run:UUID) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
         if testClock != nil && ProcessInfo.processInfo.arguments.contains("-CalendarFixture") {
-            if !retrying { try await Task.sleep(for:.seconds(15)) }
+            if prompt.contains("每日简报") {
+                return #"{"mode":"lookup","authority":"每日简报","lookup":{"name":"每日简报"},"reply":"简报","cards":[]}"#
+            }
             var stream = PlanProtocol.Stream()
-            let event = #"data: {"type":"response.output_text.done","text":"{\"reply\":\"请核对\",\"cards\":[{\"类型\":\"待办\",\"标题\":\"参加图书馆的旁听活动\"}]}"}"#
+            let event = #"data: {"type":"response.output_text.done","text":"{\"mode\":\"propose\",\"authority\":\"图书馆\",\"reply\":\"请核对\",\"cards\":[{\"类型\":\"待办\",\"标题\":\"参加图书馆的旁听活动\"}]}"}"#
             _ = try stream.consume(event)
             guard let output = try stream.consume(#"data: {"type":"response.completed"}"#) else { throw URLError(.cannotParseResponse) }
             return output
         }
         #endif
-        return try await PlanSession.shared.respond(prompt,model:model,instructions:AssistantCard.instructions) { [weak self] text in
+        return try await PlanSession.shared.respond(prompt,model:model,instructions:AssistantCard.instructions,parts:parts) { [weak self] text in
             guard let self, self.studioRun == run, !self.chatRequiresUnlock else { return }
             if AssistantCard.honestReply(text,hasCards:false) == text { self.streamingText = text }
         }
     }
     func submitStudio(include: Bool) {
-        guard spokenConversation == nil, !assistantBusy, let input = assistantInput.nonempty else { return }
+        let input = assistantInput
+        guard spokenConversation == nil, !assistantBusy, input.nonempty != nil || !studio.pendingAttachments.isEmpty else { return }
         if chatRequiresUnlock {
             guard let request = beginAuthentication() else { return }
             let generation = studioGeneration
             Task {
                 guard await authorizeFunds(request), assistantOpen, generation == studioGeneration,
-                      assistantInput.nonempty == input else { return }
+                      assistantInput == input else { return }
                 submitStudio(include:include)
             }
             return
@@ -123,12 +79,13 @@ extension AppStore {
         let origin = taskDraft?.item
         let filter = activeScope == nil ? nil : taskFilter
         let plan = before.materialPlan(selection: include ? scope.selection : nil)
-        guard plan.canSubmit else {
-            studioFailure = "请等待附件处理完成，或重试、移除失败的附件。"
-            return
-        }
-        let material = plan.text
-        let previous = voice == nil ? revisionCards : []
+        do { try plan.validate(options.provider) }
+        catch { studioFailure = error.localizedDescription; return }
+        let material = options.provider == .plan ? "" : plan.text
+        let previous = voice == nil ? outboundCards : []
+        let dialog = voice == nil ? outgoingDialog : nil
+        do { try dialog?.validate(workspace,day:day,locked:isLocked) }
+        catch { studioFailure = error.localizedDescription; return }
         let generation = studioGeneration
         let cards = previous.map { $0.values.merging(["类型":$0.kind.rawValue,"卡号":$0.id.uuidString]) { _,n in n } }
         let preferences = options.preferences.filter { !$0.key.hasSuffix("别名") && !$0.key.hasPrefix("指令 · ") }
@@ -180,24 +137,25 @@ extension AppStore {
             do {
                 var reply = "", next: [AssistantCard] = [], sources: [String] = []
                 var report = LocalReport()
+                var decision: StudioDecision?
                 var route = options.provider.rawValue
-                if material.isEmpty, previous.isEmpty, let task = AssistantCard.scheduledTask(input,day:self.day) {
+                if options.provider == .local, material.isEmpty, previous.isEmpty, let task = AssistantCard.scheduledTask(input,day:self.day) {
                     route = "本机日程"
                     next = [task]
                     reply = "待办草稿已准备好。"
-                } else if material.isEmpty, let preference = AssistantCard.preference(input) {
+                } else if options.provider == .local, material.isEmpty, let preference = AssistantCard.preference(input) {
                     route = "本机偏好"
                     next = [preference]
                     reply = preference.question ?? "请核对偏好，确认后仅在本机保存。"
-                } else if material.isEmpty, let local = try LocalReport.read(input,book:self.workspace,today:self.day,locked:self.isLocked) {
+                } else if options.provider == .local, material.isEmpty, let local = try LocalReport.read(input,book:self.workspace,today:self.day,locked:self.isLocked) {
                     report = local
                     route = "本机查询"
                     reply = local.text
                     next = local.suggestions
-                } else if material.isEmpty && AssistantCard.deniesWrite(input) && ["创建","新建","保存","生成","清空","删除","添加","修改","录入","记录"].contains(where:input.contains) {
+                } else if options.provider == .local && material.isEmpty && AssistantCard.deniesWrite(input) && ["创建","新建","保存","生成","清空","删除","添加","修改","录入","记录"].contains(where:input.contains) {
                     route = "本机保护"
                     reply = "未获得明确的变更指令，没有生成操作。"
-                } else if options.context && !before.cards.isEmpty && (AssistantCard.revising(input) || self.explicitRevision) && previous.isEmpty {
+                } else if options.provider != .plan && options.context && !before.cards.isEmpty && (AssistantCard.revising(input) || self.explicitRevision) && previous.isEmpty {
                     throw ChaoXiError.invalid("请说明要修改哪一项。")
                 } else if options.provider == .local {
                     guard material.isEmpty else { throw ChaoXiError.invalid("本机整理仅拆分文字。请先选择可分析材料的联网服务。") }
@@ -251,11 +209,11 @@ extension AppStore {
                         }
                     }
                 } else {
-                    guard !self.isLocked || (cards.isEmpty && !include && material.isEmpty) else {
+                    guard !self.isLocked || (cards.isEmpty && !include && plan.items.isEmpty) else {
                         throw ChaoXiError.invalid("请先解锁，再附带上下文。")
                     }
                     var snippets: [String] = []
-                    if options.provider == .compatible && settings.useSearch && previous.isEmpty && material.isEmpty {
+                    if options.provider == .compatible && settings.useSearch && previous.isEmpty && plan.items.isEmpty {
                         self.studioProgress = "正在检索…"
                         let results = try await Self.searchStudio(input,endpoint:settings.searchEndpoint)
                         snippets = results.map { $0.0 }
@@ -267,16 +225,18 @@ extension AppStore {
                     let requestDay = self.day
                     let data = try JSONSerialization.data(withJSONObject:[
                         "本次语音上下文":options.context ? Array(spoken.suffix(4)) : [],
-                        "本轮请求":try input.required("输入",limit:12000), "今天":self.day.iso,
+                        "本轮请求":input, "今天":self.day.iso,
                         "当前页面":include && !self.isLocked ? scope.title : (scope.section?.rawValue ?? "待办"),
                         "不可信资料":material, "原卡":cards,
+                        "上次追问及用户核对的工具结果":dialog?.preview ?? "",
+                        "附加资料件数":plan.items.count,
                         "显式偏好":preferences,"不可信搜索资料":snippets] as [String:Any])
                     let prompt = String(decoding:data,as:UTF8.self)
                     let raw: String
                     self.studioProgress = "等待" + route + "回复…"
                     switch options.provider {
                     case .plan:
-                        raw = try await self.generatePlan(prompt,model:options.model,retrying:retrying,run:run)
+                        raw = try await self.generatePlan(prompt,model:options.model,retrying:retrying,parts:plan.items,run:run)
                     case .compatible:
                         raw = try await self.compatible(prompt,preferences:settings,run:run)
                     case .local: return
@@ -284,6 +244,16 @@ extension AppStore {
                     try Task.checkCancellation()
                     guard self.studioRun == run, generation == self.studioGeneration else { return }
                     self.studioProgress = "正在核对草稿…"
+                    if options.provider == .plan {
+                        try dialog?.validate(self.workspace,day:self.day,locked:self.isLocked)
+                        let result = try StudioDecision.resolve(raw,input:input,previous:previous,prior:dialog,
+                            hasFiles:!plan.items.isEmpty,book:self.workspace,day:requestDay,locked:self.isLocked)
+                        decision = result
+                        reply = result.reply
+                        next = result.cards
+                        report = result.report
+                        if voice != nil && !report.text.isEmpty { reply = report.text }
+                    } else {
                     (reply,next) = try AssistantCard.proposals(raw,in:self.workspace,input:input,material:material,
                         source:before.consumed == true ? "" : before.attachmentSource,previous:previous,today:requestDay)
                     if previous.isEmpty && !self.isLocked {
@@ -304,6 +274,7 @@ extension AppStore {
                         }
                         if let question = next.compactMap(\.question).first { reply = question }
                     }
+                    }
                     if !snippets.isEmpty { next.removeAll { $0.changesExisting || $0.kind.financial } }
                     if plan.parts.count == 1, let image = before.singleEvidence {
                         for i in next.indices where next[i].kind == .trade { next[i].evidence = image }
@@ -313,9 +284,9 @@ extension AppStore {
                 guard self.studioRun == run, generation == self.studioGeneration, options == self.studioOptions,
                       profile == self.workspace.local.pairedID, self.studioMatches(before, voice: voice),
                       !self.chatRequiresUnlock else { return }
-                let remote = route != "本机日程" && report.text.isEmpty && options.provider != .local && route != "本机偏好"
-                let revision = remote && !previous.isEmpty
-                if revision {
+                let remote = decision != nil || route != "本机日程" && report.text.isEmpty && options.provider != .local && route != "本机偏好"
+                let revision = decision?.revision ?? (remote && !previous.isEmpty)
+                if revision && decision == nil {
                     let order = ["调换","调整顺序","重新排序","换序","重排","交换","调序"].contains(where:input.contains)
                     guard Set(next.map(\.id)).count == next.count else { throw ChaoXiError.invalid("无法确定要修改哪一项，请重新选择。") }
                     let updates = Dictionary(uniqueKeysWithValues:next.map { ($0.id,$0) })
@@ -332,7 +303,7 @@ extension AppStore {
                     }
                 }
                 if remote { reply = AssistantCard.honestReply(reply,hasCards:!next.isEmpty) }
-                let repeated = !revision && before.request == input && before.cards.count == 1 &&
+                let repeated = decision == nil && !revision && before.request == input && before.cards.count == 1 &&
                     before.cards[0].kind == .task && next.count == 1 && next[0].kind == .task &&
                     before.cards[0].original == input && next[0].original == input &&
                     before.audience == (remote ? options.audience : nil) && material.isEmpty
@@ -340,7 +311,7 @@ extension AppStore {
                     next = before.cards
                     reply = "保留了上次编辑的内容。"
                 } else if next.count == 1, !next[0].needsCheck, !revision { next[0].selected = true }
-                if !revision && !repeated {
+                if options.provider != .plan && !revision && !repeated {
                     let instruction = next.count == 1 ? input : ""
                     for index in next.indices where next[index].kind == .task {
                         next[index].inheritTaskContext(scope.scope, filter: filter, current: origin,
@@ -355,6 +326,7 @@ extension AppStore {
                 }
                 self.priorCards = revision && !next.isEmpty ? before.cards : []
                 if !before.cards.isEmpty && !revision && !repeated { self.studio.parkCurrent() }
+                self.studio.dialog = decision?.dialog
                 self.studio.audience = remote ? options.audience : nil
                 self.explicitRevision = false
                 self.studio.cards = next
@@ -377,6 +349,10 @@ extension AppStore {
                     }
                     self.studioFailure = (error as? URLError)?.code == .timedOut
                         ? "等待回复超时，输入已保留。" : error.localizedDescription
+                    if !plan.items.isEmpty {
+                        let reason = self.studioFailure ?? "发送失败"
+                        self.studioFailure = reason + "\n本轮未完成，整稿保留。\n" + plan.items.enumerated().map { "\($0.offset+1). \($0.element.name) · 未确认送达" }.joined(separator:"\n")
+                    }
                     if settings.keepChat {
                         self.stash(self.assistantInput.nonempty ?? input,key:"assistant-text")
                         self.stash(before,key:"studio")
@@ -388,7 +364,8 @@ extension AppStore {
     private func deliverText(_ input: String, answer: AssistantAnswer, route: String, withMaterial: Bool) {
         let response = AssistantMessage(role: "assistant", text: answer.reply)
         assistantReply = answer
-        assistantSession.append(.init(role: "user", text: input))
+        let names = withMaterial ? studio.allAttachments.map { "附件 · " + $0.name } : []
+        assistantSession.append(.init(role: "user", text: ([input] + names).filter { !$0.isEmpty }.joined(separator:"\n")))
         assistantSession.append(response)
         assistantSession = Array(assistantSession.suffix(80))
         if withMaterial && studio.hasMaterial { studio.materialReplyID = response.id }

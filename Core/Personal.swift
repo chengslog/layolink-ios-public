@@ -164,6 +164,11 @@ struct AssistantMessage: Codable, Equatable, Identifiable {
     var text: String
     var context: String?
     var linkedTaskID: String?
+    var linkedRecord: String?
+    var linkedStock: String?
+    var linkedGroup: String?
+    var groupType: String?
+    var storage: String?
     var date = Date()
 }
 

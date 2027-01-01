@@ -2,12 +2,12 @@
 name: Focused iOS validation
 on:
   push:
-    branches: [verify-ios-52-3b1f5efc]
+    branches: [verify-ios-assistant-431]
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'chengslog/layolink-ios-public' && github.event.repository.visibility == 'public' && github.actor == 'chengslog' && github.ref == 'refs/heads/verify-ios-52-3b1f5efc'
+    if: github.repository == 'chengslog/layolink-ios-public' && github.event.repository.visibility == 'public' && github.actor == 'chengslog' && github.ref == 'refs/heads/verify-ios-assistant-431'
     runs-on: macos-26
     timeout-minutes: 300
     steps:

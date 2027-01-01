@@ -369,7 +369,17 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
         if error:
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
-    size = batch_size or len(tests)
+    if "testDailyPhoto" in tests:
+        # A local, text-free PNG. Do not depend on the simulator's stock photo format.
+        import base64
+        picture = folder / "blank.png"
+        picture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try:
+            output([*SIM,"addmedia",device,str(picture)])
+        except ERRORS:
+            outcomes["testDailyPhoto"] = ("blocked","simulator.photo")
+            tests = [test for test in tests if test != "testDailyPhoto"]
+    size = batch_size or max(len(tests), 1)
     ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST)]
     batches = [ordinary[i:i + size] for i in range(0, len(ordinary), size)]
     if task_timing.EDITOR_TEST in tests:

@@ -62,8 +62,13 @@ import Security
         draft.source = "Fixture image"
         draft.image = png
         draft.request = "Fixture request"
+        draft.attachments = [
+            StudioAttachment(kind:.photo,name:"original.png",text:"legacy OCR",image:png,phase:.ready),
+            StudioAttachment(kind:.file,name:"lost.pdf",text:"extracted only",phase:.ready),
+            StudioAttachment(kind:.link,name:"link",source:"https://example.invalid/item",text:"old excerpt",phase:.ready)
+        ]
         local.assistant = [AssistantMessage(role:"user",text:"Fixture prompt"),
-                           AssistantMessage(role:"assistant",text:"Fixture reply")]
+                           AssistantMessage(role:"assistant",text:"Fixture reply"),\n                           AssistantMessage(role:"receipt",text:"Fixture receipt",context:"fixture-receipt")]
         local.workInProgress = ["task":bytes, "assistant-text":try JSONEncoder().encode("Fixture draft"),
                                 "studio":try JSONEncoder().encode(draft)]
         try archive.save(local)
@@ -110,7 +115,12 @@ import Security
     precondition(originalDraft.cards.first?.title == "Fixture task" && originalDraft.material == "Fixture OCR"
                  && originalDraft.image == png && originalDraft.source == "Fixture image"
                  && originalDraft.request == "Fixture request")
-    precondition(expected.assistant?.map { $0.text } == ["Fixture prompt","Fixture reply"])
+    precondition(expected.assistant?.map { $0.text } == ["Fixture prompt","Fixture reply","Fixture receipt"])
+    let restored = originalDraft.allAttachments
+    precondition(restored.count == 3 && restored[0].bytes == png && restored[2].source == "https://example.invalid/item")
+    guard case .failed = restored[1].phase else { throw CocoaError(.fileReadCorruptFile) }
+    precondition(!originalDraft.materialPlan(selection:nil).canSubmit)
+    precondition(expected.assistant?.last?.context == "fixture-receipt")
     if stage == "reopen" {
         let ids = try JSONDecoder().decode([UUID].self, from:Data(contentsOf:slotFile))
         precondition(ids.count == 2 && ids[0] != ids[1])

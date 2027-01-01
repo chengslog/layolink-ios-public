@@ -1,0 +1,35 @@
+{
+  "id": "assistant",
+  "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
+  "groups": {
+    "chat-and-voice": [
+      "testStarStartsFresh260",
+      "testShortReplyAndMore260",
+      "testVoiceReturnsToSameChat260",
+      "testDailyAudio",
+      "testVoiceReleaseAndCancelWithoutMicrophone"
+    ],
+    "composer": [
+      "testDailyLayout",
+      "testAttachmentsStayInChat260",
+      "testDailyLink",
+      "testDailyPhoto",
+      "testDailyDocument"
+    ],
+    "proposals": [
+      "testAssistantCalendarDraft",
+      "testStudioSingleTaskEditAndUndo",
+      "testStudioJournalNote",
+      "testStudioFullScreenMixedReview",
+      "testAssistantExplicitSelectionAndDraftRecovery",
+      "testStudioCardOrderKeepsSelectedIdentity",
+      "testTradeReviewAfterBackgroundRelock",
+      "testInvestmentSearchAndTradeRevision",
+      "testStudioFinancialReviewIsMandatory",
+      "testSAssistantTradeReviewDoesNotChangeManualDefault"
+    ],
+    "compact": [
+      "testCompactPhoneHeaderAndTasks52"
+    ]
+  }
+}

@@ -1576,21 +1576,24 @@ final class ChaoXiUITests: XCTestCase {
         let field = find(app,"assistant.input")
         XCTAssertTrue(app.staticTexts["听写未开启，可继续打字"].waitForExistence(timeout:3))
         tap(app,"assistant.live")
-        XCTAssertTrue(field.exists)
+        XCTAssertTrue(find(app, "speech.retry").exists)
+        XCTAssertFalse(field.exists)
+        tap(app,"speech.text")
+        XCTAssertTrue(field.waitForExistence(timeout:4))
         field.tap()
         field.typeText("draft")
-        XCTAssertFalse(app.buttons["assistant.live"].exists)
+        XCTAssertTrue(find(app,"assistant.live").isHittable)
         tap(app,"assistant.mic")
         XCTAssertEqual(field.value as? String,"draft")
         XCTAssertTrue(find(app,"assistant.send").isHittable)
         tap(app,"assistant.close")
-        tap(app,"assistant.open")
+        openSavedChat(app)
         XCTAssertEqual(find(app,"assistant.input").value as? String,"draft")
         tap(app,"assistant.close")
         hold.press(forDuration: 0.6, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -92)),
                    withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertFalse(app.descendants(matching: .any)["assistant.input"].exists)
-        tap(app,"assistant.open")
+        openSavedChat(app)
         XCTAssertEqual(find(app,"assistant.input").value as? String,"draft")
     }
 
@@ -1856,10 +1859,10 @@ final class ChaoXiUITests: XCTestCase {
         let voice = find(app,"assistant.live").frame
         let mic = find(app,"assistant.mic").frame
         let edge = (app.frame.width-width)/2
-        let margin = add.minX - edge - 6
+        let margin = add.minX - edge - 5
         let last = app.staticTexts["Sample message 24"].firstMatch
         XCTAssertEqual(margin,width * 0.08,accuracy:1)
-        XCTAssertEqual(app.frame.width-edge-voice.maxX-6,margin,accuracy:1)
+        XCTAssertEqual(app.frame.width-edge-voice.maxX-5,margin,accuracy:1)
         for rect in [voice,mic,add] {
             XCTAssertEqual(rect.width,44,accuracy:0.34)
             XCTAssertEqual(rect.height,44,accuracy:0.34)
@@ -1872,6 +1875,9 @@ final class ChaoXiUITests: XCTestCase {
         let shot = Pixels(app)
         let side = edge+4
         let background = shot.rgb(side,add.midY)
+        let input = find(app,"assistant.input").frame
+        print("D52 ENTRY \(Int(width)) \(Int(margin)) \(Int(voice.maxX-add.minX+10)) \(Int(input.width)) \(Int(voice.height+4)) \(Int(app.frame.height-voice.maxY-2)) \(dark ? 1 : 0) \(keyboard ? 1 : 0) \(background[0])")
+        XCTAssertGreaterThanOrEqual(input.width,width * 0.84 - 146)
         let expected = dark ? 19 : 246
         let band = (0...75).flatMap { shot.rgb(side,app.frame.maxY-1-CGFloat($0)) }
         let deviation = band.map { abs($0-expected) }.max() ?? 255
@@ -1905,9 +1911,9 @@ final class ChaoXiUITests: XCTestCase {
         dismissCard(app)
         tap(app,"assistant.open")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
-        inspectEntry(app,width:app.frame.width,dark:false,keyboard:true)
+        XCTAssertEqual(find(app,"assistant.live").frame.height,44,accuracy:1)
         tap(app,"assistant.history")
-        tap(app,"assistant.history")
+        tap(app,"assistant.history.open")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
         let thread = find(app,"assistant.thread")
         thread.swipeDown()
@@ -1916,6 +1922,8 @@ final class ChaoXiUITests: XCTestCase {
         inspectEntry(app,width:app.frame.width,dark:false,keyboard:false)
         let field = find(app,"assistant.input")
         field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
+        inspectEntry(app,width:app.frame.width,dark:false,keyboard:true)
         let before = field.frame.height
         field.typeText("Synthetic agenda for next week in the library and another meeting afterwards")
         print("MULTILINE \(before) -> \(field.frame.height)")
@@ -2236,7 +2244,8 @@ final class ChaoXiUITests: XCTestCase {
         tap(app, "link.read")
         XCTAssertTrue(find(app, "assistant.send").wait(for: \.isEnabled, toEqual: true, timeout: 8))
         for end in ["speech.close", "speech.text"] {
-            tap(app, "assistant.live")
+            tap(app, "assistant.more")
+            tap(app, "assistant.live.more")
             XCTAssertTrue(find(app, "speech.page").exists)
             XCTAssertEqual(find(app, "speech.captions").value as? String, "关闭")
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
@@ -2331,6 +2340,10 @@ final class ChaoXiUITests: XCTestCase {
         }
         XCTAssertEqual(input.value as? String,"今天下午去图书馆")
         XCTAssertFalse(app.buttons["丢弃材料"].exists)
+        XCTAssertFalse(app.buttons["assistant.live"].exists)
+        let send = find(app, "assistant.send")
+        XCTAssertEqual(send.frame.width,44,accuracy:1)
+        XCTAssertGreaterThan(input.frame.width,app.frame.width * 0.84 - 147)
         let strip = find(app, "assistant.attachments")
         XCTAssertLessThanOrEqual(strip.frame.maxY, input.frame.minY + 1)
         strip.swipeRight()
@@ -2353,7 +2366,7 @@ final class ChaoXiUITests: XCTestCase {
         cancelTray(app)
         XCTAssertEqual(remove.count, 1)
         app.buttons.matching(identifier: "assistant.attachment.preview").firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Daily sample"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["https://example.org/2"].waitForExistence(timeout: 4))
         app.buttons["关闭"].firstMatch.tap()
         sendAttachment(app)
     }
@@ -2624,20 +2637,25 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"assistant.mic")
         XCTAssertTrue(app.staticTexts["未收到麦克风音频，请重试"].waitForExistence(timeout:10))
         tray(app)
-        tap(app,"assistant.attach.done")
+        cancelTray(app)
         tap(app,"assistant.mic")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:3))
         tap(app,"speech.cancel")
         tap(app,"assistant.live")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
+        XCTAssertFalse(app.descendants(matching:.any)["assistant.input"].exists)
+        tap(app, "speech.captions")
+        XCTAssertTrue(find(app, "speech.caption.output").waitForExistence(timeout: 8))
+        tap(app, "speech.close")
         XCTAssertTrue(find(app,"task.title").value as? String == "去取件")
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "录入语音草稿不应自动弹出键盘")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format:"label == %@", "明天去取件")).count, 1)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4), "结束语音后应回焦同一会话的输入栏")
         tap(app,"assistant.mic")
         Thread.sleep(forTimeInterval:0.45)
         tap(app,"speech.edit")
         XCTAssertEqual(find(app,"assistant.input").value as? String,"明天去取件")
         tray(app)
-        tap(app,"assistant.attach.done")
+        cancelTray(app)
     }
 
     @MainActor private func sendAttachment(_ app:XCUIApplication) {
@@ -2652,14 +2670,15 @@ final class ChaoXiUITests: XCTestCase {
     }
     @MainActor func testDailyLink() {
         let app = boot(extraArguments:["-DailyFixture"])
-        tap(app,"assistant.open")
+        openSavedChat(app)
         find(app,"assistant.input").tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
         tray(app)
         tap(app,"assistant.link")
         tap(app,"link.cancel")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:3))
-        tap(app,"assistant.attach.done")
+        XCTAssertFalse(app.descendants(matching:.any)["assistant.link"].exists)
+        XCTAssertEqual(find(app,"assistant.input").value as? String, "今天下午去图书馆")
         tray(app)
         tap(app,"assistant.link")
         let url = find(app,"link.url")
@@ -2670,7 +2689,7 @@ final class ChaoXiUITests: XCTestCase {
     }
     @MainActor private func openPicker(_ id:String) -> XCUIApplication {
         let app = boot(extraArguments:["-DailyFixture","-AudioFixture"])
-        tap(app,"assistant.open")
+        openSavedChat(app)
         tap(app,"assistant.mic")
         XCTAssertTrue(app.staticTexts["未收到麦克风音频，请重试"].waitForExistence(timeout:8))
         find(app,"assistant.input").tap()
@@ -2695,7 +2714,9 @@ final class ChaoXiUITests: XCTestCase {
         }
         if !ready.waitForNonExistence(timeout:3), cancel.exists && cancel.isHittable { cancel.tap() }
         XCTAssertTrue(ready.waitForNonExistence(timeout:6))
-        XCTAssertTrue(find(app,"assistant.attach.done").isHittable)
+        XCTAssertTrue(find(app,"assistant.attach").isHittable)
+        XCTAssertEqual(find(app,"assistant.input").value as? String, "今天下午去图书馆")
+        tray(app)
         tap(app,id)
         XCTAssertTrue(ready.waitForExistence(timeout:15))
         return app
@@ -2708,7 +2729,10 @@ final class ChaoXiUITests: XCTestCase {
         print("PHOTO \(frame) \(image.label)")
         XCTAssertTrue(app.frame.contains(frame) && frame.width > 60)
         app.coordinate(withNormalizedOffset:.zero).withOffset(CGVector(dx:frame.midX,dy:frame.midY)).tap()
-        if !app.buttons["丢弃材料"].waitForExistence(timeout:12) {
+        let confirm = app.buttons.matching(NSPredicate(format: "label IN %@", ["添加", "Add", "完成", "Done"])).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        if !app.buttons["assistant.attachment.preview"].waitForExistence(timeout:12) {
             print("RESULT \(app.debugDescription.suffix(12000))")
         }
         sendAttachment(app)
@@ -2733,7 +2757,7 @@ final class ChaoXiUITests: XCTestCase {
             if open.exists && open.isHittable { open.tap() }
             else if item.isHittable { item.tap() }
         }
-        if !app.buttons["丢弃材料"].waitForExistence(timeout:5) {
+        if !app.buttons["assistant.attachment.preview"].waitForExistence(timeout:5) {
             print("IMPORT \(app.debugDescription.suffix(18500))")
         }
         sendAttachment(app)
@@ -2751,8 +2775,8 @@ final class ChaoXiUITests: XCTestCase {
         field.tap()
         XCTAssertEqual(field.value as? String,"明天要参加图书馆的旁听活动")
         tap(app,"assistant.send")
-        XCTAssertTrue(find(app,"task.title").value as? String == "参加图书馆的旁听活动")
-        XCTAssertEqual(find(app,"studio.accept").label,"添加")
+        XCTAssertTrue(find(app,"studio.edit.参加图书馆的旁听活动").isHittable)
+        XCTAssertEqual(find(app,"studio.accept").label,"确认保存")
         tap(app,"studio.accept")
         XCTAssertFalse(app.buttons["确认写入 1 项"].exists)
         verifySingleReceipt(app,kind:"待办",title:"参加图书馆的旁听活动")

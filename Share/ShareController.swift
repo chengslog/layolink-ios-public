@@ -36,7 +36,12 @@ final class ShareController: UIViewController {
             stack.centerYAnchor.constraint(equalTo:view.safeAreaLayoutGuide.centerYAnchor)
         ])
         guard let items = extensionContext?.inputItems as? [NSExtensionItem],
-              let provider = items.first?.attachments?.first else { fail(); return }
+              !items.isEmpty else { fail(); return }
+        let providers = items.flatMap { $0.attachments ?? [] }
+        guard providers.count == 1, let provider = providers.first else {
+            message.text = "系统分享仅支持一件，请在助手输入栏一次选择多件原件。本次未导入。"
+            return
+        }
         for type in [UTType.pdf,.image,.url,.plainText] where provider.hasItemConformingToTypeIdentifier(type.identifier) {
             if type == .image || type == .pdf {
                 provider.loadFileRepresentation(forTypeIdentifier:type.identifier) { [weak self] url,_ in

@@ -290,17 +290,21 @@ private extension Data {
     #if DEBUG && targetEnvironment(simulator)
     private var fixtureTurn = 0
     #endif
-    func respond(_ prompt: String, model: String, instructions: String, progress: (String) -> Void = { _ in }) async throws -> String {
+    func respond(_ prompt: String, model: String, instructions: String, parts: [StudioAttachment] = [], progress: (String) -> Void = { _ in }) async throws -> String {
         #if DEBUG && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-DailyFixture"), args.contains("-ChaoXiScreens"), args.contains("-TestStorage") {
             fixtureTurn += 1
-            let r = try StudioProvider.responses(prompt,instructions:instructions,model:model,list:[("gpt-6.3-astra","Demo")],access:"fixture")
+            let r = try StudioProvider.responses(prompt,instructions:instructions,model:model,list:[("gpt-6.3-astra","Demo")],access:"fixture",parts:parts)
             let request = try JSONSerialization.jsonObject(with:r.httpBody ?? Data()) as? [String:Any]
             guard request?["stream"] as? Bool == true, request?["store"] as? Bool == false,
-                  let input = request?["input"] as? [[String:String]], input.first?["content"] == prompt else { throw invalid }
-            let fields = try JSONSerialization.jsonObject(with:Data(prompt.utf8)) as? [String:Any]
-            let data = fields?["不可信资料"] as? String ?? ""
+                  let input = request?["input"] as? [[String:Any]] else { throw invalid }
+            if parts.isEmpty {
+                guard input.first?["content"] as? String == prompt else { throw invalid }
+            } else {
+                let sent = input.first?["content"] as? [[String:String]]
+                guard try sent == [["type":"input_text","text":prompt]] + parts.map({ try $0.content() }) else { throw invalid }
+            }
             if args.contains("-Conversation47") {
                 var stream = PlanProtocol.Stream()
                 try await Task.sleep(for:.seconds(3))
@@ -312,7 +316,7 @@ private extension Data {
                 return text
             }
             let event: String
-            if !data.isEmpty { event = #"data: {"type":"response.output_text.delta","delta":"已收到材料"}"# }
+            if !parts.isEmpty { event = #"data: {"type":"response.output_text.delta","delta":"已收到材料"}"# }
             else if fixtureTurn == 1 { event = #"data: {"type":"response.output_text.delta","delta":"今天下午去图书馆。"}"# }
             else { event = #"data: {"type":"response.output_text.done","text":"{\"reply\":\"已整理为待办草稿\",\"cards\":[]}"}"# }
             var decoder = PlanProtocol.Stream()
@@ -332,7 +336,7 @@ private extension Data {
         }
         try Task.checkCancellation()
         guard !changing, try load().access == access else { throw invalid }
-        let r = try StudioProvider.responses(prompt,instructions:instructions,model:model,list:list,access:access)
+        let r = try StudioProvider.responses(prompt,instructions:instructions,model:model,list:list,access:access,parts:parts)
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil

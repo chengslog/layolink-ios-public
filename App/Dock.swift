@@ -80,17 +80,19 @@ struct ActionDock: View {
     @State private var take = ConversationTake()
     @State private var include = false
     @State private var referencePrompt: String?
+    @State private var reviewedDraft: StudioDraft?
+    private var canSend: Bool { app.assistantInput.nonempty != nil || !app.studio.pendingAttachments.isEmpty }
     private var outboundReferences: String {
         guard [.plan,.compatible].contains(app.studioOptions.provider) else { return "" }
         var lines: [String] = []
         let selection = include ? app.assistantContext.selection : nil
         let plan = app.studio.materialPlan(selection: selection)
-        if !plan.text.isEmpty {
-            if plan.parts.contains(where: { $0.item.extracted }) { lines.append("已提取文字，仅发送以下文字。") }
-            if plan.clipped { lines.append("已按 12,000 字上限截取。") }
-            lines.append("引用内容\n" + plan.text)
+        for (index,item) in plan.items.enumerated() {
+            let detail = item.kind == .link ? item.source : item.kind == .quotation ? item.text : "原件 · \(item.bytes?.count ?? 0) 字节"
+            lines.append("\(index+1). \(item.name)\n" + detail)
         }
-        for card in app.revisionCards {
+        if let dialog = app.outgoingDialog { lines.append("续接本次问题\n" + dialog.preview) }
+        for card in app.outboundCards {
             let values = card.values.keys.sorted().map { $0 + " " + card[$0] }
             lines.append(card.kind.rawValue + " · " + values.joined(separator:"，"))
         }
@@ -545,14 +547,16 @@ struct ActionDock: View {
     private func submit() {
         attachments = false
         abandonResult()
-        guard !importing, !app.assistantBusy, app.assistantInput.nonempty != nil,
-              app.studio.materialPlan(selection: nil).canSubmit else { return }
+        guard !importing, !app.assistantBusy, canSend else { return }
+        do { try app.studio.materialPlan(selection:include ? app.assistantContext.selection : nil).validate(app.studioOptions.provider) }
+        catch { app.studioFailure = error.localizedDescription; return }
         let references = outboundReferences
         if !references.isEmpty {
             guard !app.isLocked else {
                 app.notice("请先解锁，再核对引用内容。")
                 return
             }
+            reviewedDraft = app.studio
             referencePrompt = references
             dismissKeyboard()
             return
@@ -632,7 +636,7 @@ struct ActionDock: View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:18,weight:.medium))
                 .foregroundStyle(blue ? Color.btnStrongFg : Color.ink)
-                .frame(width:36,height:36).background(blue ? composerGemColor : Color.clear,in:Circle())
+                .frame(width:34,height:34).background(blue ? composerGemColor : Color.clear,in:Circle())
                 .frame(width:44,height:44).contentShape(Rectangle())
         }.accessibilityLabel(label)
     }
@@ -684,11 +688,11 @@ struct ActionDock: View {
                 control("checkmark","停止并编辑",blue:true) { finishDictation() }.cxID("speech.edit")
             } else {
                 control("mic","听写") { beginSpeech() }.cxID("assistant.mic")
-                control("waveform","语音对话",blue: app.assistantInput.nonempty == nil) { enterConversationVoice() }
-                    .cxID("assistant.live")
-                if app.assistantInput.nonempty != nil {
+                if canSend {
                     control("arrow.up","发送",blue:true) { submit() }
-                        .disabled(!app.studio.materialPlan(selection: nil).canSubmit).cxID("assistant.send")
+                        .disabled(app.studio.pendingAttachments.contains { $0.phase.processing }).cxID("assistant.send")
+                } else {
+                    control("waveform","语音对话",blue:true) { enterConversationVoice() }.cxID("assistant.live")
                 }
             }
         }.modifier(ComposerGlass()).chromeIdentity("aiOrb")
@@ -697,6 +701,11 @@ struct ActionDock: View {
     }
     private var assistantMore: some View {
         Menu {
+            Text("服务 · " + (app.studioOptions.provider == .plan ? "ChatGPT 套餐 " + app.studioOptions.model : app.studioOptions.provider.rawValue))
+            if canSend { Button("语音对话") { enterConversationVoice() }.cxID("assistant.live.more") }
+            if app.outgoingDialog != nil {
+                Button("结束本次追问") { app.studio.dialog = nil; app.persistAttachments() }
+            }
             if let message = app.assistantSession.last(where: { $0.role == "assistant" }),
                let answer = message.text.nonempty {
                 Button("整理为手记草稿") {
@@ -821,7 +830,7 @@ struct ActionDock: View {
             } else if showHistory {
                 conversationHistory
             } else {
-                AssistantDeck(working: $importing, hasPageReference: include)
+                AssistantDeck(working: $importing, hasPageReference: include, attachmentReader: attachmentReader)
                     .disabled(recording)
             }
             if !conversationLocked && !attachments && !app.assistantBusy && app.studioFailure == nil && !app.failedText.isEmpty {
@@ -836,7 +845,7 @@ struct ActionDock: View {
                         }.foregroundStyle(Color.action).cxID("assistant.restore")
                     } else {
                         Button("重试") { submit() }.foregroundStyle(Color.action)
-                            .disabled(app.assistantInput.nonempty == nil).cxID("assistant.retry")
+                            .disabled(!canSend).cxID("assistant.retry")
                     }
                 }
             }
@@ -851,7 +860,7 @@ struct ActionDock: View {
             }
             if !conversationLocked && !showHistory { assistantEntry.disabled(importing) }
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
+            .padding(.horizontal, 14).padding(.top, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Horizon(tab: app.tab, detail: true) }
             .navigationBarTitleDisplayMode(.inline)
@@ -863,22 +872,13 @@ struct ActionDock: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        Text("叠应").cx(16, .semibold, capped: true).foregroundStyle(Color.ink)
-                        if app.studioOptions.provider == .plan {
-                            Text("ChatGPT 套餐").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
-                        } else if app.studioOptions.provider == .compatible && !app.prefs.endpoint.isEmpty {
-                            Text("兼容接口").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
-                        } else {
-                            Text("本机整理").cx(11, .regular, capped: true).foregroundStyle(Color.muted)
-                        }
-                    }
+                    Text(app.assistantSession.first(where:{ $0.role == "user" })?.text.nonempty ?? "叠应")
+                        .cx(16, .semibold, capped: true).lineLimit(1).foregroundStyle(Color.ink)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !showHistory && (app.assistantSession.contains(where: { $0.role == "assistant" }) ||
-                                       (app.studio.consumed == true && app.studio.hasMaterial)) {
+                    if !showHistory {
                         assistantMore.disabled(importing || recording || app.assistantBusy || app.isLocked)
                     }
                     historyToggle.disabled(importing || recording || app.assistantBusy)
@@ -906,7 +906,7 @@ struct ActionDock: View {
                                 Button("确认发送") {
                                     let saved = referencePrompt
                                     referencePrompt = nil
-                                    guard let saved, saved == outboundReferences, app.assistantOpen, !app.assistantBusy,
+                                    guard let saved, saved == outboundReferences, reviewedDraft == app.studio, app.assistantOpen, !app.assistantBusy,
                                           !app.chatRequiresUnlock, !app.isLocked else { return }
                                     sendReviewedInput()
                                 }

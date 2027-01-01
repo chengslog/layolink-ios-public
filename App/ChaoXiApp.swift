@@ -219,7 +219,7 @@ struct RootView: View {
                             }
                             ActionDock(voice: voice, dock: dock, viewportHeight: g.size.height - dock.bottom, viewportWidth: g.size.width)
                                 .padding(.horizontal, DockLayout.horizontalInset(for: g.size.width))
-                        }.padding(.bottom, dock.bottom)
+                        }.padding(.bottom, app.assistantOpen && dock.bottom > 18 ? dock.bottom - 6 : dock.bottom)
                             .background {
                                 if app.assistantOpen {
                                     Horizon(tab: app.tab, detail: true).ignoresSafeArea(.container).allowsHitTesting(false)
