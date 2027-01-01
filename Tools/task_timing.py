@@ -38,7 +38,7 @@ def samples(device, output):
     text = path.read_text("ascii")
     events = []
     for line in text.splitlines():
-        if not re.fullmatch(r"(inbox|today|logbook|project|back|update)(?: \d{1,9}){5}", line):
+        if not re.fullmatch(r"(inbox|today|logbook|project|back|update)(?: \d{1,9}){9}", line):
             raise ValueError("unknown timing event")
         name, *values = line.split()
         events.append((name, *map(int, values)))
@@ -53,9 +53,13 @@ def summarize(events, label):
     for name in ROUTES:
         rows = [r for r in events if r[0] == name]
         print("TIMING", label, name, "us(first,peak),ge250,rows(first,total)",
-              " ".join(",".join(map(str, r[1:])) for r in rows), flush=True)
+              " ".join(",".join(map(str, r[1:6])) for r in rows), flush=True)
+        print("TIMING detail", label, name, "us(rowStart,firstCPU,peakCPU),slideReaders",
+              " ".join(",".join(map(str, r[6:])) for r in rows), flush=True)
         if any(r[1] <= 0 or r[2] <= 0 or (name not in ("back", "update") and not r[4]) for r in rows):
             raise ValueError("missing frame or main-loop interval")
+        if any(r[7] <= 0 or r[8] <= 0 or (name in ROUTES[:4] and not 0 < r[6] <= r[1]) for r in rows):
+            raise ValueError("missing CPU or first row interval")
     for name, rows in [("enter", [r for r in events if r[0] in ROUTES[:4]]),
                        ("back", [r for r in events if r[0] == "back"]),
                        ("update", [r for r in events if r[0] == "update"])]:

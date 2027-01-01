@@ -547,38 +547,44 @@ private struct TaskLineLabel: View, Equatable {
     var body: some View {
         let hasSubtitle = context != nil || due != nil || evening
         let overdue = due?.overdue == true
+        let text = Text(title).cx(15).foregroundStyle(completed ? Color.fog : Color.ink)
+            .strikethrough(completed).lineLimit(large ? 3 : 1)
         HStack(spacing: 4) {
             if let planLabel {
                 Text(planLabel).cx(12, .medium).monospacedDigit()
                     .foregroundStyle(Color.action).lineLimit(2).minimumScaleFactor(0.8)
                     .multilineTextAlignment(.leading).layoutPriority(1).padding(.trailing, 5)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(title).cx(15).foregroundStyle(completed ? Color.fog : Color.ink).strikethrough(
-                        completed
-                    ).lineLimit(large ? 3 : 1)
-                    if hasSubitems { Mark("list13", 14, .fog) }
-                    if repeats { Mark("repeat19", 14, .fog) }
-                    if reminder { Mark("bell19", 13, .fog) }
-                }
-                if hasSubtitle {
-                    let layout = large
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                        : AnyLayout(HStackLayout(spacing: 6))
-                    layout {
-                        if let due {
-                            HStack(spacing: 3) {
-                                if overdue { Mark("flag13", 11, .danger) }
-                                Text(due.label).cx(11, overdue ? .medium : .regular).monospacedDigit()
-                                    .foregroundStyle(overdue ? Color.danger : Color.muted)
-                            }.lineLimit(2).layoutPriority(1)
-                        } else if evening {
-                            Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
-                        }
-                        if let text = context {
-                            Text(text).cx(11).foregroundStyle(Color.muted)
-                                .lineLimit(large ? 3 : 1)
+            if !hasSubtitle && !hasSubitems && !repeats && !reminder {
+                // Keep the same outer spacing, title styling and hit area.
+                // A lone title needs neither a subtitle stack nor an icon row.
+                text
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        text
+                        if hasSubitems { Mark("list13", 14, .fog) }
+                        if repeats { Mark("repeat19", 14, .fog) }
+                        if reminder { Mark("bell19", 13, .fog) }
+                    }
+                    if hasSubtitle {
+                        let layout = large
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                            : AnyLayout(HStackLayout(spacing: 6))
+                        layout {
+                            if let due {
+                                HStack(spacing: 3) {
+                                    if overdue { Mark("flag13", 11, .danger) }
+                                    Text(due.label).cx(11, overdue ? .medium : .regular).monospacedDigit()
+                                        .foregroundStyle(overdue ? Color.danger : Color.muted)
+                                }.lineLimit(2).layoutPriority(1)
+                            } else if evening {
+                                Text("18:00").cx(11).monospacedDigit().foregroundStyle(Color.muted)
+                            }
+                            if let text = context {
+                                Text(text).cx(11).foregroundStyle(Color.muted)
+                                    .lineLimit(large ? 3 : 1)
+                            }
                         }
                     }
                 }
@@ -593,6 +599,80 @@ private struct TaskLineLabel: View, Equatable {
 struct TaskLineStatus: Equatable {
     let completed: Bool
     let hasSubitems: Bool
+}
+
+// Keep one horizontal recognizer per page. A row publishes only the bounds of
+// its title button, never the checkbox, star or selection affordance.
+private struct TaskSlideArea {
+    let bounds: Anchor<CGRect>
+    let slide: (CGFloat) -> Void
+    let release: (CGFloat) -> Void
+}
+
+private enum TaskSlideAreas: PreferenceKey {
+    typealias Value = [UUID: TaskSlideArea]
+    static var defaultValue: Value { [:] }
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+// No view invalidation when an ordinary tap or a vertical pan is considered.
+// Keep the original mounted row across motion, even as its title moves.
+private final class TaskSlideRoute {
+    private var target: UUID?
+    private var sliding = false
+
+    func begin(_ point: CGPoint, frames: [UUID: CGRect]) -> Bool {
+        guard !sliding else { return false }
+        target = nil
+        guard point.x >= 28 else { return false }
+        for (id, frame) in frames where frame.contains(point) {
+            // Overlapping titles during a transition cannot pick a unique task.
+            guard target == nil else { target = nil; return false }
+            target = id
+        }
+        return target != nil
+    }
+    func move() -> UUID? {
+        sliding = target != nil
+        return target
+    }
+    func end() -> UUID? {
+        defer { target = nil; sliding = false }
+        return target
+    }
+}
+
+private struct TaskSlideReader: View {
+    let areas: TaskSlideAreas.Value
+    @State private var route = TaskSlideRoute()
+
+    var body: some View {
+        GeometryReader { page in
+            let viewport = page.frame(in: .global)
+            let frames = areas.mapValues { area in
+                page[area.bounds].offsetBy(dx: viewport.minX, dy: viewport.minY).intersection(viewport)
+            }
+            TouchReader(
+                onSlide: { dx in
+                    if let id = route.move() { areas[id]?.slide(dx) }
+                },
+                onRelease: { dx in
+                    if let id = route.end() { areas[id]?.release(dx) }
+                },
+                acceptsSlide: { point in route.begin(point, frames: frames) })
+                .frame(width: page.size.width, height: page.size.height)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func routeTaskSlides() -> some View {
+        backgroundPreferenceValue(TaskSlideAreas.self) { areas in
+            if !areas.isEmpty { TaskSlideReader(areas: areas) }
+        }
+    }
 }
 
 struct TaskLine: View {
@@ -612,6 +692,7 @@ struct TaskLine: View {
     var onComplete: ((TodoItem) -> Void)? = nil
     var status: TaskLineStatus? = nil
     @State private var offset: CGFloat = 0
+    @State private var slideID = UUID()
     private var selected: Bool { app.selection.contains(row.id) }
     private var canSwipe: Bool {
         let inFront = simple ? (app.isRoot && app.tab == .today) : app.activeScope == scope
@@ -658,14 +739,14 @@ struct TaskLine: View {
                 if swipeEnabled, let onSchedule { Button("选择时间", action: onSchedule) }
                 if swipeEnabled, let onSelect { Button("多选", action: onSelect) }
             }
-            .background {
-                TouchReader(
-                    active: swipeEnabled, onSlide: { dx in offset = max(-84, min(84, dx * 0.72)) },
-                    onRelease: { dx in
+            .anchorPreference(key: TaskSlideAreas.self, value: .bounds) { bounds in
+                guard swipeEnabled else { return [:] }
+                return [slideID: TaskSlideArea(
+                    bounds: bounds, slide: { dx in offset = max(-84, min(84, dx * 0.72)) },
+                    release: { dx in
                         withAnimation(motionReduced ? nil : LayoMotion.gestureSettle) { offset = 0 }
                         if dx > 52 { onSchedule?() } else if dx < -52 { onSelect?() }
-                    },
-                    acceptsSlide: { $0.x >= 28 })
+                    })]
             }
             // Keep the same trailing slot in both modes so long text never reflows on entry.
             if !simple {
@@ -730,6 +811,9 @@ struct TaskLine: View {
 
 #if DEBUG && targetEnvironment(simulator)
 // TASK_TIMING_FIXTURE_BEGIN
+import Darwin
+import UIKit
+
 // Only the isolated synthetic UI archive enables these hooks. No task text,
 // identifiers, simulator metadata or raw application logs leave the fixture.
 extension Workspace {
@@ -766,9 +850,33 @@ final class TaskTimingProbe: NSObject {
     private var event = ""
     private var serial = 0
     private var started = 0.0, busy = 0.0, peak = 0.0, first = 0.0
+    private var startCPU = 0.0, busyCPU = 0.0, firstCPU = 0.0, peakCPU = 0.0
+    private var rowStart = 0.0
+    private var slideReaders = 0
     private var ready = false
     private var rows = 0, firstRows = 0, slow = 0
     private var records = ""
+
+    // Elapsed wall time includes descheduling on a shared simulator host.
+    // Sample the same main thread at both ends of each measured interval.
+    private func threadSeconds() -> Double {
+        var value = timespec()
+        guard clock_gettime(CLOCK_THREAD_CPUTIME_ID, &value) == 0 else { return -1 }
+        return Double(value.tv_sec) + Double(value.tv_nsec) * 1e-9
+    }
+
+    private func activeSlideReaders() -> Int {
+        var count = 0
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows where !window.isHidden {
+                for case let pan as UIPanGestureRecognizer in window.gestureRecognizers ?? [] {
+                    if pan.isEnabled, let reader = pan.delegate as? TouchSensor,
+                       reader.handler?.onSlide != nil { count += 1 }
+                }
+            }
+        }
+        return count
+    }
 
     static func start() {
         let probe = TaskTimingProbe()
@@ -789,6 +897,12 @@ final class TaskTimingProbe: NSObject {
         serial += 1
         started = CACurrentMediaTime()
         busy = started
+        startCPU = threadSeconds()
+        busyCPU = startCPU
+        firstCPU = 0
+        peakCPU = 0
+        rowStart = 0
+        slideReaders = 0
         peak = 0
         first = 0
         rows = 0
@@ -803,16 +917,23 @@ final class TaskTimingProbe: NSObject {
         guard !simple, !event.isEmpty else { return }
         let destination: String
         if case .list(let list) = scope { destination = list.key } else { destination = "project" }
-        if event == destination || event == "update" { rows += 1 }
+        if event == destination || event == "update" {
+            if rows == 0 { rowStart = CACurrentMediaTime() - started }
+            rows += 1
+        }
     }
     private func observe(_ activity: CFRunLoopActivity) {
         guard !event.isEmpty else { return }
         let t = CACurrentMediaTime()
         if activity == .afterWaiting {
             busy = t
+            busyCPU = threadSeconds()
         } else if busy > 0 {
             let elapsed = t - busy
-            peak = max(peak, elapsed)
+            if elapsed > peak {
+                peak = elapsed
+                peakCPU = threadSeconds() - busyCPU
+            }
             if elapsed >= 0.250 { slow += 1 }
             busy = 0
             if rows > 0 || event == "back" || event == "update" { ready = true }
@@ -823,7 +944,9 @@ final class TaskTimingProbe: NSObject {
     @objc private func display() {
         guard ready, first == 0 else { return }
         first = CACurrentMediaTime() - started
+        firstCPU = threadSeconds() - startCPU
         firstRows = rows
+        slideReaders = activeSlideReaders()
         link?.invalidate()
         link = nil
         let expected = serial
@@ -835,7 +958,8 @@ final class TaskTimingProbe: NSObject {
         guard !event.isEmpty else { return }
         link?.invalidate()
         link = nil
-        records += "\(event) \(Int(first * 1e6)) \(Int(peak * 1e6)) \(slow) \(firstRows) \(rows)\n"
+        records += "\(event) \(Int(first * 1e6)) \(Int(peak * 1e6)) \(slow) \(firstRows) \(rows)"
+        records += " \(Int(rowStart * 1e6)) \(Int(firstCPU * 1e6)) \(Int(peakCPU * 1e6)) \(slideReaders)\n"
         event = ""
         try? Data(records.utf8).write(to: file, options: .atomic)
     }

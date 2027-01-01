@@ -65,7 +65,7 @@ extension View {
 }
 
 // Keep small sections together for card transitions. Large sections only
-// install row views, window gesture sensors and drag frames near the viewport.
+// install row views and drag frames near the viewport.
 struct TaskRowStack<Content: View>: View {
     let lazy: Bool
     @ViewBuilder var content: () -> Content
@@ -193,6 +193,7 @@ struct TaskPage: View {
                 }
                 // Keep the list viewport stable as the floating controls give way to the card.
                 .resolveTaskDropFrames()
+                .routeTaskSlides()
                 .targetFrame(active ? "task.list" : "unused")
                 .frame(height: editing ? listHeight : nil, alignment: .top)
                 .allowsHitTesting(!editing && panel == nil)

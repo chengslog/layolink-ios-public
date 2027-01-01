@@ -80,6 +80,20 @@
     "timing": [
       "testTaskPageTiming52"
     ],
+    "page-swipe": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testFilterAndPureSelection260",
+      "testSwipeAndOrder",
+      "testTaskOrder",
+      "testPlanDatesAndDrop",
+      "testArchiveNavigation49",
+      "testTaskPageRoundTrips",
+      "testCenteredEmptyListAndReturnFromLeft",
+      "testDBatchRequiresExplicitTarget",
+      "testDProjectCardPreservesHeaderAndNote",
+      "testDismissCardToOriginalRow"
+    ],
     "card-exit": [
       "testLongTaskListInteraction52",
       "testLongProjectInteraction52",

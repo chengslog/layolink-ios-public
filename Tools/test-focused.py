@@ -216,6 +216,29 @@ class EvidenceTests(unittest.TestCase):
 
 
 class EditorEvidenceTests(unittest.TestCase):
+    def test_numeric_timing_fields_and_cpu_evidence(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "tmp", "task-timing-52.txt")
+            path.parent.mkdir()
+            def sample():
+                return x.task_timing.samples("test", lambda _: folder)
+            rows = [name + " 312000 260000 1 12 18 24000 153000 92000 1"
+                    for name in x.task_timing.ROUTES for _ in range(20 if name == "back" else 5)]
+            path.write_text("\n".join(rows), "ascii")
+            events = sample()
+            self.assertEqual(len(events), 45)
+            log = io.StringIO()
+            with redirect_stdout(log):
+                x.task_timing.summarize(events, "candidate-O")
+                for bad in (" 12 18", " 12 18 24000 0 92000 1", " 12 18 400000 10 20 1",
+                            " 12 18 24000 153000 92000 PRIVATE"):
+                    path.write_text("\n".join([rows[0].split(" 12")[0] + bad, *rows[1:]]), "ascii")
+                    with self.assertRaises(ValueError):
+                        x.task_timing.summarize(sample(), "candidate-O")
+            self.assertIn("TIMING candidate-O inbox", log.getvalue())
+            self.assertIn("TIMING detail candidate-O inbox", log.getvalue())
+            self.assertNotIn("PRIVATE", log.getvalue())
+
     def test_only_complete_outside_save_and_known_events(self):
         with TemporaryDirectory() as folder:
             path = Path(folder, "tmp", "task-editor-52.txt")

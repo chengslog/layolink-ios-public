@@ -82,6 +82,20 @@
       "timing": [
         "testTaskPageTiming52"
       ],
+      "page-swipe": [
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52",
+        "testFilterAndPureSelection260",
+        "testSwipeAndOrder",
+        "testTaskOrder",
+        "testPlanDatesAndDrop",
+        "testArchiveNavigation49",
+        "testTaskPageRoundTrips",
+        "testCenteredEmptyListAndReturnFromLeft",
+        "testDBatchRequiresExplicitTarget",
+        "testDProjectCardPreservesHeaderAndNote",
+        "testDismissCardToOriginalRow"
+      ],
       "card-exit": [
         "testLongTaskListInteraction52",
         "testLongProjectInteraction52",
@@ -162,57 +176,85 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "835895ec58ed38178ee941d5ea66a3334ef52356713667908a2b73d857013578",
-  "created": 1798782875,
-  "nonce": "fe8c04405e4a4b4f8cf2f52ffcbefbfb",
+  "inputs": "0bd48ce717830f68567ce380c813551dd7b5af00e0afe219c323db8fa31d1be8",
+  "created": 1798785016,
+  "nonce": "f77e70b5993e4df8b0c618aaea136e68",
   "checks": {
-    "testDProjectCardPreservesHeaderAndNote": [
-      "failed/testDProjectCardPreservesHeaderAndNote.failed",
-      "expanded/outside-card"
-    ],
-    "testTodayAndQuickEntry": [
-      "expanded/outside-card"
-    ],
-    "testEveningAndLogbook": [
-      "expanded/outside-card"
-    ],
-    "testInlineSwitchAndInbox": [
-      "expanded/outside-card"
-    ],
-    "testDismissCardToOriginalRow": [
-      "expanded/outside-card"
-    ],
-    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
-      "expanded/outside-card"
-    ],
-    "testTaskMenusAndEditing": [
-      "expanded/outside-card"
-    ],
-    "testPlanDatesAndDrop": [
-      "expanded/outside-card"
-    ],
-    "testArchiveNavigation49": [
-      "expanded/outside-card"
-    ],
     "testLongTaskListInteraction52": [
-      "expanded/outside-card"
+      "expanded/page-swipe"
     ],
     "testLongProjectInteraction52": [
-      "expanded/outside-card"
+      "expanded/page-swipe"
+    ],
+    "testFilterAndPureSelection260": [
+      "expanded/page-swipe"
+    ],
+    "testSwipeAndOrder": [
+      "expanded/page-swipe"
+    ],
+    "testTaskOrder": [
+      "expanded/page-swipe"
+    ],
+    "testPlanDatesAndDrop": [
+      "expanded/page-swipe"
+    ],
+    "testArchiveNavigation49": [
+      "expanded/page-swipe"
+    ],
+    "testTaskPageRoundTrips": [
+      "expanded/page-swipe"
+    ],
+    "testCenteredEmptyListAndReturnFromLeft": [
+      "expanded/page-swipe"
     ],
     "testDBatchRequiresExplicitTarget": [
-      "expanded/outside-card"
+      "expanded/page-swipe"
     ],
-    "testChecklistLiftAndOutsideSave": [
-      "expanded/outside-card"
+    "testDProjectCardPreservesHeaderAndNote": [
+      "expanded/page-swipe"
+    ],
+    "testDismissCardToOriginalRow": [
+      "expanded/page-swipe"
+    ],
+    "testSelectionInbox": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionToday": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionUpcoming": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionAnytime": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionSomeday": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionLogbook": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionProject": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionArea": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionTag": [
+      "touch/swipe-selection"
+    ],
+    "testSelectionTodayPreview": [
+      "touch/swipe-selection"
+    ],
+    "testCompactPhoneHeaderAndTasks52": [
+      "touch/compact-phone"
+    ],
+    "testTaskPageTiming52": [
+      "touch/timing"
     ]
   },
-  "history": {
-    "testDProjectCardPreservesHeaderAndNote.failed": [
-      ""
-    ]
-  },
-  "hypothesis": "unify-measured-editor-dismissal",
-  "compareRelease": false,
-  "key": "f3754251d34bcc14264119faef8c05deb7d211ee86dff395ed600beb27eaea57"
+  "history": {},
+  "hypothesis": "single-page-pan-account-thread-cpu",
+  "compareRelease": true,
+  "key": "723f0bc1ad8912814bbf076d63891dc1e2ed3f30499e057901f995e4c07d2320"
 }
