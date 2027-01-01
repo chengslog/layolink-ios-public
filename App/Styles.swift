@@ -22,7 +22,8 @@ enum LayoMotion {
     static let microTap = Animation.spring(duration: 0.22, bounce: 0.15)
     static let tabLens = Animation.spring(duration: 0.34, bounce: 0.18)
     static let glassMorph = Animation.spring(duration: 0.38, bounce: 0.20)
-    static let containerLayout = Animation.spring(duration: 0.40, bounce: 0.08)
+    static let containerDuration: TimeInterval = 0.40
+    static let containerLayout = Animation.spring(duration: containerDuration, bounce: 0.08)
     static let zoomNavigation = Animation.spring(duration: 0.44, bounce: 0.10)
     static let gestureSettle = Animation.interactiveSpring(response: 0.28, dampingFraction: 0.86, blendDuration: 0.12)
     static let reducedFade = Animation.easeOut(duration: 0.16)

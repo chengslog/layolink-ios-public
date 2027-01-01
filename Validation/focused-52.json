@@ -80,6 +80,19 @@
     "timing": [
       "testTaskPageTiming52"
     ],
+    "card-exit": [
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testLongDraftAnchor52",
+      "testDismissCardToOriginalRow",
+      "testInlineSwitchAndInbox",
+      "testChecklistLiftAndOutsideSave",
+      "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+      "testDProjectCardPreservesHeaderAndNote",
+      "testTodayAndQuickEntry",
+      "testEveningAndLogbook",
+      "testTaskMenusAndEditing"
+    ],
     "title-and-history": [
       "testTaskMenusAndEditing",
       "testTaskPageRoundTrips",

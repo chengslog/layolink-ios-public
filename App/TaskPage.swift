@@ -149,7 +149,8 @@ struct TaskPage: View {
         guard editing, !closingCard, expansion?.id == app.taskDraft?.id else { return nil }
         return expansion
     }
-    @State var closingCard = false
+    @State var cardReturnID: UUID?
+    var closingCard: Bool { cardReturnID != nil }
     @State var confirmTaskDiscard = false
     @State private var eveningTarget: String?
     @FocusState var focus: TaskField?
@@ -295,7 +296,7 @@ struct TaskPage: View {
             clearCompletion()
             if measuredID != id { measuredID = nil }
             showDetail = false
-            closingCard = false
+            cardReturnID = nil
             confirmTaskDiscard = false
             searchTerm = ""
             moving = nil
@@ -948,6 +949,8 @@ struct TaskPage: View {
         completing = nil
     }
     func openRow(_ item: TodoItem) {
+        // A freshly opened copy of the same task is a different edit.
+        cardReturnID = nil
         listHeight = app.hotspots["task.list"]?.height
         app.editTask(item.id)
     }

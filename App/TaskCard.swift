@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 // Only the isolated long-list test can record this sequence. No field text,
 // model keys, coordinates or other user values can enter the event file.
 @MainActor private enum TaskEditorProbe {
-    enum Event: String { case focus, blur, change, inside, outside, submit, saved, rejected, fade, finish }
+    enum Event: String { case focus, blur, change, inside, outside, submit, saved, rejected, fade, recovery, finish }
     private static let enabled = ["-ChaoXiScreens", "-TestStorage", "-TaskRows52", "-TaskEditor52"]
         .allSatisfy { ProcessInfo.processInfo.arguments.contains($0) }
     private static var events = [Event]()
@@ -214,25 +214,37 @@ extension TaskPage {
         // Keep a folded destination visible for this visit without changing the stored preference.
         if !cancel, !draft.existing, folder != nil, book.task(draft.id) != nil { revealedTask = draft.id }
         focus = nil
-        let finish = {
-            guard app.taskDraft?.id == draft.id else { return }
+        let returnID = UUID()
+        let finish: @MainActor (Bool) -> Void = { recovered in
+            guard cardReturnID == returnID, app.taskDraft?.id == draft.id else { return }
+            cardReturnID = nil
             closingGroups = nil
             app.finishEditing(preserve: false)
             #if DEBUG && targetEnvironment(simulator)
+                if recovered { TaskEditorProbe.mark(.recovery) }
                 TaskEditorProbe.mark(.finish)
             #endif
             if tonight { revealTonight([draft.id]) }
         }
         if reduceCardMotion {
-            finish()
+            cardReturnID = returnID
+            finish(false)
         } else {
             withAnimation(LayoMotion.containerLayout, completionCriteria: .logicallyComplete) {
-                closingCard = true
+                cardReturnID = returnID
                 #if DEBUG && targetEnvironment(simulator)
                     TaskEditorProbe.mark(.fade)
                 #endif
             } completion: {
-                finish()
+                finish(false)
+            }
+            // Keyboard dismissal can interrupt the row's return transaction.
+            // Give the spring its full duration before settling a still-pending
+            // close. Neither path can save twice or end a subsequent edit.
+            Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(LayoMotion.containerDuration + 0.10)) }
+                catch { return }
+                finish(true)
             }
         }
     }

@@ -227,12 +227,16 @@ class EditorEvidenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read()
                 for text in ("focus change inside blur", "outside saved finish", "change outside rejected",
-                             "change outside saved finish PRIVATE", "change outside saved"):
+                             "change outside saved finish PRIVATE", "change outside saved",
+                             "change outside saved recovery", "change outside saved finish recovery finish",
+                             "change outside saved recovery recovery finish"):
                     path.write_text(text, "ascii")
                     with self.assertRaises(ValueError):
                         read()
                 path.write_text("focus change outside saved fade blur finish", "ascii")
                 self.assertEqual(read()[-1], "finish")
+                path.write_text("focus change outside saved fade blur recovery finish", "ascii")
+                self.assertEqual(read()[-2:], ["recovery", "finish"])
             self.assertNotIn("PRIVATE", stream.getvalue())
 
 

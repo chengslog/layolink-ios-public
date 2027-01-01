@@ -82,6 +82,19 @@
       "timing": [
         "testTaskPageTiming52"
       ],
+      "card-exit": [
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52",
+        "testLongDraftAnchor52",
+        "testDismissCardToOriginalRow",
+        "testInlineSwitchAndInbox",
+        "testChecklistLiftAndOutsideSave",
+        "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+        "testDProjectCardPreservesHeaderAndNote",
+        "testTodayAndQuickEntry",
+        "testEveningAndLogbook",
+        "testTaskMenusAndEditing"
+      ],
       "title-and-history": [
         "testTaskMenusAndEditing",
         "testTaskPageRoundTrips",
@@ -134,22 +147,43 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "05b7ab9319299637469ed812c52b4a98cb217ddfa945f9f58bff0ca88fc0f479",
-  "created": 1798743609,
-  "nonce": "801ab82260c24915830e7b18cc7f4e05",
+  "inputs": "a8eb2c5651d6604129988582c4f7951b0ce36b2596378f2360c7dc7c2aef65ba",
+  "created": 1798769600,
+  "nonce": "70ef11b23bff4c6aa773071f6743e2f3",
   "checks": {
     "testLongTaskListInteraction52": [
-      "failed/testLongTaskListInteraction52.failed"
+      "failed/testLongTaskListInteraction52.failed",
+      "expanded/card-exit"
     ],
-    "testTasksRootHeaderMotion": [
-      "failed/testTasksRootHeaderMotion.failed",
-      "expanded/header-travel"
+    "testLongProjectInteraction52": [
+      "expanded/card-exit"
     ],
-    "testTodayRootHeaderMotion": [
-      "expanded/header-travel"
+    "testLongDraftAnchor52": [
+      "expanded/card-exit"
     ],
-    "testInvestmentRootHeaderMotion": [
-      "expanded/header-travel"
+    "testDismissCardToOriginalRow": [
+      "expanded/card-exit"
+    ],
+    "testInlineSwitchAndInbox": [
+      "expanded/card-exit"
+    ],
+    "testChecklistLiftAndOutsideSave": [
+      "expanded/card-exit"
+    ],
+    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
+      "expanded/card-exit"
+    ],
+    "testDProjectCardPreservesHeaderAndNote": [
+      "expanded/card-exit"
+    ],
+    "testTodayAndQuickEntry": [
+      "expanded/card-exit"
+    ],
+    "testEveningAndLogbook": [
+      "expanded/card-exit"
+    ],
+    "testTaskMenusAndEditing": [
+      "expanded/card-exit"
     ],
     "testTaskPageTiming52": [
       "touch/timing"
@@ -160,16 +194,11 @@
       "serial-boot-isolation",
       "row-snapshots-and-safe-insets",
       "native-ink-and-reference-bounds",
-      "path-coverage-and-card-exit"
-    ],
-    "testTasksRootHeaderMotion.failed": [
-      "serial-boot-isolation",
-      "row-snapshots-and-safe-insets",
-      "native-ink-and-reference-bounds",
-      "path-coverage-and-card-exit"
+      "path-coverage-and-card-exit",
+      "trace-editor-and-measure-travel"
     ]
   },
-  "hypothesis": "trace-editor-and-measure-travel",
+  "hypothesis": "guarded-interrupted-card-return",
   "compareRelease": true,
-  "key": "e6a5c8cbcc55c6e6e7a6f416a96a6cd1781ffa35ea7d451b9bc3f02f3991a09b"
+  "key": "50ee8a61c72c143845aac749aa292249eb9feccbde3492c646d64ffa62d6ac7f"
 }

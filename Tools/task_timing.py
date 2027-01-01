@@ -17,11 +17,13 @@ def editor_events(device, output):
     if not container.is_absolute() or path.is_symlink() or not path.is_file() or path.stat().st_size > 400:
         raise ValueError("missing editor sequence")
     events = path.read_text("ascii").split()
-    known = {"focus", "blur", "change", "inside", "outside", "submit", "saved", "rejected", "fade", "finish"}
+    known = {"focus", "blur", "change", "inside", "outside", "submit", "saved", "rejected", "fade", "recovery", "finish"}
     if not 1 <= len(events) <= 40 or not set(events) <= known:
         raise ValueError("invalid editor sequence")
     print("D52 EDITOR", *events, flush=True)
     actions = [e for e in events if e not in ("focus", "blur", "inside", "fade")]
+    if actions[-4:] == ["outside", "saved", "recovery", "finish"]:
+        del actions[-2]
     if (actions[-3:] != ["outside", "saved", "finish"] or not actions[:-3]
             or set(actions[:-3]) != {"change"}):
         raise ValueError("incomplete editor sequence")
