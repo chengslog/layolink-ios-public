@@ -49,29 +49,32 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "fe7c3e56cf21ab6de24e2f1dd592e2df9a13da53e6e9a40d84bd33cc0ffd7165",
-  "created": 1798828609,
-  "nonce": "86cf3e73ebc94d38ba8f738c198c7b53",
+  "inputs": "2d95cde8f355298ca4b5dd472ddd151c725b6a8ed07c70839eb11c5423ae6aec",
+  "created": 1798830120,
+  "nonce": "d3a36261370746eabdb2b9ee38ebc781",
   "checks": {
     "testDailyDocument": [
-      "failed/testDailyDocument.failed",
-      "expanded/picker"
+      "failed/testDailyDocument.failed"
     ],
     "testDailyPhoto": [
-      "expanded/picker"
+      "blocked/simulator.photo"
     ]
   },
   "history": {
+    "simulator.photo": [
+      "wait-for-cold-dock-geometry"
+    ],
     "testDailyDocument.failed": [
       "",
       "isolate-picker-and-message-controls",
       "local-files-provider-and-point-precision",
       "files-confirm-and-late-delegate",
       "import-owned-copy-from-provider",
-      "snapshot-files-sheet-before-hitting-commands"
+      "snapshot-files-sheet-before-hitting-commands",
+      "wait-for-cold-dock-geometry"
     ]
   },
-  "hypothesis": "wait-for-cold-dock-geometry",
+  "hypothesis": "boot-after-optimized-build",
   "compareRelease": false,
-  "key": "98a7b00dfb14591158ff4668d6f004626f971bf83d38ddd8196d336540e0e389"
+  "key": "7229cd77ea71443bc8c7d6d7f38e58ea89b7ed9b814b7124ed99156397288d28"
 }

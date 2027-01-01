@@ -315,10 +315,11 @@ def simulator(pair, lane, times):
         try:
             with timed(times, "prepare." + lane):
                 device = str(uuid.UUID(output([*SIM, phase, name, *pair]))).upper()
-                phase = "boot"
-                output([*SIM, phase, device])
-                phase = "bootstatus"
-                output([*SIM, phase, device, "-b"])
+                if lane != "ui":
+                    phase = "boot"
+                    output([*SIM, phase, device])
+                    phase = "bootstatus"
+                    output([*SIM, phase, device, "-b"])
         except ERRORS as error:
             print("BLOCKED", lane, phase, type(error).__name__, flush=True)
             raise
@@ -389,6 +390,11 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
         if error:
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
+    # On a small hosted Mac, building the optimized target for many minutes
+    # beside SpringBoard can leave both Photos and app launches unresponsive.
+    # Use the same destination, but boot it only when the UI binary is ready.
+    with timed(times, "boot.ui"):
+        output([*SIM, "bootstatus", device, "-b"])
     if "testDailyDocument" in tests:
         try:
             document_sample(device)
@@ -404,7 +410,8 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
         picture.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
         try:
             output([*SIM,"addmedia",device,str(picture)])
-        except ERRORS:
+        except ERRORS as error:
+            print("BLOCKED simulator.photo", type(error).__name__, flush=True)
             outcomes["testDailyPhoto"] = ("blocked","simulator.photo")
             tests = [test for test in tests if test != "testDailyPhoto"]
     size = batch_size or max(len(tests), 1)
