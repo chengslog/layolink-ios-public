@@ -4,19 +4,38 @@ import UniformTypeIdentifiers
 import ImageIO
 import QuickLook
 
+/// The document picker imports a byte-for-byte copy instead of opening a
+/// provider's editable original. Only a regular file in our own temporary
+/// directory is ever protected and removed here. Retain it through retries.
+final class AssistantDocumentCopy {
+    let url: URL
+    private let temporary: Bool
+    init(_ url: URL) {
+        self.url = url
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let properties = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+        temporary = url.isFileURL && url.resolvingSymlinksInPath().path.hasPrefix(root + "/") &&
+            properties?.isRegularFile == true && properties?.isSymbolicLink != true
+        if temporary {
+            try? FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:url.path)
+        }
+    }
+    deinit { if temporary { try? FileManager.default.removeItem(at:url) } }
+}
+
 /// Both pickers report once, including cancellation. The delegate URL order
 /// and PHPicker's explicit numbered order survive asynchronous transfers.
 struct AssistantDocumentPicker: UIViewControllerRepresentable {
     let multiple: Bool
-    let finish: ([URL]) -> Void
+    let finish: ([AssistantDocumentCopy]) -> Void
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private var completion: (([URL]) -> Void)?
-        init(_ completion: @escaping ([URL]) -> Void) { self.completion = completion }
+        private var completion: (([AssistantDocumentCopy]) -> Void)?
+        init(_ completion: @escaping ([AssistantDocumentCopy]) -> Void) { self.completion = completion }
         private func deliver(_ urls: [URL]) {
             let callback = completion
             completion = nil
-            callback?(urls)
+            callback?(urls.map(AssistantDocumentCopy.init))
         }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             deliver(urls)
@@ -25,7 +44,7 @@ struct AssistantDocumentPicker: UIViewControllerRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
         picker.allowsMultipleSelection = multiple
         picker.delegate = context.coordinator
         return picker
@@ -62,15 +81,15 @@ struct AssistantPhotoPicker: UIViewControllerRepresentable {
 typealias AssistantAttachmentReader = StudioAttachmentReader<AssistantAttachmentSource>
 
 enum AssistantAttachmentSource: StudioAttachmentInput {
-    case photo(NSItemProvider), capture(Data), file(URL), link(String)
+    case photo(NSItemProvider), capture(Data), file(AssistantDocumentCopy), link(String)
     func placeholder(_ ordinal: Int) -> StudioAttachment {
         switch self {
         case .photo(let provider):
             return StudioAttachment(kind: .photo, name: provider.suggestedName?.nonempty ?? "照片 \(ordinal)")
         case .capture(let data):
             return StudioAttachment(kind: .photo, name: "拍摄照片 \(ordinal)", size: data.count)
-        case .file(let url):
-            return StudioAttachment(kind: .file, name: url.lastPathComponent)
+        case .file(let copy):
+            return StudioAttachment(kind: .file, name: copy.url.lastPathComponent)
         case .link(let link):
             return StudioAttachment(kind: .link, name: URL(string: link)?.host ?? "链接", source: link)
         }
@@ -124,7 +143,7 @@ enum AssistantAttachmentSource: StudioAttachmentInput {
         case .link(let address):
             return StudioAttachmentOutput(text:"", size:address.utf8.count)
         case .capture(let image): (data, type) = (image, .image)
-        case .file(let url): (data, type) = try Self.bytes(url)
+        case .file(let copy): (data, type) = try Self.bytes(copy.url)
         case .photo(let provider): (data, type) = (try await Self.photoBytes(provider), .image)
         }
         try Task.checkCancellation()

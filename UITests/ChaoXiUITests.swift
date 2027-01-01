@@ -2846,24 +2846,34 @@ final class ChaoXiUITests: XCTestCase {
         choice.tap()
         // Multiple selection stays in Files until the enabled import button
         // is pressed. A second tap on the row would deselect the document.
-        let pattern = NSPredicate(format:"label MATCHES[c] %@", "(Open|Done|Choose|Add|Import|打开|加入|添加|导入|选取|确定|完成|好)([（( ].*)?")
-        for attempt in 1...3 {
+        let names = ["Open","Done","Choose","Add","Import","打开","加入","添加","导入","选取","确定","完成","好","选择","确认","OK"]
+        let pattern = NSPredicate(format:"label MATCHES[c] %@", "(" + names.joined(separator:"|") + ").*")
+        let candidates = app.buttons.matching(pattern)
+        for step in 1...3 {
             if preview.waitForExistence(timeout:2) { break }
-            let actions = app.buttons.matching(pattern).allElementsBoundByIndex
-            let active = actions.filter { $0.isEnabled && $0.isHittable }
-            print("D52 PICKER \(10+attempt) \(item.exists ? 1 : 0) \(actions.count) \(active.count) \(app.alerts.count)")
-            if let action = active.first {
-                action.tap()
+            let buttons = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }
+            let actions = candidates.allElementsBoundByIndex.filter { $0.isEnabled && $0.isHittable }
+            let attach = app.buttons["assistant.attach"].firstMatch
+            let remove = app.buttons.matching(identifier:"assistant.attachment.remove").count
+            let composer = attach.exists && attach.isHittable
+            print("D52 PICKER \(10+step) \(item.exists ? 1 : 0) \(actions.count) \(app.alerts.count) \(composer ? 1 : 0) \(remove)")
+            if step != 2 {
+                for button in buttons.prefix(20) {
+                    let rect = button.frame
+                    let category = names.firstIndex(where:button.label.hasPrefix) ?? 99
+                    print("D52 PICKER \(20+step) \(category) \(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(Int(rect.height)) \(button.isEnabled ? 1 : 0) \(button.isSelected ? 1 : 0)")
+                }
+            }
+            // Prefer Open to any selection-mode toolbar action with the same prefix.
+            let open = actions.first { ["Open","打开","导入","完成","确定","Done","好"].contains($0.label) } ?? actions.first
+            if let open {
+                let rect = open.frame
+                print("D52 PICKER \(30+step) \(Int(rect.midX)) \(Int(rect.midY))")
+                if step == 1 { open.tap() }
+                else { open.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap() }
             } else if let label = app.staticTexts.matching(pattern).allElementsBoundByIndex.first(where:{ $0.isHittable }) {
                 label.tap()
-            } else {
-                let buttons = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }
-                for button in buttons.prefix(12) {
-                    let rect = button.frame
-                    print("D52 PICKER 20 \(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(Int(rect.height)) \(button.isEnabled ? 1 : 0) \(button.isSelected ? 1 : 0)")
-                }
-                break
-            }
+            } else { break }
         }
         XCTAssertTrue(preview.waitForExistence(timeout:8))
         sendAttachment(app)
