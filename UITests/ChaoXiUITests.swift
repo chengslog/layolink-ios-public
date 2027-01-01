@@ -2846,33 +2846,51 @@ final class ChaoXiUITests: XCTestCase {
         choice.tap()
         // Multiple selection stays in Files until the enabled import button
         // is pressed. A second tap on the row would deselect the document.
-        let names = ["Open","Done","Choose","Add","Import","打开","加入","添加","导入","选取","确定","完成","好","选择","确认","OK"]
-        let pattern = NSPredicate(format:"label MATCHES[c] %@", "(" + names.joined(separator:"|") + ").*")
-        let candidates = app.buttons.matching(pattern)
-        for step in 1...3 {
-            if preview.waitForExistence(timeout:2) { break }
-            let buttons = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }
-            let actions = candidates.allElementsBoundByIndex.filter { $0.isEnabled && $0.isHittable }
-            let attach = app.buttons["assistant.attach"].firstMatch
-            let remove = app.buttons.matching(identifier:"assistant.attachment.remove").count
-            let composer = attach.exists && attach.isHittable
-            print("D52 PICKER \(10+step) \(item.exists ? 1 : 0) \(actions.count) \(app.alerts.count) \(composer ? 1 : 0) \(remove)")
-            if step != 2 {
-                for button in buttons.prefix(20) {
-                    let rect = button.frame
-                    let category = names.firstIndex(where:button.label.hasPrefix) ?? 99
-                    print("D52 PICKER \(20+step) \(category) \(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(Int(rect.height)) \(button.isEnabled ? 1 : 0) \(button.isSelected ? 1 : 0)")
+        let names = ["Open","Done","Choose","Add","Import","打开","加入","添加","导入","选取","确定","完成","好","选择","确认","OK","Cancel","取消","Close","关闭","浏览","Browse","Select","更多","操作","Allow","允许","继续","Continue"]
+        let bounds = app.frame
+        let origin = app.coordinate(withNormalizedOffset:.zero)
+        var last: CGRect?
+        for step in 1...5 {
+            if preview.waitForExistence(timeout:3) { break }
+            // Resolve both position and action from one immutable accessibility
+            // hierarchy. Live indices become invalid during a Files transition.
+            guard let snapshot = try? app.snapshot() else { continue }
+            var nodes: [any XCUIElementSnapshot] = [snapshot]
+            var index = 0
+            while index < nodes.count && nodes.count < 2000 {
+                let children = nodes[index].children
+                nodes.append(contentsOf:children)
+                index += 1
+            }
+            let buttons = nodes.filter {
+                $0.elementType == .button && !$0.frame.isEmpty && $0.frame.intersects(bounds)
+            }
+            let sample = nodes.first(where:{ $0.elementType == .cell && $0.label.contains("DailySample") })
+            let sheet = nodes.contains { $0.elementType == .sheet }
+            let alert = nodes.contains { $0.elementType == .alert }
+            print("D52 PICKER \(10+step) \(sample == nil ? 0 : 1) \(buttons.count) \(alert ? 1 : 0) \(sheet ? 1 : 0)")
+            var options: [(Int,CGRect)] = []
+            for button in buttons.prefix(35) {
+                let rect = button.frame
+                let code = names.firstIndex(where:{ button.label.hasPrefix($0) }) ?? 99
+                if step < 4 {
+                    print("D52 PICKER \(20+step) \(code) \(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(Int(rect.height)) \(button.isEnabled ? 1 : 0) \(button.isSelected ? 1 : 0)")
+                }
+                guard button.isEnabled && !button.identifier.hasPrefix("assistant.") else { continue }
+                if code <= 15 || (alert && code >= 25 && code < names.count) {
+                    let rank = code == 13 || code == 9 ? 2 : (rect.midX > bounds.midX ? 0 : 1)
+                    options.append((rank,rect))
                 }
             }
-            // Prefer Open to any selection-mode toolbar action with the same prefix.
-            let open = actions.first { ["Open","打开","导入","完成","确定","Done","好"].contains($0.label) } ?? actions.first
-            if let open {
-                let rect = open.frame
+            if let action = options.sorted(by:{ $0.0 < $1.0 }).first(where:{ $0.1 != last }) {
+                let rect = action.1
+                last = rect
                 print("D52 PICKER \(30+step) \(Int(rect.midX)) \(Int(rect.midY))")
-                if step == 1 { open.tap() }
-                else { open.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap() }
-            } else if let label = app.staticTexts.matching(pattern).allElementsBoundByIndex.first(where:{ $0.isHittable }) {
-                label.tap()
+                origin.withOffset(CGVector(dx:rect.midX,dy:rect.midY)).tap()
+            } else if !alert, let sample, sample.isEnabled && !sample.isSelected && step <= 3 {
+                let rect = sample.frame
+                origin.withOffset(CGVector(dx:rect.midX,dy:rect.minY+rect.height*0.35)).tap()
+                last = nil
             } else { break }
         }
         XCTAssertTrue(preview.waitForExistence(timeout:8))

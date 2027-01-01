@@ -45,15 +45,12 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "8a3ae0ed9b55802e8392fc9c4bb346a32f504df155c2da0d993d641ecf3535cb",
-  "created": 1798825713,
-  "nonce": "6a2aea7e664f4fc3b186dd0a75a9d197",
+  "inputs": "22078f7645f6094cc8ff5d2711e5d862118101d064257d6b73cafad7a6f89ba0",
+  "created": 1798827339,
+  "nonce": "4d216f83922342fea2f825c0912b5e03",
   "checks": {
     "testDailyDocument": [
       "failed/testDailyDocument.failed"
-    ],
-    "device": [
-      "touch/device"
     ]
   },
   "history": {
@@ -61,10 +58,11 @@
       "",
       "isolate-picker-and-message-controls",
       "local-files-provider-and-point-precision",
-      "files-confirm-and-late-delegate"
+      "files-confirm-and-late-delegate",
+      "import-owned-copy-from-provider"
     ]
   },
-  "hypothesis": "import-owned-copy-from-provider",
+  "hypothesis": "snapshot-files-sheet-before-hitting-commands",
   "compareRelease": false,
-  "key": "98bd316eb5a8927eb5566909ba493d70e9c20552935f6aee5ac951ea06404bc6"
+  "key": "528ba35921f1c48ac35741a81f756eba8522776c9ac4d1dae7ea0ceffd96562c"
 }
