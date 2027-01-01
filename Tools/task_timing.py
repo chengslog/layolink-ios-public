@@ -7,7 +7,25 @@ import shutil
 
 
 TEST = "testTaskPageTiming52"
+EDITOR_TEST = "testLongTaskListInteraction52"
 ROUTES = ("inbox", "today", "logbook", "project", "update", "back")
+
+
+def editor_events(device, output):
+    container = Path(output(["xcrun", "simctl", "get_app_container", device, "com.chengslog.chaoxi", "data"]))
+    path = container / "tmp/task-editor-52.txt"
+    if not container.is_absolute() or path.is_symlink() or not path.is_file() or path.stat().st_size > 400:
+        raise ValueError("missing editor sequence")
+    events = path.read_text("ascii").split()
+    known = {"focus", "blur", "change", "inside", "outside", "submit", "saved", "rejected", "fade", "finish"}
+    if not 1 <= len(events) <= 40 or not set(events) <= known:
+        raise ValueError("invalid editor sequence")
+    print("D52 EDITOR", *events, flush=True)
+    actions = [e for e in events if e not in ("focus", "blur", "inside", "fade")]
+    if (actions[-3:] != ["outside", "saved", "finish"] or not actions[:-3]
+            or set(actions[:-3]) != {"change"}):
+        raise ValueError("incomplete editor sequence")
+    return events
 
 
 def samples(device, output):

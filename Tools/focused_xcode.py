@@ -176,7 +176,7 @@ class Cases:
             self.context.append(line)
         elif re.fullmatch(r"ROOT SAFE bar=" + self.frame + " button=" + self.frame, line):
             print(line, flush=True)
-        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|EXIT|SETTLE)(?: -?\d{1,6}){1,20}", line):
+        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|ENTRY|EXIT|PRESENT|POSITION|SETTLE)(?: -?\d{1,6}){1,20}", line):
             print(line, flush=True)
             self.context.append(line)
         elif re.fullmatch(r"CONTROL [a-zA-Z0-9_.:-]{1,65} " + self.frame, line):
@@ -370,8 +370,10 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
     size = batch_size or len(tests)
-    ordinary = [name for name in tests if name not in (task_timing.TEST, COMPACT_TEST)]
+    ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST)]
     batches = [ordinary[i:i + size] for i in range(0, len(ordinary), size)]
+    if task_timing.EDITOR_TEST in tests:
+        batches.append([task_timing.EDITOR_TEST])
     if task_timing.TEST in tests:
         # Measure after the other work, with the same already-built UI test binary.
         batches.append([task_timing.TEST])
@@ -381,6 +383,13 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
                 outcomes.update(test_batch(cmd, batch, folder / ("batch-" + str(index))))
             except ERRORS:
                 outcomes.update(dict.fromkeys(batch, ("unverified", "ui.runner")))
+        if batch == [task_timing.EDITOR_TEST]:
+            try:
+                task_timing.editor_events(device, output)
+            except ERRORS as error:
+                print("TIMING incomplete editor evidence", type(error).__name__, flush=True)
+                if outcomes[task_timing.EDITOR_TEST] == PASSED:
+                    outcomes[task_timing.EDITOR_TEST] = ("unverified", "editor.sequence")
         if batch == [task_timing.TEST] and outcomes[task_timing.TEST] == PASSED:
             try:
                 task_timing.summarize(task_timing.samples(device, output), "candidate-O")

@@ -2,6 +2,23 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+#if DEBUG && targetEnvironment(simulator)
+// Only the isolated long-list test can record this sequence. No field text,
+// model keys, coordinates or other user values can enter the event file.
+@MainActor private enum TaskEditorProbe {
+    enum Event: String { case focus, blur, change, inside, outside, submit, saved, rejected, fade, finish }
+    private static let enabled = ["-ChaoXiScreens", "-TestStorage", "-TaskRows52", "-TaskEditor52"]
+        .allSatisfy { ProcessInfo.processInfo.arguments.contains($0) }
+    private static var events = [Event]()
+    static func mark(_ event: Event) {
+        guard enabled, events.count < 40, events.last != event else { return }
+        events.append(event)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("task-editor-52.txt")
+        try? events.map(\.rawValue).joined(separator: " ").write(to: file, atomically: true, encoding: .ascii)
+    }
+}
+#endif
+
 extension TaskPage {
     var taskText: String {
         guard let draft = app.taskDraft else { return "" }
@@ -54,7 +71,14 @@ extension TaskPage {
                     if layout.pinnedActions > 0 { taskActions(draft) }
                 }
                 .frame(height: folded ? origin?.height : layout.pinnedHeight + layout.viewport, alignment: .top)
-                .background { Color.clear.contentShape(Rectangle()).onTapGesture { focus = nil } }
+                .background {
+                    Color.clear.contentShape(Rectangle()).onTapGesture {
+                        #if DEBUG && targetEnvironment(simulator)
+                            TaskEditorProbe.mark(.inside)
+                        #endif
+                        focus = nil
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .taskSurface(radius)
                 .accessibilityAction(named: Text("保存并收起")) { closeTaskCard() }
@@ -123,6 +147,9 @@ extension TaskPage {
                     }
                 }
                 .onChange(of: focus) { _, next in
+                    #if DEBUG && targetEnvironment(simulator)
+                        TaskEditorProbe.mark(next == nil ? .blur : .focus)
+                    #endif
                     if case .check(let id) = next {
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(120))
@@ -164,6 +191,9 @@ extension TaskPage {
     }
 
     private func closeTaskCard(cancel: Bool = false, tapOutside: Bool = false) {
+        #if DEBUG && targetEnvironment(simulator)
+            TaskEditorProbe.mark(tapOutside ? .outside : .submit)
+        #endif
         guard let draft = app.taskDraft, !closingCard, panel == nil else { return }
         let tonight = !cancel && !draft.item.done && draft.item.isEvening(app.day)
             && book.task(draft.id)?.isEvening(app.day) != true && draft.item.title.nonempty != nil
@@ -171,7 +201,15 @@ extension TaskPage {
         // the original section positions until the return animation finishes.
         let before: [TaskBucket]? = draft.existing && !cancel && !reduceCardMotion
             ? (embeddedHome ? app.todayPreview() : buckets) : nil
-        guard cancel || app.commitTaskCard(in: scope, tapOutside: tapOutside) else { return }
+        guard cancel || app.commitTaskCard(in: scope, tapOutside: tapOutside) else {
+            #if DEBUG && targetEnvironment(simulator)
+                TaskEditorProbe.mark(.rejected)
+            #endif
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+            TaskEditorProbe.mark(.saved)
+        #endif
         closingGroups = before
         // Keep a folded destination visible for this visit without changing the stored preference.
         if !cancel, !draft.existing, folder != nil, book.task(draft.id) != nil { revealedTask = draft.id }
@@ -180,6 +218,9 @@ extension TaskPage {
             guard app.taskDraft?.id == draft.id else { return }
             closingGroups = nil
             app.finishEditing(preserve: false)
+            #if DEBUG && targetEnvironment(simulator)
+                TaskEditorProbe.mark(.finish)
+            #endif
             if tonight { revealTonight([draft.id]) }
         }
         if reduceCardMotion {
@@ -187,6 +228,9 @@ extension TaskPage {
         } else {
             withAnimation(LayoMotion.containerLayout, completionCriteria: .logicallyComplete) {
                 closingCard = true
+                #if DEBUG && targetEnvironment(simulator)
+                    TaskEditorProbe.mark(.fade)
+                #endif
             } completion: {
                 finish()
             }
@@ -343,6 +387,9 @@ struct TaskCard: View {
                     .frame(minHeight: 44, alignment: .top).focused(focus, equals: .title)
                     .submitLabel(.done).onSubmit { if row.title.nonempty != nil { save() } }
                     .onChange(of: draft.item.title) { _, t in
+                        #if DEBUG && targetEnvironment(simulator)
+                            TaskEditorProbe.mark(.change)
+                        #endif
                         if t.hasSuffix("\n") {
                             draft.item.title = t.trimmed
                             if t.nonempty != nil { save() }

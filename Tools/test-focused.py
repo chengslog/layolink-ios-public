@@ -215,6 +215,27 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.seen, {TRAY: ("failed", "attachment.overlap"), VOICE: ("failed", "keyboard.focus")})
 
 
+class EditorEvidenceTests(unittest.TestCase):
+    def test_only_complete_outside_save_and_known_events(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "tmp", "task-editor-52.txt")
+            path.parent.mkdir()
+            def read():
+                return x.task_timing.editor_events("test", lambda _: folder)
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                with self.assertRaises(ValueError):
+                    read()
+                for text in ("focus change inside blur", "outside saved finish", "change outside rejected",
+                             "change outside saved finish PRIVATE", "change outside saved"):
+                    path.write_text(text, "ascii")
+                    with self.assertRaises(ValueError):
+                        read()
+                path.write_text("focus change outside saved fade blur finish", "ascii")
+                self.assertEqual(read()[-1], "finish")
+            self.assertNotIn("PRIVATE", stream.getvalue())
+
+
 class RunnerTests(unittest.TestCase):
     """Run the real scheduling, selectors, log checker, timing and cleanup against fake commands."""
     def setUp(self):

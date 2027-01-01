@@ -14,6 +14,11 @@
       "compact-phone": [
         "testCompactPhoneHeaderAndTasks52"
       ],
+      "header-travel": [
+        "testTodayRootHeaderMotion",
+        "testTasksRootHeaderMotion",
+        "testInvestmentRootHeaderMotion"
+      ],
       "navigation": [
         "testTodayHeadingAndTabTrack260",
         "testStableNavigation49",
@@ -129,58 +134,42 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "3544894804d82c1e24f743bb579c9870a6fa3f8be67ca54c7529ca8f2bb9743d",
-  "created": 1798741276,
-  "nonce": "da450e36bad1485cab2b80f60e795d1c",
+  "inputs": "05b7ab9319299637469ed812c52b4a98cb217ddfa945f9f58bff0ca88fc0f479",
+  "created": 1798743609,
+  "nonce": "801ab82260c24915830e7b18cc7f4e05",
   "checks": {
     "testLongTaskListInteraction52": [
       "failed/testLongTaskListInteraction52.failed"
     ],
     "testTasksRootHeaderMotion": [
-      "failed/testTasksRootHeaderMotion.failed"
+      "failed/testTasksRootHeaderMotion.failed",
+      "expanded/header-travel"
     ],
     "testTodayRootHeaderMotion": [
-      "failed/testTodayRootHeaderMotion.failed"
-    ],
-    "testCompactPhoneHeaderAndTasks52": [
-      "failed/testCompactPhoneHeaderAndTasks52.failed"
+      "expanded/header-travel"
     ],
     "testInvestmentRootHeaderMotion": [
-      "failed/testInvestmentRootHeaderMotion.failed"
+      "expanded/header-travel"
     ],
-    "testRootHeaderLargeTypeDarkAndNarrow": [
-      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed"
+    "testTaskPageTiming52": [
+      "touch/timing"
     ]
   },
   "history": {
-    "testCompactPhoneHeaderAndTasks52.failed": [
-      "serial-boot-isolation",
-      "row-snapshots-and-safe-insets",
-      "native-ink-and-reference-bounds"
-    ],
-    "testInvestmentRootHeaderMotion.failed": [
-      "native-ink-and-reference-bounds"
-    ],
     "testLongTaskListInteraction52.failed": [
       "serial-boot-isolation",
       "row-snapshots-and-safe-insets",
-      "native-ink-and-reference-bounds"
-    ],
-    "testRootHeaderLargeTypeDarkAndNarrow.failed": [
-      "native-ink-and-reference-bounds"
+      "native-ink-and-reference-bounds",
+      "path-coverage-and-card-exit"
     ],
     "testTasksRootHeaderMotion.failed": [
       "serial-boot-isolation",
       "row-snapshots-and-safe-insets",
-      "native-ink-and-reference-bounds"
-    ],
-    "testTodayRootHeaderMotion.failed": [
-      "serial-boot-isolation",
-      "row-snapshots-and-safe-insets",
-      "native-ink-and-reference-bounds"
+      "native-ink-and-reference-bounds",
+      "path-coverage-and-card-exit"
     ]
   },
-  "hypothesis": "path-coverage-and-card-exit",
-  "compareRelease": false,
-  "key": "108a92b4c2162f9db8b463e678b12aa520eb5099d40fe2d02e61395ccdfad2a1"
+  "hypothesis": "trace-editor-and-measure-travel",
+  "compareRelease": true,
+  "key": "e6a5c8cbcc55c6e6e7a6f416a96a6cd1781ffa35ea7d451b9bc3f02f3991a09b"
 }

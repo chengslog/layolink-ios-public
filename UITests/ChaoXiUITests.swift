@@ -788,6 +788,8 @@ final class ChaoXiUITests: XCTestCase {
             metrics52("CARD", barEnd, y, frame.minY, frame.height)
             XCTAssertGreaterThan(y - barEnd, 22)
             XCTAssertGreaterThan(top - y, 22)
+            metrics52("ENTRY", CGFloat(app.keyboards.count), CGFloat(app.alerts.count),
+                      card.isHittable ? 1 : 0, CGFloat(app.descendants(matching: .menu).count))
             let began = ProcessInfo.processInfo.systemUptime
             point.withOffset(CGVector(dx: x, dy: y)).tap()
             let tapped = ProcessInfo.processInfo.systemUptime
@@ -797,6 +799,11 @@ final class ChaoXiUITests: XCTestCase {
             let elapsed = ProcessInfo.processInfo.systemUptime - tapped
             metrics52("EXIT", CGFloat(tapped - began), CGFloat(elapsed), closed ? 1 : 0,
                       card.exists ? 1 : 0, CGFloat(app.keyboards.count), CGFloat(app.alerts.count))
+            if !closed {
+                let field = app.descendants(matching: .any).matching(identifier: "task.title").firstMatch
+                metrics52("PRESENT", card.isHittable ? 1 : 0, field.exists ? 1 : 0,
+                          field.isHittable ? 1 : 0, app.buttons["undo"].exists ? 1 : 0)
+            }
             XCTAssertTrue(closed)
             XCTAssertFalse(card.exists)
             return
@@ -3117,7 +3124,7 @@ final class ChaoXiUITests: XCTestCase {
     }
 
     @MainActor func testLongTaskListInteraction52() {
-        let app = boot(extraArguments: ["-TaskRows52"])
+        let app = boot(extraArguments: ["-TaskRows52", "-TaskEditor52"])
         tap(app, "tab.tasks")
         tap(app, "list.inbox")
         let row = find(app, "task.inbox-0")
@@ -3331,11 +3338,31 @@ final class ChaoXiUITests: XCTestCase {
         (tab: "tab.journal", title: "投资手记", hero: "market.chart"),
     ]
 
-    @MainActor private func dragFeed(_ app: XCUIApplication, by distance: CGFloat) {
+    @MainActor private func dragFeed(_ app: XCUIApplication, by distance: CGFloat, precise: Bool = false) {
         // Lift at zero velocity so a short drag can genuinely stop mid-travel.
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.52))
         start.press(forDuration: 0.04, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
-                    withVelocity: .slow, thenHoldForDuration: 0.32)
+                    withVelocity: .slow, thenHoldForDuration: precise ? 0.8 : 0.32)
+    }
+
+    @MainActor private func middleOfHeaderTravel(
+        _ app: XCUIApplication, hero: XCUIElement, origin: CGRect
+    ) -> CGRect {
+        dragFeed(app, by: -40, precise: true)
+        let position = settledFrame(hero)
+        let displacement = origin.minY - position.minY
+        // A simulated pan can coast past the compact stop when movement
+        // events coalesce. Measure actual card displacement independently.
+        // Past the 34 pt collapse the card travels point for point.
+        if displacement > 34 * 0.15 && displacement < 34 * 0.85 { return position }
+        let scroll = displacement < 34 ? displacement * 64 / 34 : 64 + displacement - 34
+        let delta = scroll - 32
+        metrics52("POSITION", displacement, scroll, delta)
+        // One measured correction to the input, including the pan dead zone.
+        // The logo, heading and the required intermediate range are all
+        // asserted separately at the resulting stationary position.
+        dragFeed(app, by: delta + (delta < 0 ? -8 : 8), precise: true)
+        return settledFrame(hero)
     }
 
     @MainActor private func checkRootMark(
@@ -3407,8 +3434,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertEqual(card.minY - initial.minY, 90, accuracy: 1)
         checkRootMark(app, heading: heading, mark: mark, origin: initial, progress: 0)
 
-        dragFeed(app, by: -40)
-        let middle = settledFrame(hero)
+        let middle = middleOfHeaderTravel(app, hero: hero, origin: card)
         // Independent observable: the first card travels 34pt over 64pt
         // of scrolling. Do not infer progress from the logo under test.
         let fraction = (card.minY - middle.minY) / 34
@@ -3427,7 +3453,7 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertTrue(find(app, page.tab).isSelected)
         XCTAssertEqual(settledFrame(mark), paused)
         XCTAssertEqual(hero.frame.minY, middle.minY, accuracy: 1)
-        dragFeed(app, by: 22)
+        dragFeed(app, by: 22, precise: true)
         let reversed = (card.minY - settledFrame(hero).minY) / 34
         metrics52("MOTION", reversed, hero.frame.minY, mark.frame.width)
         XCTAssertLessThan(reversed, fraction)

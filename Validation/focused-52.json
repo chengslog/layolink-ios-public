@@ -12,6 +12,11 @@
     "compact-phone": [
       "testCompactPhoneHeaderAndTasks52"
     ],
+    "header-travel": [
+      "testTodayRootHeaderMotion",
+      "testTasksRootHeaderMotion",
+      "testInvestmentRootHeaderMotion"
+    ],
     "navigation": [
       "testTodayHeadingAndTabTrack260",
       "testStableNavigation49",
