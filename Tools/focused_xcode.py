@@ -178,7 +178,7 @@ class Cases:
             self.context.append(line)
         elif re.fullmatch(r"ROOT SAFE bar=" + self.frame + " button=" + self.frame, line):
             print(line, flush=True)
-        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|ENTRY|EXIT|PRESENT|POSITION|SETTLE|PROJECT|BACKDROP|CLOSE|DRAFT)(?: -?\d{1,6}){1,20}", line):
+        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|ENTRY|EXIT|PRESENT|POSITION|SETTLE|PROJECT|BACKDROP|CLOSE|DRAFT|DRAG|PRESS|MOVE|PLACED|UNDOTAP|INSPECT|LOOKUP)(?: -?\d{1,6}){1,20}", line):
             print(line, flush=True)
             self.context.append(line)
         elif re.fullmatch(r"CONTROL [a-zA-Z0-9_.:-]{1,65} " + self.frame, line):
@@ -204,8 +204,15 @@ class Cases:
                 self.context.append(detail[0])
             if re.search(r"\b(?:XCTAssert\w*|XCTFail)\b", line):
                 self.assertion = True
-            if "keyboard" in line.lower() or "focus" in line.lower():
+            # The temporary checkout itself is named "focused-…". Classify
+            # only the diagnostic text and never print free-form messages.
+            message = line.partition("error:")[2].lower()
+            if re.search(r"\b(keyboards?|focus|first responder)\b", message):
                 self.issue = "keyboard.focus"
+            elif "failed to tap" in message:
+                self.issue = "gesture.tap"
+            elif "failed to press" in message or "failed to synthesize" in message:
+                self.issue = "gesture.press"
 
     def finish(self, code, summary):
         counts = dict(totalTestCount=len(self.seen), expectedFailures=0)
@@ -226,7 +233,7 @@ class Cases:
         return records
 
 
-def test_batch(command, tests, folder):
+def test_batch(command, tests, folder, inspection=None):
     if not tests or len(set(tests)) != len(tests) or any(not re.fullmatch(r"test[A-Za-z0-9_]+", t) for t in tests):
         raise ValueError("refusing non-exact XCTest selection")
     folder.mkdir()
@@ -236,6 +243,8 @@ def test_batch(command, tests, folder):
     evidence = Cases(tests)
     with (folder / "simulator.log").open("x", encoding="utf8") as log:
         def observe(line):
+            if inspection and line == "D52 INSPECT 100":
+                inspection()
             if Cases.case.fullmatch(line) or re.fullmatch(r"\*\* TEST (?:EXECUTE )?SUCCEEDED \*\*", line):
                 log.write(line + "\n")
             evidence.observe(line)
@@ -369,7 +378,7 @@ def ui_command(folder, device):
 
 
 def ui_run(folder, device, tests, batch_size, outcomes, times):
-    if task_timing.TEST in tests or route_profile.CONTROL in tests:
+    if any(t in tests for t in (task_timing.TEST, route_profile.CONTROL, route_profile.INSPECT)):
         route_profile.instrument(ROOT, ROOT, folder / "instrumented")
     cmd = ui_command(folder, device)
     with timed(times, "compile.ui"):
@@ -378,10 +387,12 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
     size = batch_size or len(tests)
-    ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST, route_profile.CONTROL)]
+    ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST, route_profile.CONTROL, route_profile.INSPECT)]
     batches = [ordinary[i:i + size] for i in range(0, len(ordinary), size)]
     if task_timing.EDITOR_TEST in tests:
         batches.append([task_timing.EDITOR_TEST])
+    if route_profile.INSPECT in tests:
+        batches.append([route_profile.INSPECT])
     if route_profile.CONTROL in tests:
         batches.append([route_profile.CONTROL])
     if task_timing.TEST in tests:
@@ -390,12 +401,29 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
     for index, batch in enumerate(batches):
         with timed(times, "tests." + str(index + 1)):
             try:
-                outcomes.update(test_batch(cmd, batch, folder / ("batch-" + str(index))))
+                directory = folder / ("batch-" + str(index))
+                if batch == [route_profile.INSPECT]:
+                    # A separate inspection, never concurrent with timings.
+                    with ThreadPoolExecutor(max_workers=1) as worker:
+                        samples = []
+
+                        def inspect():
+                            if not samples:
+                                samples.append(worker.submit(route_profile.sample_inspection, device, output, directory))
+
+                        outcomes.update(test_batch(cmd, batch, directory, inspection=inspect))
+                        if samples:
+                            samples[0].result()
+                        else:
+                            print("PROFILE lookup missing signal", flush=True)
+                else:
+                    outcomes.update(test_batch(cmd, batch, directory))
             except ERRORS:
                 outcomes.update(dict.fromkeys(batch, ("unverified", "ui.runner")))
         if batch == [task_timing.EDITOR_TEST]:
             try:
                 task_timing.editor_events(device, output)
+                route_profile.drag_status(route_profile.container(device, output))
             except ERRORS as error:
                 print("TIMING incomplete editor evidence", type(error).__name__, flush=True)
                 if outcomes[task_timing.EDITOR_TEST] == PASSED:

@@ -11,6 +11,7 @@ import time
 import uuid
 
 CONTROL = "testTaskRouteControls53"
+INSPECT = "testTaskRouteLookups53"
 BUNDLE = "com.chengslog.chaoxi"
 KEYS = ("inbox", "today", "logbook", "project", "someday")
 FIELDS = """
@@ -90,6 +91,11 @@ def instrument(root, source, scratch):
         new = new.replace(line, line + "\n                Thread.sleep(forTimeInterval: 2.65)")
     edit(tests, old, new)
 
+    after(core, '                    workspace.prepareTaskRows(on: day)',
+          '                    if args.contains("-InspectRoutes53") {\n'
+          '                        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("route-inspect.pid")\n'
+          '                        try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: marker, options: .atomic)\n'
+          '                    }')
     after(core, '                    if args.contains("-TaskTiming52") { TaskTimingProbe.start() }',
           '                    if args.contains("-TaskTiming52") { RouteTrace53.start(self, arguments: args) }')
     after(core, "    func pageBuckets(_ scope: TaskScope, filter: String?, adding: TaskDraft?) -> [TaskBucket] {",
@@ -278,16 +284,21 @@ def summarize_stack(profile):
             path = ("body",)
         if nodes:
             nodes[-1][1][0] -= int(found[2])
-        node = [int(found[2]), kind, path[0] if path else "other"]
+        ax = (bool(nodes) and nodes[-1][1][3]) or kind == "accessibility" or any(
+            word in symbol.lower() for word in ("accessibility", "xcax", "axelement", "xctelement", "axruntime"))
+        node = [int(found[2]), kind, path[0] if path else "other", ax]
         nodes.append((depth, node, path))
         bins.append(node)
     if not total or not nodes or any(row[0] < 0 for row in bins) or sum(n for n, *_ in bins) != total:
         return None
     layers, functions = Counter(), Counter()
-    for count, layer, category in bins:
+    seen_ax = 0
+    for count, layer, category, ax in bins:
         layers[layer] += count
         functions[category] += count
-    return total, layers, functions
+        if ax and layer != "waiting":
+            seen_ax += count
+    return total, layers, functions, seen_ax
 
 
 def sample_process(pid, folder):
@@ -307,12 +318,50 @@ def sample_process(pid, folder):
             print("PROFILE unverified", flush=True)
             return
         print("PROFILE verified", data[0], flush=True)
+        print("PROFILE accessibility-path", data[3], "active", data[0] - data[1]["waiting"], flush=True)
         for name, counters in zip(("layer", "path"), data[1:]):
             print("PROFILE", name, *[k + "=" + str(v) for k, v in sorted(counters.items())], flush=True)
     except (OSError, subprocess.SubprocessError) as exc:
         print("PROFILE unavailable", type(exc).__name__, flush=True)
     finally:
         path.unlink(missing_ok=True)
+
+
+def sample_inspection(device, output, folder):
+    """Sample only the binary in this disposable simulator's tested bundle."""
+    try:
+        tmp = container(device, output)
+        marker = tmp / "route-inspect.pid"
+        if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 10:
+            raise ValueError("missing fixture process")
+        value = marker.read_text("ascii")
+        if not re.fullmatch(r"[1-9]\d{1,8}", value):
+            raise ValueError("invalid process")
+        installed = Path(output(["xcrun", "simctl", "get_app_container", device, BUNDLE, "app"]))
+        executable = Path(output(["/bin/ps", "-ww", "-p", value, "-o", "comm="]))
+        if not installed.is_absolute() or not executable.is_absolute() or \
+                (installed / "ChaoXi").resolve(strict=True) != executable.resolve(strict=True):
+            raise ValueError("fixture process mismatch")
+        print("PROFILE isolated lookup", flush=True)
+        sample_process(value, folder)
+    except (ValueError, OSError, subprocess.SubprocessError) as err:
+        print("PROFILE lookup unavailable", type(err).__name__, flush=True)
+
+
+def drag_status(tmp):
+    """Forward no app log lines, only recognized synthetic gesture counters."""
+    log = tmp / "cx-lift-test.log"
+    if not log.is_file() or log.is_symlink() or log.stat().st_size > 50000:
+        return
+    recent = []
+    for line in log.read_text("ascii").splitlines():
+        m = re.fullmatch(r"(touch|lift|drop) y=(-?\d{1,5}) (?:hit|active|target)=(true|false)(?: frames=(\d{1,5}))?", line)
+        if m:
+            recent.append([("touch", "lift", "drop").index(m[1]) + 1, int(m[2]), int(m[3] == "true"), int(m[4] or 0)])
+        elif line == "cancel":
+            recent.append([4, 0, 0, 0])
+    for counts in recent[-5:]:
+        print("D52 LIFT", *counts, flush=True)
 
 
 def auto(device, output, folder, mode, label):

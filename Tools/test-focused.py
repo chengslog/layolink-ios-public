@@ -217,6 +217,18 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.seen, {TRAY: ("failed", "attachment.overlap"), VOICE: ("failed", "keyboard.focus")})
 
 
+    def test_temporary_folder_is_not_keyboard_evidence(self):
+        probe = x.Cases([TRAY, VOICE])
+        logs = io.StringIO()
+        with redirect_stdout(logs):
+            for t, msg in [(TRAY, "Failed to tap control"), (VOICE, "XCTAssertTrue failed")]:
+                probe.observe("/tmp/focused-synthetic/Case.swift:101: error: " + msg + " PRIVATE")
+                probe.observe(line(t, "failed"))
+        self.assertEqual(probe.seen[TRAY], ("failed", "gesture.tap"))
+        self.assertNotEqual(probe.seen[VOICE][1], "keyboard.focus")
+        self.assertNotIn("PRIVATE", logs.getvalue())
+
+
 class EditorEvidenceTests(unittest.TestCase):
     def test_numeric_timing_fields_and_cpu_evidence(self):
         with TemporaryDirectory() as folder:
@@ -309,6 +321,43 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(data[2]["layout"], 7)
         self.assertEqual(data[2]["waiting"], 5)
         self.assertIsNone(summarize("    12 Thread_10\n    + 12 opaque (in ChaoXi)"))
+
+    def test_snapshot_process_and_gestures_stay_in_the_fixture(self):
+        profile = x.route_profile
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as stream:
+            base = Path(folder).resolve()
+            data = base / "data"
+            tmp = data / "tmp"
+            tmp.mkdir(parents=True)
+            app = base / "App.app"
+            app.mkdir()
+            binpath = app / "ChaoXi"
+            binpath.touch()
+            (tmp / "route-inspect.pid").write_text("12345")
+            (tmp / "cx-lift-test.log").write_text(
+                "PRIVATE\nlift y=122 active=true\ndrop y=240 target=true\n", "ascii")
+
+            def output(args):
+                if args[0] == "/bin/ps":
+                    return str(binpath)
+                return str(app if args[-1] == "app" else data)
+
+            with patch.object(profile, "sample_process") as sample:
+                profile.sample_inspection("fixture", output, base)
+                sample.assert_called_once_with("12345", base)
+                (tmp / "route-inspect.pid").write_text("PRIVATE")
+                profile.sample_inspection("fixture", output, base)
+                profile.sample_inspection("fixture", lambda a: str(app if a[-1] == "app" else data), base)
+                sample.assert_called_once()
+            profile.drag_status(tmp)
+        self.assertIn("D52 LIFT 3 240 1 0", stream.getvalue())
+        self.assertNotIn("PRIVATE", stream.getvalue())
+        data = profile.summarize_stack("""  17 Thread_1 DispatchQueue_1: com.apple.main-thread (serial)
+    + 17 accessibilityElements (in UIKitCore)
+    +   5 work (in Graph)
+    +   7 mach_msg (in kernel)
+    +   5 call (in SwiftUI)""")
+        self.assertEqual(data[3], 10)
 
     def test_temporary_probe_only_and_no_baseline_mutation(self):
         root = x.ROOT

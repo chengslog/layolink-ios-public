@@ -2996,16 +2996,48 @@ final class ChaoXiUITests: XCTestCase {
         let last = find(app, destination)
         XCTAssertTrue(start.isHittable && last.isHittable)
         XCTAssertLessThan(start.frame.midY, last.frame.midY)
+        let longList = artifact == "long-list-reorder" || artifact == "long-project-reorder"
+        if longList {
+            let a = start.frame, b = last.frame
+            metrics52("DRAG", a.minX, a.minY, a.width, a.height, b.minX, b.minY,
+                      b.width, b.height, CGFloat(app.keyboards.count))
+        }
         let from = start.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.5))
         let to = last.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.82))
+        let began = ProcessInfo.processInfo.systemUptime
         from.press(forDuration: 0.65, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        let released = ProcessInfo.processInfo.systemUptime
+        if longList { metrics52("PRESS", CGFloat(released - began)) }
         let undoButton = app.buttons[undo]
         XCTAssertTrue(undoButton.waitForExistence(timeout: 5))
-        let moved = start.frame.midY, target = last.frame.midY
+        let moved: CGFloat, target: CGFloat
+        if longList {
+            // Inspect both rows in a single hierarchy, before tapping undo.
+            // Separate live reads can cross the actual five-second lifetime.
+            let time = ProcessInfo.processInfo.systemUptime
+            guard let shot = try? app.snapshot() else { XCTFail("Missing reorder snapshot"); return }
+            let frames = buttonFrames53(shot)
+            let after = ProcessInfo.processInfo.systemUptime
+            metrics52("MOVE", CGFloat(time - released), CGFloat(after - time),
+                      CGFloat(frames[source]?.count ?? 0), CGFloat(frames[destination]?.count ?? 0),
+                      CGFloat(frames[undo]?.count ?? 0))
+            guard let a = frames[source]?.first, let b = frames[destination]?.first,
+                  let button = frames[undo]?.first else { XCTFail("Missing moved task or undo"); return }
+            XCTAssertEqual(frames[source]?.count, 1)
+            XCTAssertEqual(frames[destination]?.count, 1)
+            XCTAssertEqual(frames[undo]?.count, 1)
+            moved = a.midY
+            target = b.midY
+            metrics52("PLACED", moved, target, button.minX, button.minY, button.width, button.height)
+        } else {
+            moved = start.frame.midY
+            target = last.frame.midY
+        }
         XCTAssertGreaterThan(moved, target)
         // Re-reading the entire tree and taking a screenshot on a busy
         // simulator can exceed the real five-second undo window.
         undoButton.tap()
+        if longList { metrics52("UNDOTAP", CGFloat(ProcessInfo.processInfo.systemUptime - released)) }
         let restored = settledFrame(start).midY, neighbor = last.frame.midY
         metrics52("UNDO", moved, target, restored, neighbor)
         XCTAssertLessThan(restored, neighbor)
@@ -3132,6 +3164,57 @@ final class ChaoXiUITests: XCTestCase {
             XCTAssertEqual(settledFrame(title).midY, before.midY, accuracy: 1)
             tap(app, "back")
             XCTAssertTrue(find(app, "tab.tasks").isSelected)
+        }
+    }
+
+    // A separate synthetic run measures the cost of asking the application
+    // for an accessibility hierarchy. These queries are never inserted into
+    // the matched navigation timing test. No hierarchy text is exported.
+    @MainActor private func buttonFrames53(_ snapshot: any XCUIElementSnapshot) -> [String: [CGRect]] {
+        var pending = [snapshot]
+        var result: [String: [CGRect]] = [:]
+        while let node = pending.popLast() {
+            if node.elementType == .button && !node.identifier.isEmpty {
+                result[node.identifier, default: []].append(node.frame)
+            }
+            pending.append(contentsOf: node.children)
+        }
+        return result
+    }
+
+    @MainActor func testTaskRouteLookups53() throws {
+        let app = boot(extraArguments: ["-TaskRows52", "-InspectRoutes53"])
+        tap(app, "tab.tasks")
+        let entries = [("list.inbox", "inbox"), ("list.logbook", "log"),
+                       ("list.today", "today"), ("list.someday", "")]
+        metrics52("INSPECT", 1)
+        for (i, item) in entries.enumerated() {
+            let (entry, key) = item
+            tap(app, entry)
+            if key.isEmpty {
+                XCTAssertTrue(find(app, "page.empty").exists)
+            } else {
+                XCTAssertTrue(find(app, "task.\(key)-0").isHittable)
+                XCTAssertTrue(find(app, "check.\(key)-0").isHittable)
+            }
+            for turn in 0..<3 {
+                let begin = ProcessInfo.processInfo.systemUptime
+                let snapshot = try app.snapshot()
+                let read = ProcessInfo.processInfo.systemUptime
+                let frames = buttonFrames53(snapshot)
+                let tasks = frames.keys.filter { $0.hasPrefix("task." + key + "-") }
+                metrics52("LOOKUP", CGFloat(i), CGFloat(turn), CGFloat(read - begin),
+                          CGFloat(ProcessInfo.processInfo.systemUptime - read), CGFloat(frames.count), CGFloat(tasks.count))
+                if key.isEmpty {
+                    XCTAssertFalse(frames.keys.contains { $0.hasPrefix("check.") })
+                } else {
+                    XCTAssertEqual(frames["task.\(key)-0"]?.count, 1)
+                    XCTAssertEqual(frames["check.\(key)-0"]?.count, 1)
+                    XCTAssertGreaterThan(tasks.count, 1)
+                }
+            }
+            tap(app, "back")
+            XCTAssertTrue(find(app, entry).isHittable)
         }
     }
 

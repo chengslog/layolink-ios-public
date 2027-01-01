@@ -4,6 +4,13 @@
     "id": "v53-route",
     "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
     "groups": {
+      "route-reorder": [
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52"
+      ],
+      "route-observation": [
+        "testTaskRouteLookups53"
+      ],
       "route-controls": [
         "testTaskRouteControls53"
       ],
@@ -40,71 +47,27 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "a8f975fd72bdf8bf8e7ede67daaed11d92ff0c4ccf3e74b053d3022f4d4e53a7",
-  "created": 1798811799,
-  "nonce": "c6844dc2d2d741ac86e7327acbabcf01",
+  "inputs": "028ce8d9431fd81b7f03ccdcd73681c22002ef49a99b19df225296d515274748",
+  "created": 1798817245,
+  "nonce": "65d78fc64fc8449daf1e67653301cfe0",
   "checks": {
-    "testTaskRouteControls53": [
-      "unverified/route.controls"
-    ],
-    "testTaskPageTiming52": [
-      "expanded/timing"
-    ],
-    "testTaskRouteDarkLarge53": [
-      "expanded/route-accessibility"
-    ],
-    "testEveningAndLogbook": [
-      "expanded/history-actions"
-    ],
-    "testSelectionLogbook": [
-      "expanded/history-actions"
-    ],
-    "testSelectionInbox": [
-      "expanded/list-commands"
-    ],
-    "testSelectionToday": [
-      "expanded/list-commands"
-    ],
-    "testSelectionProject": [
-      "expanded/list-commands"
-    ],
-    "testSelectionTodayPreview": [
-      "expanded/list-commands"
-    ],
     "testLongTaskListInteraction52": [
-      "expanded/list-commands"
+      "failed/keyboard.focus",
+      "expanded/route-reorder"
     ],
     "testLongProjectInteraction52": [
-      "expanded/list-commands"
+      "expanded/route-reorder"
     ],
-    "testFilterAndPureSelection260": [
-      "expanded/list-commands"
-    ],
-    "testTaskOrder": [
-      "expanded/list-commands"
-    ],
-    "testDismissCardToOriginalRow": [
-      "expanded/list-commands"
-    ],
-    "testPlanDatesAndDrop": [
-      "expanded/list-commands"
-    ],
-    "testCenteredEmptyListAndReturnFromLeft": [
-      "expanded/list-commands"
-    ],
-    "testTaskPageRoundTrips": [
-      "touch/route-basics"
-    ],
-    "testArchiveNavigation49": [
-      "touch/route-basics"
+    "testTaskRouteLookups53": [
+      "expanded/route-observation"
     ]
   },
   "history": {
-    "route.controls": [
-      "separate-layout-from-navigation"
+    "keyboard.focus": [
+      "page-scoped-activation-and-stable-clock"
     ]
   },
-  "hypothesis": "page-scoped-activation-and-stable-clock",
-  "compareRelease": true,
-  "key": "4d677dab6523dbb449a28c178aafc28d2beadfbf188da73440489720cd4aa324"
+  "hypothesis": "atomic-drag-snapshot-and-ax-profiling",
+  "compareRelease": false,
+  "key": "b0615c46227e9e2735a0da29d928e2334b46cb8c062428afa7abf3a0bcd43a7a"
 }
