@@ -93,6 +93,21 @@
       "testEveningAndLogbook",
       "testTaskMenusAndEditing"
     ],
+    "outside-card": [
+      "testDProjectCardPreservesHeaderAndNote",
+      "testTodayAndQuickEntry",
+      "testEveningAndLogbook",
+      "testInlineSwitchAndInbox",
+      "testDismissCardToOriginalRow",
+      "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+      "testTaskMenusAndEditing",
+      "testPlanDatesAndDrop",
+      "testArchiveNavigation49",
+      "testLongTaskListInteraction52",
+      "testLongProjectInteraction52",
+      "testDBatchRequiresExplicitTarget",
+      "testChecklistLiftAndOutsideSave"
+    ],
     "title-and-history": [
       "testTaskMenusAndEditing",
       "testTaskPageRoundTrips",

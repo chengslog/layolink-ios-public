@@ -770,49 +770,57 @@ final class ChaoXiUITests: XCTestCase {
     @MainActor private func outside(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.19)).tap()
     }
-    @MainActor private func dismissCard(_ app: XCUIApplication, belowNavigation: Bool = false) {
-        let card = find(app, "task.card")
+    @MainActor private func dismissCard(
+        _ app: XCUIApplication, belowNavigation: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let card = find(app, "task.card", file: file, line: line)
         // task.card wraps the whole inline card including any new-task header.
         // Wait for its frame to settle, then tap the empty backdrop above it
         // well away from the screen-edge back gesture zone.
-        let frame = settledFrame(card)
+        let frame = settledFrame(card, file: file, line: line)
         let bounds = app.frame
         let point = app.coordinate(withNormalizedOffset: .zero)
         let x = bounds.width * 0.42
         let top = frame.minY - bounds.minY
+        let bar = app.navigationBars.firstMatch
+        let hasBar = bar.exists
+        let barEnd = hasBar ? max(48, bar.frame.maxY - bounds.minY) : 48
+        // A focused title or note can extend its selection affordances
+        // above the card. Hit the middle of the measured backdrop just once.
+        let y = (barEnd + top) / 2
         if belowNavigation {
-            let barEnd = app.navigationBars.firstMatch.frame.maxY - bounds.minY
-            // Tap the middle of the unobscured backdrop. A title editor
-            // extends its selection affordances above the first text line.
-            let y = (barEnd + top) / 2
             metrics52("CARD", barEnd, y, frame.minY, frame.height)
-            XCTAssertGreaterThan(y - barEnd, 22)
-            XCTAssertGreaterThan(top - y, 22)
+            XCTAssertTrue(hasBar, file: file, line: line)
+            XCTAssertGreaterThan(y - barEnd, 22, file: file, line: line)
+            XCTAssertGreaterThan(top - y, 22, file: file, line: line)
             metrics52("ENTRY", CGFloat(app.keyboards.count), CGFloat(app.alerts.count),
                       card.isHittable ? 1 : 0, CGFloat(app.descendants(matching: .menu).count))
-            let began = ProcessInfo.processInfo.systemUptime
-            point.withOffset(CGVector(dx: x, dy: y)).tap()
-            let tapped = ProcessInfo.processInfo.systemUptime
-            // Await the disappearance on the element itself. An XCTest
-            // predicate waiter can expire while a large AX snapshot resolves.
-            let closed = card.waitForNonExistence(timeout: 8)
-            let elapsed = ProcessInfo.processInfo.systemUptime - tapped
-            metrics52("EXIT", CGFloat(tapped - began), CGFloat(elapsed), closed ? 1 : 0,
-                      card.exists ? 1 : 0, CGFloat(app.keyboards.count), CGFloat(app.alerts.count))
-            if !closed {
-                let field = app.descendants(matching: .any).matching(identifier: "task.title").firstMatch
-                metrics52("PRESENT", card.isHittable ? 1 : 0, field.exists ? 1 : 0,
-                          field.isHittable ? 1 : 0, app.buttons["undo"].exists ? 1 : 0)
-            }
-            XCTAssertTrue(closed)
-            XCTAssertFalse(card.exists)
-            return
+        } else {
+            metrics52("BACKDROP", CGFloat(line), barEnd, y, top, frame.height)
         }
-        let y = top - 18
-        XCTAssertGreaterThan(y, 48)
+        guard y > barEnd && y < top else {
+            return XCTFail("No exposed backdrop above the editor", file: file, line: line)
+        }
+        let began = ProcessInfo.processInfo.systemUptime
         point.withOffset(CGVector(dx: x, dy: y)).tap()
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
-        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed)
+        let tapped = ProcessInfo.processInfo.systemUptime
+        let closed = card.waitForNonExistence(timeout: 8)
+        let elapsed = ProcessInfo.processInfo.systemUptime - tapped
+        let present = card.exists
+        if belowNavigation {
+            metrics52("EXIT", CGFloat(tapped - began), CGFloat(elapsed), closed ? 1 : 0,
+                      present ? 1 : 0, CGFloat(app.keyboards.count), CGFloat(app.alerts.count))
+        } else {
+            metrics52("CLOSE", CGFloat(line), CGFloat(elapsed), closed ? 1 : 0, present ? 1 : 0)
+        }
+        if !closed || present {
+            let field = app.descendants(matching: .any).matching(identifier: "task.title").firstMatch
+            metrics52("PRESENT", card.isHittable ? 1 : 0, field.exists ? 1 : 0,
+                      field.isHittable ? 1 : 0, app.buttons["undo"].exists ? 1 : 0,
+                      CGFloat(app.keyboards.count), CGFloat(app.alerts.count))
+        }
+        XCTAssertTrue(closed, file: file, line: line)
+        XCTAssertFalse(present, file: file, line: line)
     }
     @MainActor private func verifyTodayTools(_ app: XCUIApplication, owner: String) {
         let card = find(app, "task.card")

@@ -1,5 +1,5 @@
 {
-  "phase": "final",
+  "phase": "repair",
   "scope": {
     "id": "v52",
     "previous": "1f80690add5746e7eefca3bc0ba278ab11a8d9ba",
@@ -95,6 +95,21 @@
         "testEveningAndLogbook",
         "testTaskMenusAndEditing"
       ],
+      "outside-card": [
+        "testDProjectCardPreservesHeaderAndNote",
+        "testTodayAndQuickEntry",
+        "testEveningAndLogbook",
+        "testInlineSwitchAndInbox",
+        "testDismissCardToOriginalRow",
+        "testAreaCardStartsBelowGroupAndSavesOnDismissal",
+        "testTaskMenusAndEditing",
+        "testPlanDatesAndDrop",
+        "testArchiveNavigation49",
+        "testLongTaskListInteraction52",
+        "testLongProjectInteraction52",
+        "testDBatchRequiresExplicitTarget",
+        "testChecklistLiftAndOutsideSave"
+      ],
       "title-and-history": [
         "testTaskMenusAndEditing",
         "testTaskPageRoundTrips",
@@ -147,220 +162,57 @@
     "0.9.15",
     "52"
   ],
-  "inputs": "e47fb28779775316d51abd1d00e663a45fa9b5c6f8d707fb7583d78922dfb08c",
-  "created": 1798774816,
-  "nonce": "48b121e606dc48e08b55fca7bdd17578",
+  "inputs": "835895ec58ed38178ee941d5ea66a3334ef52356713667908a2b73d857013578",
+  "created": 1798782875,
+  "nonce": "fe8c04405e4a4b4f8cf2f52ffcbefbfb",
   "checks": {
-    "device": [
-      "final"
-    ],
-    "seed": [
-      "final"
-    ],
-    "upgrade": [
-      "final"
-    ],
-    "reopen": [
-      "final"
-    ],
-    "testAppearanceSelectionAndRelaunch": [
-      "final"
-    ],
-    "testArchiveNavigation49": [
-      "final"
-    ],
-    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
-      "final"
-    ],
-    "testAssistantCalendarDraft": [
-      "final"
-    ],
-    "testAssistantExplicitSelectionAndDraftRecovery": [
-      "final"
-    ],
-    "testAttachmentsStayInChat260": [
-      "final"
-    ],
-    "testBuild50VisualAndNavFixes": [
-      "final"
-    ],
-    "testCenteredEmptyListAndReturnFromLeft": [
-      "final"
-    ],
-    "testChatAnchorAndDismissal": [
-      "final"
-    ],
-    "testChecklistLiftAndOutsideSave": [
-      "final"
-    ],
-    "testCompactColumns49": [
-      "final"
-    ],
-    "testCompactDetailClearance50": [
-      "final"
-    ],
-    "testCompactPhoneHeaderAndTasks52": [
-      "final"
-    ],
-    "testDBatchRequiresExplicitTarget": [
-      "final"
-    ],
-    "testDCatalogModes": [
-      "final"
-    ],
-    "testDPickerDragDoesNotReorder": [
-      "final"
-    ],
     "testDProjectCardPreservesHeaderAndNote": [
-      "final"
-    ],
-    "testDirectoryOrder": [
-      "final"
-    ],
-    "testDirectorySwipeAndProtection": [
-      "final"
-    ],
-    "testDismissCardToOriginalRow": [
-      "final"
-    ],
-    "testEveningAndLogbook": [
-      "final"
-    ],
-    "testFilterAndPureSelection260": [
-      "final"
-    ],
-    "testFloatingNavigationAndDetailAdd": [
-      "final"
-    ],
-    "testFundsAndSettings": [
-      "final"
-    ],
-    "testHomeShortcutsClearFixedDock": [
-      "final"
-    ],
-    "testHomeSyncStatusAndReturnToEachTab": [
-      "final"
-    ],
-    "testInlineSwitchAndInbox": [
-      "final"
-    ],
-    "testInvestmentMarketAndVisibility": [
-      "final"
-    ],
-    "testInvestmentRootHeaderMotion": [
-      "final"
-    ],
-    "testInvestmentSearchAndTradeRevision": [
-      "final"
-    ],
-    "testLongDraftAnchor52": [
-      "final"
-    ],
-    "testLongProjectInteraction52": [
-      "final"
-    ],
-    "testLongTaskListInteraction52": [
-      "final"
-    ],
-    "testPeriodAndCompanyActions": [
-      "final"
-    ],
-    "testPlanDatesAndDrop": [
-      "final"
-    ],
-    "testProjectCalendarAndCardTools": [
-      "final"
-    ],
-    "testRootHeaderLargeTypeDarkAndNarrow": [
-      "final"
-    ],
-    "testRootHeaderShortContentAndHealthyStatus": [
-      "final"
-    ],
-    "testSelectionAnytime": [
-      "final"
-    ],
-    "testSelectionArea": [
-      "final"
-    ],
-    "testSelectionInbox": [
-      "final"
-    ],
-    "testSelectionLogbook": [
-      "final"
-    ],
-    "testSelectionProject": [
-      "final"
-    ],
-    "testSelectionSomeday": [
-      "final"
-    ],
-    "testSelectionTag": [
-      "final"
-    ],
-    "testSelectionToday": [
-      "final"
-    ],
-    "testSelectionTodayPreview": [
-      "final"
-    ],
-    "testSelectionUpcoming": [
-      "final"
-    ],
-    "testShortReplyAndMore260": [
-      "final"
-    ],
-    "testStableNavigation49": [
-      "final"
-    ],
-    "testStarStartsFresh260": [
-      "final"
-    ],
-    "testStudioSingleTaskEditAndUndo": [
-      "final"
-    ],
-    "testSwipeAndOrder": [
-      "final"
-    ],
-    "testTaskDirectoryCompactType": [
-      "final"
-    ],
-    "testTaskDirectoryRows": [
-      "final"
-    ],
-    "testTaskMenusAndEditing": [
-      "final"
-    ],
-    "testTaskOrder": [
-      "final"
-    ],
-    "testTaskPageRoundTrips": [
-      "final"
-    ],
-    "testTaskPageTiming52": [
-      "final"
-    ],
-    "testTasksRootHeaderMotion": [
-      "final"
+      "failed/testDProjectCardPreservesHeaderAndNote.failed",
+      "expanded/outside-card"
     ],
     "testTodayAndQuickEntry": [
-      "final"
+      "expanded/outside-card"
     ],
-    "testTodayHeadingAndTabTrack260": [
-      "final"
+    "testEveningAndLogbook": [
+      "expanded/outside-card"
     ],
-    "testTodayOwnerFits": [
-      "final"
+    "testInlineSwitchAndInbox": [
+      "expanded/outside-card"
     ],
-    "testTodayRootHeaderMotion": [
-      "final"
+    "testDismissCardToOriginalRow": [
+      "expanded/outside-card"
     ],
-    "testVoiceReturnsToSameChat260": [
-      "final"
+    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
+      "expanded/outside-card"
+    ],
+    "testTaskMenusAndEditing": [
+      "expanded/outside-card"
+    ],
+    "testPlanDatesAndDrop": [
+      "expanded/outside-card"
+    ],
+    "testArchiveNavigation49": [
+      "expanded/outside-card"
+    ],
+    "testLongTaskListInteraction52": [
+      "expanded/outside-card"
+    ],
+    "testLongProjectInteraction52": [
+      "expanded/outside-card"
+    ],
+    "testDBatchRequiresExplicitTarget": [
+      "expanded/outside-card"
+    ],
+    "testChecklistLiftAndOutsideSave": [
+      "expanded/outside-card"
     ]
   },
-  "history": {},
-  "hypothesis": "",
+  "history": {
+    "testDProjectCardPreservesHeaderAndNote.failed": [
+      ""
+    ]
+  },
+  "hypothesis": "unify-measured-editor-dismissal",
   "compareRelease": false,
-  "key": "ff8c5149fd827df13ecea70f701233b5368851f546935917ced6d859bb0836c5"
+  "key": "f3754251d34bcc14264119faef8c05deb7d211ee86dff395ed600beb27eaea57"
 }
