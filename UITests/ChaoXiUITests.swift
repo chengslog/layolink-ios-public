@@ -3176,15 +3176,19 @@ final class ChaoXiUITests: XCTestCase {
             if app.buttons["stage.h1"].exists && app.buttons["stage.h1"].isHittable { break }
             app.swipeUp()
         }
+        // The first visible project row may be clipped by the navigation
+        // bar. Leave a full hit target above the card for the outside tap.
+        let barEnd = app.navigationBars.firstMatch.frame.maxY
         let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task.project-'"))
-            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY > 140 && $0.frame.midY < 460 }
+            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY > barEnd + 100 && $0.frame.midY < 460 }
         guard let visible else { XCTFail("No project row after scroll"); return }
         let target = visible.identifier
         XCTAssertNotEqual(target, "task.project-0")
         let before = settledFrame(visible)
+        metrics52("PROJECT", barEnd, before.minY, before.height)
         visible.tap()
         _ = find(app, "task.card")
-        dismissCard(app)
+        dismissCard(app, belowNavigation: true)
         XCTAssertEqual(settledFrame(find(app, target)).midY, before.midY, accuracy: 2)
         tap(app, "back")
         XCTAssertTrue(find(app, "folder.project.load").exists)

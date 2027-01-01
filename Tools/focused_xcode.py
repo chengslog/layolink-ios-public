@@ -176,7 +176,7 @@ class Cases:
             self.context.append(line)
         elif re.fullmatch(r"ROOT SAFE bar=" + self.frame + " button=" + self.frame, line):
             print(line, flush=True)
-        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|ENTRY|EXIT|PRESENT|POSITION|SETTLE)(?: -?\d{1,6}){1,20}", line):
+        elif re.fullmatch(r"D52 (?:TITLE|DIR|ROOT|MOTION|UNDO|INK|CENTER|CARD|ENTRY|EXIT|PRESENT|POSITION|SETTLE|PROJECT)(?: -?\d{1,6}){1,20}", line):
             print(line, flush=True)
             self.context.append(line)
         elif re.fullmatch(r"CONTROL [a-zA-Z0-9_.:-]{1,65} " + self.frame, line):
