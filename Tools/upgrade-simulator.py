@@ -86,8 +86,11 @@ for (version,build),source,stage in sources:
                 try checkUpgrade(archive, sample:sample, now:now)
             }''')
     store.write_text(swift+'\n'+fragment,encoding='utf8')
-    config = 'Release' if stage == 'upgrade' else 'Debug'
-    flags = ['SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG UPGRADE_CURRENT'] if stage=='upgrade' else []
+    # Both the shipped 52 app and its successor use Release. Enable only
+    # the existing simulator fixture for the pinned predecessor.
+    config = 'Release'
+    current_flag = ' UPGRADE_CURRENT' if stage == 'upgrade' else ''
+    flags = ['SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG' + current_flag]
     # Only the two disposable upgrade apps need simulator-local entitlements
     # for the synthetic Keychain round trip. Never set a signing environment.
     print('BEGIN   compile.'+stage,flush=True)

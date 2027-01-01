@@ -205,9 +205,9 @@ final class ChaoXiUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(brand.isHittable)
-        XCTAssertTrue(brand.label.contains("0.9.15 (52)"))
+        XCTAssertTrue(brand.label.contains("0.9.16 (53)"))
         let update = find(app, "updates.check")
-        XCTAssertFalse(update.label.contains("0.9.15"))
+        XCTAssertFalse(update.label.contains("0.9.16"))
         XCTAssertNil((update.value as? String)?.range(of: #"\d+\.\d+\.\d+"#, options: .regularExpression))
         layoutEvidence("settings-brand")
     }
@@ -2964,9 +2964,9 @@ final class ChaoXiUITests: XCTestCase {
         for _ in 0..<6 where !brand.isHittable { app.swipeUp() }
         XCTAssertTrue(brand.label.contains("叠应"), "Unexpected name in Settings")
         XCTAssertTrue(brand.label.contains("版本"))
-        XCTAssertTrue(brand.label.contains("0.9.15 (52)"))
+        XCTAssertTrue(brand.label.contains("0.9.16 (53)"))
         XCTAssertGreaterThanOrEqual(brand.frame.height, 60)
-        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.15"))
+        XCTAssertFalse(find(app, "updates.check").label.contains("0.9.16"))
         capture("settings-brand")
         tap(app, "back")
         let add = find(app, "add")
@@ -3078,6 +3078,32 @@ final class ChaoXiUITests: XCTestCase {
         layoutEvidence("route-archive")
         tap(app, "back")
         XCTAssertEqual(find(app, "list.logbook").frame.midY, directoryY, accuracy: 3)
+    }
+
+    // The runner also drives isolated no-query controls after this method.
+    // Real taps must leave the first row usable and let a swipe reveal further rows.
+    @MainActor func testTaskRouteControls53() {
+        let app = boot(extraArguments: ["-TaskRows52", "-TaskTiming52", "-RouteTrace53", "moves"])
+        tap(app, "tab.tasks")
+        for (entry, key) in [("list.inbox", "inbox"), ("list.logbook", "log")] {
+            let directory = find(app, entry)
+            let origin = settledFrame(directory)
+            tap(app, entry)
+            let row = find(app, "task.\(key)-0")
+            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(find(app, "check.\(key)-0").isHittable)
+            app.swipeUp(velocity: .fast)
+            XCTAssertFalse(row.exists && row.isHittable)
+            let visible = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "task.\(key)-"))
+                .allElementsBoundByIndex.first { $0.isHittable }
+            XCTAssertNotNil(visible)
+            XCTAssertNotEqual(visible?.identifier, "task.\(key)-0")
+            tap(app, "back")
+            let restored = find(app, entry)
+            XCTAssertTrue(restored.isHittable)
+            XCTAssertEqual(settledFrame(restored).midY, origin.midY, accuracy: 3)
+            Thread.sleep(forTimeInterval: 1.7)
+        }
     }
 
     // TASK_TIMING_TEST_BEGIN

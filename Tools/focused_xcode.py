@@ -21,6 +21,7 @@ import uuid
 from release_versions import RELEASES
 from simulator import choose
 import task_timing
+import route_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("seed", "upgrade", "reopen")
@@ -40,6 +41,7 @@ def inputs():
              "Tools/focused.py", "Tools/focused_xcode.py", "Tools/simulator.py",
              "Tools/package-device.py", "Tools/check-results.py", "Tools/verify-project.py",
              "Tools/test-helpers.py", "Tools/icon.cjs", "Tools/task_timing.py",
+             "Tools/route_profile.py", "Validation/RouteTrace.swift.fragment",
              "Tools/check-mac.sh", "Tools/check-device-symbols.py", "Tools/check-appearance.py"}
     for folder in ("Core", "App", "Brand", "Resources", "Share", "UITests", "ChaoXi.xcodeproj/xcshareddata"):
         for path in (ROOT / folder).rglob("*"):
@@ -258,7 +260,7 @@ def toolchain():
         raise ValueError("expected Xcode and SDKs 26.x")
     return dict(xcode=version.replace("\n", " "), deviceSDK=sdks[0], simulatorSDK=sdks[1],
                 arch=platform.machine(), scheme="ChaoXi", configuration="Release",
-                optimization="-O", simulatorFixture="DEBUG", predecessorConfiguration="Debug")
+                optimization="-O", simulatorFixture="DEBUG", predecessorConfiguration="Release")
 
 
 def predecessor(sha):
@@ -358,11 +360,17 @@ def compact_model(inventory, runtime):
 
 
 def ui_command(folder, device):
-    return [*BUILD, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
+    cmd = list(BUILD)
+    project = folder / "instrumented/ChaoXi.xcodeproj"
+    if project.exists():
+        cmd[2] = str(project)
+    return [*cmd, SIM_FIXTURE, "-destination", "platform=iOS Simulator,id=" + device,
             "-derivedDataPath", str(folder / "ui"), *UNSIGNED]
 
 
 def ui_run(folder, device, tests, batch_size, outcomes, times):
+    if task_timing.TEST in tests or route_profile.CONTROL in tests:
+        route_profile.instrument(ROOT, ROOT, folder / "instrumented")
     cmd = ui_command(folder, device)
     with timed(times, "compile.ui"):
         error = compile_target([*cmd, "-quiet", "build-for-testing"], "ui")
@@ -370,10 +378,12 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
             outcomes.update(dict.fromkeys(tests, ("blocked", error)))
             return
     size = batch_size or len(tests)
-    ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST)]
+    ordinary = [name for name in tests if name not in (task_timing.TEST, task_timing.EDITOR_TEST, COMPACT_TEST, route_profile.CONTROL)]
     batches = [ordinary[i:i + size] for i in range(0, len(ordinary), size)]
     if task_timing.EDITOR_TEST in tests:
         batches.append([task_timing.EDITOR_TEST])
+    if route_profile.CONTROL in tests:
+        batches.append([route_profile.CONTROL])
     if task_timing.TEST in tests:
         # Measure after the other work, with the same already-built UI test binary.
         batches.append([task_timing.TEST])
@@ -390,9 +400,24 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
                 print("TIMING incomplete editor evidence", type(error).__name__, flush=True)
                 if outcomes[task_timing.EDITOR_TEST] == PASSED:
                     outcomes[task_timing.EDITOR_TEST] = ("unverified", "editor.sequence")
+        if batch == [route_profile.CONTROL]:
+            with timed(times, "tests.controls"):
+                try:
+                    if outcomes[route_profile.CONTROL] == PASSED:
+                        route_profile.collect(route_profile.container(device, output), "candidate-O", "moves")
+                except ERRORS as error:
+                    print("ROUTE missing moves", type(error).__name__, flush=True)
+                    outcomes[route_profile.CONTROL] = ("unverified", "route.moves")
+                try:
+                    route_profile.controls(device, output, folder, "candidate-O", sample=task_timing.TEST not in tests)
+                except ERRORS as error:
+                    print("ROUTE missing controls", type(error).__name__, flush=True)
+                    if outcomes[route_profile.CONTROL] == PASSED:
+                        outcomes[route_profile.CONTROL] = ("unverified", "route.controls")
         if batch == [task_timing.TEST] and outcomes[task_timing.TEST] == PASSED:
             try:
                 task_timing.summarize(task_timing.samples(device, output), "candidate-O")
+                route_profile.collect(route_profile.container(device, output), "candidate-O", "taps")
             except ERRORS as error:
                 print("TIMING missing candidate evidence", type(error).__name__, flush=True)
                 outcomes[task_timing.TEST] = ("unverified", "timing.candidate")
@@ -415,7 +440,11 @@ def profile_previous(folder, pair, times, optimized=False):
             result = test_batch(cmd, [task_timing.TEST], folder / "comparison-test")
             if result[task_timing.TEST] != PASSED:
                 return "comparison.test"
-            task_timing.summarize(task_timing.samples(device, output), "previous-O" if optimized else "previous-Onone")
+            label = "previous-O" if optimized else "previous-Onone"
+            task_timing.summarize(task_timing.samples(device, output), label)
+            route_profile.collect(route_profile.container(device, output), label, "taps")
+            if optimized:
+                route_profile.controls(device, output, folder, label, sample=False)
     return ""
 
 

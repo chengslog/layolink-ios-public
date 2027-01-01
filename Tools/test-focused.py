@@ -26,7 +26,7 @@ TRAY, VOICE = SCOPE["groups"]["attachment-tray"]
 UI = [t for t in f.check_scope(SCOPE) if t.startswith("test")]
 ENV = dict(xcode="Xcode 26.6 Build version 17F113", deviceSDK="26.5", simulatorSDK="26.5",
            arch="arm64", scheme="ChaoXi", configuration="Release", optimization="-O",
-           simulatorFixture="DEBUG", predecessorConfiguration="Debug")
+           simulatorFixture="DEBUG", predecessorConfiguration="Release")
 PHONE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
 RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 HEAD = "a" * 40
@@ -263,6 +263,62 @@ class EditorEvidenceTests(unittest.TestCase):
             self.assertNotIn("PRIVATE", stream.getvalue())
 
 
+class RouteTests(unittest.TestCase):
+    def test_controls_account_for_each_navigation_and_clock(self):
+        profile = x.route_profile
+        with TemporaryDirectory() as folder:
+            base = Path(folder)
+            simple, rich = [], []
+            for route in ["inbox", "back", "logbook", "back"]:
+                simple.append(route + " 250000 250000 1 10 10 1000 210000 200000 1")
+                m = dict.fromkeys(profile.FIELDS, 0)
+                m.update(first=250000, firstCPU=210000, wait=245000, peak=250000, peakCPU=200000, slow=1,
+                         row=1000, pre=1, firstRows=10, unique=10, mounted=10, visible=9, geometry=150000,
+                         elapsed=2000000, ticks=30, stable=570000, scroll=800000, scrollStable=1300000)
+                rich.append(route + " " + " ".join(map(str, m.values())))
+            (base / "task-timing-52.txt").write_text("\n".join(simple), "ascii")
+            path = base / "route-53.txt"
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                path.write_text("\n".join(rich), "ascii")
+                profile.collect(base, "candidate-O", "moves")
+                for lines in (rich[:-1], rich + ["internal"], rich + rich,
+                              [rich[0].replace(" 210000 ", " 208000 ")] + rich[1:]):
+                    path.write_text("\n".join(lines), "ascii")
+                    with self.assertRaises(ValueError):
+                        profile.collect(base, "candidate-O", "moves")
+            self.assertNotIn("internal", stream.getvalue())
+            self.assertIn("ROUTE verified candidate-O moves 4", stream.getvalue())
+
+    def test_exclusive_main_thread_aggregation(self):
+        summarize = x.route_profile.summarize_stack
+        data = summarize("""    12 Thread_9 DispatchQueue_1: com.apple.main-thread (serial)
+    + 12 call (in ChaoXi)
+    +   7 sizeThatFits (in SwiftUICore)
+    +   ! 5 opaque (in AttributeGraph)
+    +   5 mach_msg (in libsystem_kernel.dylib)
+    9000 Thread_10
+    + 9000 private (in ChaoXi)""")
+        self.assertEqual(data[0], 12)
+        self.assertEqual(sum(data[1].values()), 12)
+        self.assertEqual(data[1]["graph"], 5)
+        self.assertEqual(data[2]["layout"], 7)
+        self.assertEqual(data[2]["waiting"], 5)
+        self.assertIsNone(summarize("    12 Thread_10\n    + 12 opaque (in ChaoXi)"))
+
+    def test_temporary_probe_only_and_no_baseline_mutation(self):
+        root = x.ROOT
+        before = x.inputs()
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            project = x.route_profile.instrument(root, root, Path(folder) / "profile")
+            swift = (project.parent / "App/Tasks.swift").read_text("utf8")
+            self.assertIn("final class RouteTrace53", swift)
+            self.assertIn("RouteTrace53.current?.primary", swift)
+            self.assertEqual(x.inputs(), before)
+            self.assertNotIn("RouteTrace53", (root / "App/Tasks.swift").read_text("utf8"))
+        self.assertFalse(project.exists())
+
+
 class RunnerTests(unittest.TestCase):
     """Run the real scheduling, selectors, log checker, timing and cleanup against fake commands."""
     def setUp(self):
@@ -421,12 +477,17 @@ class RunnerTests(unittest.TestCase):
             f.prepare("first", scope, compare_release=True)
         first = f.prepare("first", scope)
         repair = f.prepare("repair", scope, [first, receipt(first)], ["timing"], compare_release=True)
-        with patch.object(x.task_timing, "measured", return_value=Path("isolated/ChaoXi.xcodeproj")), \
+        with patch.object(x.route_profile, "instrument"), patch.object(x.route_profile, "collect") as trace, \
+                patch.object(x.route_profile, "controls"), patch.object(x.route_profile, "container"), \
+                patch.object(x.task_timing, "measured", return_value=Path("isolated/ChaoXi.xcodeproj")), \
                 patch.object(x.task_timing, "samples", return_value=[]), patch.object(x.task_timing, "summarize") as summary:
             result = self.execute(repair)
         self.assertEqual(f.verdict(repair, result), "REPAIR_ONLY")
         self.assertEqual(set(result["outcomes"]), {f.TIMING_TEST})
         self.assertEqual([c.args[1] for c in summary.call_args_list], ["candidate-O", "previous-O"])
+        self.assertEqual([c.args[1:] for c in trace.call_args_list], [("candidate-O", "taps"), ("previous-O", "taps")])
+        final = f.prepare("final", scope, [repair, result], compare_release=True)
+        self.assertTrue(final["compareRelease"])
         builds = [c for c in self.commands if c[-1] == "build-for-testing"]
         self.assertEqual(len(builds), 2)
         self.assertIn("isolated/ChaoXi.xcodeproj", [Path(p).as_posix() for p in builds[-1]])
@@ -494,10 +555,14 @@ class UpgradeTests(unittest.TestCase):
                 injected = (cwd / "Core/AppStore.swift").read_text("utf8")
                 self.assertIn(f'precondition(build == "{number}"', injected)
                 self.assertIn('try Secret.linkToken.read() == "synthetic-local"', injected)
-                config = "Debug" if number == x.RELEASES[-2][1] else "Release"
+                config = "Release"
                 self.assertEqual(cmd[cmd.index("-configuration")+1], config)
-                if config == "Release":
-                    self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG UPGRADE_CURRENT", cmd)
+                flags = x.SIM_FIXTURE
+                if number == x.RELEASES[-1][1]:
+                    flags += " UPGRADE_CURRENT"
+                else:
+                    self.assertNotIn("UPGRADE_CURRENT", " ".join(cmd))
+                self.assertIn(flags, cmd)
                 app = output / f"Build/Products/{config}-iphonesimulator/ChaoXi.app"
                 app.mkdir(parents=True)
                 info = dict(CFBundleIdentifier="com.chengslog.chaoxi", CFBundleVersion=number,

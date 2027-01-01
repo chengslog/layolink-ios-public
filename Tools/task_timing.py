@@ -72,6 +72,9 @@ def summarize(events, label):
 def measured(root, scratch):
     """Make a disposable *profiling* copy. The pinned upgrade seed stays untouched."""
     previous = root / "Build/Previous"
+    if "// TASK_TIMING_FIXTURE_BEGIN" in (previous / "App/Tasks.swift").read_text("utf8"):
+        import route_profile
+        return route_profile.instrument(root, previous, scratch)
     scratch.mkdir()
     for folder in ("Core", "App", "Share", "UITests", "ChaoXi.xcodeproj", "Resources", "Brand"):
         if (previous / folder).is_dir():

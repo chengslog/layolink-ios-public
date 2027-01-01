@@ -1,0 +1,346 @@
+#if DEBUG && targetEnvironment(simulator)
+import Darwin
+import UIKit
+
+// Added to disposable simulator builds only. No text, IDs, user paths,
+// screenshot or stack leaves this fixture. All elapsed times are microseconds.
+@MainActor
+final class RouteTrace53: NSObject {
+    static private(set) var current: RouteTrace53?
+    private weak var app: AppStore?
+    private var mode = ""
+    private var sequence: [TaskScope?] = []
+    private var index = 0
+    private var link: CADisplayLink?
+    private var cycle: CFRunLoopObserver?
+    private var sinks = ""
+    private let output = FileManager.default.temporaryDirectory.appendingPathComponent("route-53.txt")
+    private let complete = FileManager.default.temporaryDirectory.appendingPathComponent("route-53.done")
+    private var automated: Bool { !sequence.isEmpty }
+    private var quiet: Bool { mode == "quiet" }
+
+    struct Stamp {
+        let wall: Double
+        let cpu: Double
+    }
+    private final class Event {
+        let target: String
+        let base: Stamp
+        var busy: Stamp?
+        var peak = 0.0, cpuAtPeak = 0.0, worstCPU = 0.0
+        var slow = 0, beforeFirst = 0, afterFirst = 0, late = 0, cpuSlow = 0
+        var nested = 0, totalWall = 0.0, totalCPU = 0.0
+        var first = 0.0, firstCPU = 0.0, firstWait = 0.0
+        var firstTick = 0.0, nextTick = 0.0
+        var body = 0.0, firstRow = 0.0, finalRow = 0.0
+        var geometry = 0.0, waitCPU = 0.0
+        var dataTime = 0.0, dataCPU = 0.0, dataCalls = 0, dataCold = 0
+        var slideTime = 0.0, dropTime = 0.0, slideCalls = 0, dropCalls = 0
+        var viewportCount = 0, mounted = 0, positions = 0, sections = 0
+        var initialMounted = 0, initialVisible = 0, firstRows = 0, firstUnique = 0
+        var rows = 0, ids = Set<String>(), firstLayouts = 0, directory = 0
+        var labels = 0, pagePasses = 0, groupCount = 0
+        var firstLabel = 0.0, lastLabel = 0.0
+        var firstGeometryCPU = 0.0
+        var firstRowCPU = 0.0, finalRowCPU = 0.0, lastGeometry = 0.0
+        var stable = 0.0, steady = 0, transitions = 0
+        var ticks = 0, gap = 0.0, lastTick = 0.0, slowTicks = 0
+        var scrollTop: CGFloat?, previousTop: CGFloat?, lastScroll = 0.0
+        var scrollStable = 0.0, scrollPeak = 0.0, scrollSlow = 0
+        var scrollStart = 0.0, scrollRows = 0, scrollReady = 0
+        var navFound = 0, lastOrigin: CGFloat?
+        weak var navigation: UINavigationController?
+        weak var scroller: UIScrollView?
+        var overhead = 0.0
+        init(_ target: String, _ start: Stamp) {
+            self.target = target
+            base = start
+            busy = start
+        }
+    }
+    private var event: Event?
+
+    private static func cpuTime() -> Double {
+        var ts = timespec()
+        guard clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 else { return -1 }
+        return Double(ts.tv_sec) + Double(ts.tv_nsec) * 1e-9
+    }
+
+    private static func stamp() -> Stamp {
+        Stamp(wall: CACurrentMediaTime(), cpu: cpuTime())
+    }
+
+    static func start(_ owner: AppStore, arguments: [String]) {
+        guard let flag = arguments.firstIndex(of: "-RouteTrace53"), arguments.indices.contains(flag + 1) else { return }
+        let value = arguments[flag + 1]
+        guard ["quiet", "full", "short", "dates", "taps", "moves", "sample"].contains(value) else { return }
+        let trace = RouteTrace53()
+        trace.app = owner
+        trace.mode = value
+        current = trace
+        try? Data().write(to: trace.output, options: .atomic)
+        try? Data().write(to: trace.complete, options: .atomic)
+        if !trace.quiet {
+            // Record the wake before other run-loop observers, and the sleep
+            // after the normal transaction commit observer. Track nested turns.
+            trace.cycle = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue,
+                                                           true, CFIndex.min + 1) { _, _ in
+                MainActor.assumeIsolated { RouteTrace53.current?.wake() }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), trace.cycle, .commonModes)
+        }
+        if value == "taps" || value == "moves" { return }
+        let routes: [TaskScope] = value == "dates" ? [.list(.logbook)]
+            : [.list(.inbox), .list(.today), .list(.logbook), .directory(.projects, "load"), .list(.someday)]
+        for pass in 0..<5 {
+            for k in routes.indices {
+                trace.sequence.append(routes[(pass + k) % routes.count])
+                trace.sequence.append(nil)
+            }
+        }
+        owner.tab = .tasks
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { trace.advance() }
+    }
+
+    private func advance() {
+        guard let app else { return }
+        if index == sequence.count {
+            try? Data((mode + " " + String(index)).utf8).write(to: complete, options: .atomic)
+            return
+        }
+        let next = sequence[index]
+        index += 1
+        if let next {
+            guard app.path.isEmpty else { return }
+            app.openList(next)
+        } else {
+            guard app.activeScope != nil else { return }
+            app.back()
+        }
+    }
+
+    func begin(_ name: String, wall: Double, cpu: Double) {
+        if let event { close(event, interrupted: true) }
+        if quiet { return }
+        event = Event(name, Stamp(wall: wall, cpu: cpu))
+        let frame = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link = frame
+        frame.add(to: .main, forMode: .common)
+    }
+
+    func primary(first: Double, cpu: Double, timestamp: Double, target: Double) {
+        if automated {
+            let expected = index
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) { [weak self] in
+                if let self, self.index == expected { self.advance() }
+            }
+        }
+        guard let e = event else { return }
+        e.first = first
+        e.firstCPU = cpu
+        e.firstTick = timestamp - e.base.wall
+        e.nextTick = target - e.base.wall
+        e.firstRows = e.rows
+        e.firstUnique = e.ids.count
+        e.initialMounted = e.mounted
+        e.initialVisible = e.viewportCount
+        e.firstLayouts = e.slideCalls + e.dropCalls
+        // Continue through the completion refresh at 750 ms and the animated
+        // removal. Scroll scenarios run until the subsequent navigation event.
+        if mode != "moves" || e.target == "back" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) { [weak self, weak e] in
+                if let self, let e, self.event === e { self.close(e, interrupted: false) }
+            }
+        }
+    }
+
+    private func wake() {
+        guard let e = event else { return }
+        if e.busy != nil { e.nested += 1 } else { e.busy = Self.stamp() }
+    }
+
+    func sleep() {
+        guard let e = event, let start = e.busy else { return }
+        let end = Self.stamp()
+        e.busy = nil
+        let length = end.wall - start.wall
+        let used = end.cpu - start.cpu
+        if e.firstWait == 0, e.rows > 0 || ["someday", "back", "update"].contains(e.target) {
+            e.firstWait = end.wall - e.base.wall
+            e.waitCPU = end.cpu - e.base.cpu
+        }
+        if length > e.peak {
+            e.peak = length
+            e.cpuAtPeak = used
+        }
+        e.worstCPU = max(e.worstCPU, used)
+        e.totalWall += length
+        e.totalCPU += used
+        if used >= 0.250 { e.cpuSlow += 1 }
+        if length >= 0.250 {
+            e.slow += 1
+            if e.first == 0 { e.beforeFirst += 1 } else {
+                e.afterFirst += 1
+                if end.wall - e.base.wall > e.first + 0.60 { e.late += 1 }
+            }
+        }
+        if e.scrollStart > 0, e.scrollStable == 0 {
+            e.scrollPeak = max(e.scrollPeak, length)
+            if length >= 0.250 { e.scrollSlow += 1 }
+        }
+    }
+
+    func section() { event?.sections += 1 }
+    func directory() { event?.directory += 1 }
+    func positions() { event?.positions += 1 }
+    func miss() { event?.dataCold += 1 }
+    func page(_ count: Int) {
+        guard let e = event else { return }
+        e.pagePasses += 1
+        e.groupCount = max(count, e.groupCount)
+        if e.body == 0 { e.body = CACurrentMediaTime() - e.base.wall }
+    }
+    func row(_ id: String) {
+        guard let e = event else { return }
+        let t = Self.stamp()
+        e.rows += 1
+        e.ids.insert(id)
+        if e.first == 0 {
+            e.finalRow = t.wall - e.base.wall
+            e.finalRowCPU = t.cpu - e.base.cpu
+            if e.rows == 1 {
+                e.firstRow = e.finalRow
+                e.firstRowCPU = e.finalRowCPU
+            }
+        }
+    }
+    func label() {
+        guard let e = event else { return }
+        e.labels += 1
+        if e.first == 0 {
+            e.lastLabel = CACurrentMediaTime() - e.base.wall
+            if e.firstLabel == 0 { e.firstLabel = e.lastLabel }
+        }
+    }
+    func open() -> Stamp? { event == nil ? nil : Self.stamp() }
+    func data(_ start: Stamp?) {
+        guard let s = start, let e = event else { return }
+        let t = Self.stamp()
+        e.dataCalls += 1
+        e.dataTime += t.wall - s.wall
+        e.dataCPU += t.cpu - s.cpu
+    }
+    func slides(_ start: Stamp?, frames: [UUID: CGRect]) {
+        guard let s = start, let e = event else { return }
+        let t = Self.stamp()
+        e.slideTime += t.wall - s.wall
+        e.slideCalls += 1
+        if e.first == 0 {
+            e.lastGeometry = t.wall - e.base.wall
+            if e.geometry == 0 {
+                e.geometry = e.lastGeometry
+                e.firstGeometryCPU = t.cpu - e.base.cpu
+            }
+        }
+        e.mounted = frames.count
+        e.viewportCount = frames.values.reduce(0) { $0 + ($1.isEmpty ? 0 : 1) }
+    }
+    func drops(_ start: Stamp?) {
+        guard let s = start, let e = event else { return }
+        e.dropCalls += 1
+        e.dropTime += CACurrentMediaTime() - s.wall
+    }
+
+    private func locateViews(_ e: Event) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+        var controllers = [root]
+        while let controller = controllers.popLast() {
+            if let navigation = controller as? UINavigationController {
+                e.navigation = navigation
+                e.navFound = 1
+                break
+            }
+            controllers.append(contentsOf: controller.children)
+        }
+        if mode != "moves" || e.target == "back" { return }
+        guard let view = e.navigation?.topViewController?.viewIfLoaded ?? root.viewIfLoaded else { return }
+        var stack = [view]
+        while let part = stack.popLast() {
+            if part.isHidden { continue }
+            if let scroll = part as? UIScrollView, scroll.bounds.height > 150,
+               scroll.contentSize.height > max(scroll.bounds.height, e.scroller?.contentSize.height ?? 0) {
+                e.scroller = scroll
+                e.scrollTop = scroll.contentOffset.y
+            }
+            stack.append(contentsOf: part.subviews)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let e = event, e.first > 0 else { return }
+        let now = CACurrentMediaTime()
+        defer { e.overhead += CACurrentMediaTime() - now }
+        let offset = now - e.base.wall
+        e.ticks += 1
+        let interval = offset - (e.lastTick > 0 ? e.lastTick : e.first)
+        e.lastTick = offset
+        if interval >= 0.250 { e.slowTicks += 1 }
+        e.gap = max(e.gap, interval)
+        if e.ticks == 1 || e.ticks == 5 && (e.navigation == nil || mode == "moves" && e.scroller == nil) {
+            locateViews(e)
+        }
+        let controller = e.navigation?.topViewController
+        let coordinator = e.navigation?.transitionCoordinator ?? controller?.transitionCoordinator
+        let origin = controller?.viewIfLoaded?.layer.presentation()?.frame.minX
+        let translating = origin.map { abs($0 - (e.lastOrigin ?? $0)) > 0.5 } ?? false
+        e.lastOrigin = origin
+        if coordinator != nil || translating { e.transitions += 1 }
+        let top = e.scroller?.contentOffset.y
+        let sliding = top.map { abs($0 - (e.previousTop ?? $0)) > 0.25 } ?? false
+        e.previousTop = top
+        let tracking = e.scroller?.isDragging == true || e.scroller?.isDecelerating == true
+        if let top, let initial = e.scrollTop, e.scrollStart == 0, abs(top - initial) > 1 || tracking {
+            e.scrollStart = offset
+            e.scrollRows = e.rows
+        }
+        if sliding || tracking { e.lastScroll = offset }
+        if coordinator == nil && !translating && !sliding && !tracking {
+            e.steady += 1
+        } else {
+            e.steady = 0
+        }
+        if e.steady >= 3 {
+            if e.stable == 0 { e.stable = offset }
+            if e.scrollStart > 0 && e.scrollStable == 0 && offset > e.scrollStart {
+                e.scrollStable = offset
+                e.scrollReady = max(0, e.rows - e.scrollRows)
+            }
+        }
+    }
+
+    private func close(_ e: Event, interrupted: Bool) {
+        link?.invalidate()
+        link = nil
+        let t = Self.stamp()
+        func us(_ value: Double) -> Int { Int((value * 1e6).rounded()) }
+        let integers: [Int] = [
+            us(e.first), us(e.firstCPU), us(e.firstTick), us(e.nextTick), us(e.firstWait), us(e.waitCPU),
+            us(e.body), us(e.firstRow), us(e.firstRowCPU), us(e.finalRow), us(e.finalRowCPU),
+            us(e.firstLabel), us(e.lastLabel), us(e.geometry), us(e.firstGeometryCPU), us(e.lastGeometry),
+            e.firstRows, e.firstUnique, e.initialMounted, e.initialVisible, e.firstLayouts, e.rows, e.ids.count,
+            e.labels, e.pagePasses, e.groupCount, e.sections, e.directory, e.dataCalls, e.dataCold,
+            us(e.dataTime), us(e.dataCPU), e.slideCalls, us(e.slideTime), e.dropCalls, us(e.dropTime), e.positions,
+            us(e.peak), us(e.cpuAtPeak), us(e.worstCPU), e.slow, e.beforeFirst, e.afterFirst, e.late, e.cpuSlow,
+            us(e.totalWall), us(e.totalCPU), e.nested, us(e.stable), e.navFound, e.transitions,
+            e.ticks, us(e.gap), e.slowTicks, us(e.overhead), us(e.scrollStart), us(e.lastScroll),
+            us(e.scrollStable), us(e.scrollPeak), e.scrollSlow, e.scrollReady,
+            us(t.wall - e.base.wall), us(t.cpu - e.base.cpu), interrupted ? 1 : 0
+        ]
+        event = nil
+        sinks += e.target + " " + integers.map { String($0) }.joined(separator: " ") + "\n"
+        try? Data(sinks.utf8).write(to: output, options: .atomic)
+    }
+}
+#endif
