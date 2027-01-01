@@ -2868,14 +2868,21 @@ final class ChaoXiUITests: XCTestCase {
         let saved = app.descendants(matching:.any).matching(identifier:"studio.saved.task").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["studio.select.StudioSyntheticTask"].exists)
-        XCTAssertEqual(find(app, "studio.select.StudioSecondTask").label, "选择")
+        let second = find(app, "studio.select.StudioSecondTask")
+        XCTAssertEqual(second.label, "选择")
         XCTAssertFalse(find(app, "studio.accept").isEnabled)
+        // Inserting the first receipt moves the remaining draft. Send one
+        // tap to that settled draft, then observe the state change itself.
+        let start = settledFrame(second)
         tap(app, "studio.select.StudioSecondTask")
         let accept = find(app, "studio.accept")
-        XCTAssertTrue(accept.isEnabled)
-        // Selecting the only remaining card removes the selection row above it;
-        // wait for the button frame to settle before tapping.
+        let selected = second.waitForNonExistence(timeout: 3)
+        let enabled = accept.wait(for: \.isEnabled, toEqual: true, timeout: 3)
+        metrics52("DRAFT", start.midY, selected ? 1 : 0, enabled ? 1 : 0)
+        XCTAssertTrue(selected)
+        XCTAssertTrue(enabled)
         _ = settledFrame(accept)
+        XCTAssertTrue(accept.isEnabled)
         tap(app, "studio.accept")
         XCTAssertFalse(app.buttons["确认写入 1 项"].exists)
         XCTAssertTrue(app.buttons["studio.accept"].waitForNonExistence(timeout: 5))
