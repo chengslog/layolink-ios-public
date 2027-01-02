@@ -495,6 +495,9 @@ class RunnerTests(unittest.TestCase):
             if self.barrier:
                 self.barrier.wait(timeout=5)
             return device
+        if cmd[:3] == x.SIM + ["listapps"]:
+            self.assertIn(cmd[3], self.devices)
+            return "synthetic registration"
         if cmd[:3] == x.SIM + ["delete"]:
             self.deleted.append(cmd[3])
         if cmd[:2] == ["xcrun", "xcresulttool"]:
@@ -584,6 +587,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(self.devices), len(set(self.devices)))
         return result
 
+    def test_registration_gate_and_sanitized_launch_diagnostics(self):
+        log = io.StringIO()
+        with redirect_stdout(log):
+            with patch.object(x, "output", return_value="") as check:
+                with self.assertRaisesRegex(ValueError, "empty simulator"):
+                    x.check_registration("selected")
+                check.assert_called_once_with([*x.SIM, "listapps", "selected"])
+            with patch.object(x, "output", return_value="hidden-marker"):
+                x.check_registration("selected")
+            x.error_site("xcodebuild: error: Unable to find a destination hidden-marker")
+            x.error_site("X.swift:15: error: Failed to launch hidden-marker")
+        self.assertIn("ERROR stage destination", log.getvalue())
+        self.assertIn("ERROR stage launch", log.getvalue())
+        self.assertNotIn("hidden-marker", log.getvalue())
+
     def test_real_command_construction_parallel_and_serial(self):
         first = f.prepare("first", SCOPE)
         self.fail = {TRAY, VOICE}
@@ -594,6 +612,9 @@ class RunnerTests(unittest.TestCase):
         target = builds[0][builds[0].index("-destination")+1].split("id=")[1]
         boot = [*x.SIM,"bootstatus",target,"-b"]
         self.assertLess(self.commands.index(builds[0]),self.commands.index(boot))
+        registry = [*x.SIM, "listapps", target]
+        self.assertLess(self.commands.index(boot),self.commands.index(registry))
+        self.assertLess(self.commands.index(registry),self.commands.index(batches[0]))
         self.assertLess(self.commands.index(boot),self.commands.index(batches[0]))
         self.assertEqual((len(builds), len(batches), len(self.rows), len(self.devices)), (1, 3, 3, 2))
         self.assertEqual(len({cmd[cmd.index("-derivedDataPath")+1] for cmd in builds+batches}), 1)

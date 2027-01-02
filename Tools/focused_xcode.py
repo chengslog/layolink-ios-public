@@ -110,6 +110,20 @@ def stream(argv, observe):
 
 def error_site(line):
     if "error:" in line:
+        # Distinguish infrastructure failures from app assertions without
+        # forwarding destination IDs, launch arguments, paths or user data.
+        message = line.partition("error:")[2].lower()
+        for label, terms in (
+            ("destination", ("destination", "ineligible device")),
+            ("accessibility", ("accessibility", "axserver", "ax snapshot")),
+            ("launch", ("failed to launch", "launching", "launch services", "springboard")),
+            ("runner", ("test runner", "testmanagerd", "lost connection", "test session")),
+            ("simulator", ("coresimulator", "simulator device")),
+            ("timeout", ("timed out", "timeout", "exceeded the time")),
+        ):
+            if any(term in message for term in terms):
+                print("ERROR stage", label, flush=True)
+                break
         where = re.search(r"(\w+\.swift:\d+)(?::\d+)?: error:", line)
         kind = re.search(r"\b(XCTAssert\w*|XCTFail|type-check|ambiguous|unavailable|timeout)\b", line)
         numbers = re.findall(r'"\s*(-?\d{1,5}(?:\.\d+)?)\s*"', line)[:2] if kind and kind[1].startswith("XCT") else []
@@ -413,6 +427,15 @@ def ui_command(folder, device):
             "-derivedDataPath", str(folder / "ui"), *UNSIGNED]
 
 
+def check_registration(device):
+    # bootstatus can finish while LaunchServices is still initializing.
+    # Exercise the registry on this disposable simulator before XCTest.
+    # Never log its contents or prelaunch the app under test.
+    if not output([*SIM, "listapps", device]):
+        raise ValueError("empty simulator application registry")
+    print("PASS   Simulator application registry responded", flush=True)
+
+
 def ui_run(folder, device, tests, batch_size, outcomes, times):
     probes = (task_timing.TEST, route_profile.DEFERRED, route_profile.CONTROL, route_profile.INSPECT)
     if any(t in tests for t in probes):
@@ -428,6 +451,7 @@ def ui_run(folder, device, tests, batch_size, outcomes, times):
     # Use the same destination, but boot it only when the UI binary is ready.
     with timed(times, "boot.ui"):
         output([*SIM, "bootstatus", device, "-b"])
+        check_registration(device)
     if "testDailyDocument" in tests:
         try:
             document_sample(device)
@@ -536,6 +560,7 @@ def profile_previous(folder, pair, times, optimized=False, with_controls=False, 
             if error:
                 return error, error
         with timed(times, "tests.comparison"):
+            check_registration(device)
             label = "previous-O" if optimized else "previous-Onone"
             issue = ""
             if with_controls:
