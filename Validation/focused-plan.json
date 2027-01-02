@@ -278,19 +278,13 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "695acfa38c3b5b3700bf8c0db3f8d83bf0b7f20d7bf568a6af3faf079d623396",
-  "created": 1798850180,
-  "nonce": "15ecfec8417442aca071c10371f4eeb2",
+  "inputs": "a2cb309b909e3e984ffe7580952b3f63f9ea3c4f3e3a0d115fb693a491b21a31",
+  "created": 1798852588,
+  "nonce": "888d27bb8bf4472b9deaee51b7a659dd",
   "checks": {
-    "testAssistantExplicitSelectionAndDraftRecovery": [
-      "failed/testAssistantExplicitSelectionAndDraftRecovery.failed"
-    ],
     "testCompactPhoneHeaderAndTasks52": [
       "failed/testCompactPhoneHeaderAndTasks52.failed",
       "touch/root-header"
-    ],
-    "testDailyServices": [
-      "failed/testDailyServices.failed"
     ],
     "testHomeShortcutsClearFixedDock": [
       "failed/testHomeShortcutsClearFixedDock.failed",
@@ -316,29 +310,28 @@
     ]
   },
   "history": {
-    "testAssistantExplicitSelectionAndDraftRecovery.failed": [
-      ""
-    ],
     "testCompactPhoneHeaderAndTasks52.failed": [
-      ""
-    ],
-    "testDailyServices.failed": [
-      ""
+      "",
+      "separate-heading-ink-and-wait-for-notice"
     ],
     "testHomeShortcutsClearFixedDock.failed": [
-      ""
+      "",
+      "separate-heading-ink-and-wait-for-notice"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow.failed": [
-      ""
+      "",
+      "separate-heading-ink-and-wait-for-notice"
     ],
     "testTasksRootHeaderMotion.failed": [
-      ""
+      "",
+      "separate-heading-ink-and-wait-for-notice"
     ],
     "testTodayRootHeaderMotion.failed": [
-      ""
+      "",
+      "separate-heading-ink-and-wait-for-notice"
     ]
   },
-  "hypothesis": "separate-heading-ink-and-wait-for-notice",
+  "hypothesis": "draw-glyphs-inside-text-renderer",
   "compareRelease": false,
-  "key": "a1f60a73ca0b99fd76c4d894fa7759ee88b016bc395f2d23fcf50f5a6c054192"
+  "key": "f2168ea59e195825ce9531b9378a398fd990382fbf319bb1eed8fa8d38474e94"
 }

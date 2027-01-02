@@ -941,6 +941,18 @@ private struct RootHeaderLabels: Layout {
     }
 }
 
+// Shift glyphs in the drawing context only. View offsets, including those
+// of descendants hidden from VoiceOver, enlarge the title's reported bounds.
+@available(iOS 18.0, *)
+private struct RootTitleRenderer: TextRenderer {
+    let bearing: CGFloat
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        context.translateBy(x: -bearing, y: 0)
+        for line in layout { context.draw(line) }
+    }
+}
+
 private struct RootHeading: View {
     @Environment(AppStore.self) private var app
     @Environment(\.cxReduceTransparency) private var opaque
@@ -959,19 +971,24 @@ private struct RootHeading: View {
     private var status: HomeSyncStatus? { app.homeSyncStatus(showPoll: showPoll) }
     private var caption: HomeSyncStatus? { HomeSyncStatus.caption(for: status, retaining: retained) }
 
+    @ViewBuilder private var alignedTitle: some View {
+        let label = Text(title).cx(metrics.titleSize, .bold, capped: true)
+            .tracking(-0.02 * metrics.titleSize).lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(Color.ink)
+        if #available(iOS 18.0, *) {
+            label.textRenderer(RootTitleRenderer(bearing: inkInset))
+        } else {
+            // iOS 17 moves the whole text box. Split the optical correction
+            // between the leading ink and the accessible label's column.
+            label.offset(x: -inkInset / 2)
+        }
+    }
+
     var body: some View {
         let persistent = caption?.compactCaption != nil
         let visible = metrics.subtitleOpacity > 0
         RootHeaderLabels(metrics: metrics, persistent: persistent) {
-            // Resolve layout and VoiceOver from the unshifted text. Offsetting
-            // that node also shifts its accessibility frame on iOS 26.
-            let heading = Text(title).cx(metrics.titleSize, .bold, capped: true)
-                .tracking(-0.02 * metrics.titleSize).lineLimit(1).minimumScaleFactor(0.8)
-            heading.foregroundStyle(Color.clear)
-                .overlay(alignment: .leading) {
-                    heading.foregroundStyle(Color.ink).offset(x: -inkInset)
-                        .accessibilityHidden(true)
-                }
+            alignedTitle
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
                 .accessibilityAddTraits([.isStaticText, .isHeader]).cxID("home.title")
