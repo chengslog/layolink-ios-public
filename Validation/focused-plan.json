@@ -279,59 +279,35 @@
     "53"
   ],
   "inputs": "a2cb309b909e3e984ffe7580952b3f63f9ea3c4f3e3a0d115fb693a491b21a31",
-  "created": 1798852588,
-  "nonce": "888d27bb8bf4472b9deaee51b7a659dd",
+  "created": 1798854519,
+  "nonce": "b09dc4189b384c058304eb8cf7a78e68",
   "checks": {
-    "testCompactPhoneHeaderAndTasks52": [
-      "failed/testCompactPhoneHeaderAndTasks52.failed",
-      "touch/root-header"
-    ],
     "testHomeShortcutsClearFixedDock": [
-      "failed/testHomeShortcutsClearFixedDock.failed",
-      "touch/root-header"
+      "failed/testHomeShortcutsClearFixedDock.failed"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow": [
-      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed",
-      "touch/root-header"
-    ],
-    "testTasksRootHeaderMotion": [
-      "failed/testTasksRootHeaderMotion.failed",
-      "touch/root-header"
-    ],
-    "testTodayRootHeaderMotion": [
-      "failed/testTodayRootHeaderMotion.failed",
-      "touch/root-header"
+      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed"
     ],
     "testInvestmentRootHeaderMotion": [
-      "touch/root-header"
-    ],
-    "testRootHeaderShortContentAndHealthyStatus": [
-      "touch/root-header"
+      "failed/testInvestmentRootHeaderMotion.failed"
     ]
   },
   "history": {
-    "testCompactPhoneHeaderAndTasks52.failed": [
-      "",
-      "separate-heading-ink-and-wait-for-notice"
-    ],
     "testHomeShortcutsClearFixedDock.failed": [
       "",
-      "separate-heading-ink-and-wait-for-notice"
+      "separate-heading-ink-and-wait-for-notice",
+      "draw-glyphs-inside-text-renderer"
+    ],
+    "testInvestmentRootHeaderMotion.failed": [
+      "draw-glyphs-inside-text-renderer"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow.failed": [
       "",
-      "separate-heading-ink-and-wait-for-notice"
-    ],
-    "testTasksRootHeaderMotion.failed": [
-      "",
-      "separate-heading-ink-and-wait-for-notice"
-    ],
-    "testTodayRootHeaderMotion.failed": [
-      "",
-      "separate-heading-ink-and-wait-for-notice"
+      "separate-heading-ink-and-wait-for-notice",
+      "draw-glyphs-inside-text-renderer"
     ]
   },
-  "hypothesis": "draw-glyphs-inside-text-renderer",
+  "hypothesis": "isolate-simulator-launch-and-sync-lookup",
   "compareRelease": false,
-  "key": "f2168ea59e195825ce9531b9378a398fd990382fbf319bb1eed8fa8d38474e94"
+  "key": "fbd6e758b3c108311fa40c2e5ee0105d38101ed3997c4a1458de8d41dee1e138"
 }
