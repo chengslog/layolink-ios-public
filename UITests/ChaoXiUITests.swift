@@ -2220,6 +2220,16 @@ final class ChaoXiUITests: XCTestCase {
         tap(app,"back")
         tap(app,"assistant.open")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "A new presentation must focus again in dark mode")
+        // The star opens a new conversation. Inspect the seeded transcript
+        // only after explicitly returning to it, as in the light appearance.
+        XCTAssertEqual(find(app,"assistant.empty").label,"新对话")
+        tap(app,"assistant.history")
+        tap(app,"assistant.history.open")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout:4))
+        let transcript = find(app,"assistant.thread")
+        transcript.swipeDown()
+        transcript.swipeUp()
+        transcript.swipeUp()
         let input = find(app,"assistant.input")
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout:4))
@@ -2873,7 +2883,15 @@ final class ChaoXiUITests: XCTestCase {
         XCTAssertFalse(find(app, "studio.accept").isEnabled)
         // Inserting the first receipt moves the remaining draft. Send one
         // tap to that settled draft, then observe the state change itself.
+        // The five-second undo bar shares the deck's vertical stack. A
+        // stationary button before its removal is not a settled target.
+        let beforeDismissal = second.frame
+        XCTAssertTrue(app.buttons["undo"].waitForNonExistence(timeout: 7))
         let start = settledFrame(second)
+        metrics52("DRAFT", beforeDismissal.midY, start.midY, start.height)
+        XCTAssertTrue(second.isHittable)
+        XCTAssertEqual(second.label, "选择")
+        XCTAssertFalse(find(app, "studio.accept").isEnabled)
         tap(app, "studio.select.StudioSecondTask")
         let accept = find(app, "studio.accept")
         let selected = second.waitForNonExistence(timeout: 3)

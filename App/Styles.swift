@@ -963,12 +963,15 @@ private struct RootHeading: View {
         let persistent = caption?.compactCaption != nil
         let visible = metrics.subtitleOpacity > 0
         RootHeaderLabels(metrics: metrics, persistent: persistent) {
-            Text(title).cx(metrics.titleSize, .bold, capped: true)
+            // Resolve layout and VoiceOver from the unshifted text. Offsetting
+            // that node also shifts its accessibility frame on iOS 26.
+            let heading = Text(title).cx(metrics.titleSize, .bold, capped: true)
                 .tracking(-0.02 * metrics.titleSize).lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle(Color.ink)
-                // Keep the layout and accessibility column on the card edge.
-                // Only the ink moves, never the subtitle, status or hit targets.
-                .offset(x: -inkInset)
+            heading.foregroundStyle(Color.clear)
+                .overlay(alignment: .leading) {
+                    heading.foregroundStyle(Color.ink).offset(x: -inkInset)
+                        .accessibilityHidden(true)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
                 .accessibilityAddTraits([.isStaticText, .isHeader]).cxID("home.title")

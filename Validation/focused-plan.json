@@ -1,5 +1,5 @@
 {
-  "phase": "final",
+  "phase": "repair",
   "scope": {
     "id": "v53-route",
     "previous": "216c797df24a833441cf12be0ba5f46613b7de6e",
@@ -278,304 +278,67 @@
     "0.9.16",
     "53"
   ],
-  "inputs": "b87b574b7eb11d47b0dbade2f26e838c842cf1141f6eeb04a0fda5f55ad0f9a9",
-  "created": 1798836385,
-  "nonce": "28ce372f97ee463fa07365311e2afeb1",
+  "inputs": "695acfa38c3b5b3700bf8c0db3f8d83bf0b7f20d7bf568a6af3faf079d623396",
+  "created": 1798850180,
+  "nonce": "15ecfec8417442aca071c10371f4eeb2",
   "checks": {
-    "device": [
-      "final"
-    ],
-    "seed": [
-      "final"
-    ],
-    "upgrade": [
-      "final"
-    ],
-    "reopen": [
-      "final"
-    ],
-    "testAppearanceSelectionAndRelaunch": [
-      "final"
-    ],
-    "testArchiveNavigation49": [
-      "final"
-    ],
-    "testAreaCardStartsBelowGroupAndSavesOnDismissal": [
-      "final"
-    ],
-    "testAssistantCalendarDraft": [
-      "final"
-    ],
-    "testAssistantCompactDark": [
-      "final"
-    ],
     "testAssistantExplicitSelectionAndDraftRecovery": [
-      "final"
-    ],
-    "testAssistantOriginalOnly": [
-      "final"
-    ],
-    "testAssistantScopedBatch": [
-      "final"
-    ],
-    "testAttachmentsStayInChat260": [
-      "final"
-    ],
-    "testAuthorizedService50": [
-      "final"
-    ],
-    "testBuild50VisualAndNavFixes": [
-      "final"
-    ],
-    "testCenteredEmptyListAndReturnFromLeft": [
-      "final"
-    ],
-    "testChatAnchorAndDismissal": [
-      "final"
-    ],
-    "testChecklistLiftAndOutsideSave": [
-      "final"
-    ],
-    "testCompactColumns49": [
-      "final"
-    ],
-    "testCompactDetailClearance50": [
-      "final"
+      "failed/testAssistantExplicitSelectionAndDraftRecovery.failed"
     ],
     "testCompactPhoneHeaderAndTasks52": [
-      "final"
-    ],
-    "testDBatchRequiresExplicitTarget": [
-      "final"
-    ],
-    "testDCatalogModes": [
-      "final"
-    ],
-    "testDPickerDragDoesNotReorder": [
-      "final"
-    ],
-    "testDProjectCardPreservesHeaderAndNote": [
-      "final"
-    ],
-    "testDailyAudio": [
-      "final"
-    ],
-    "testDailyDocument": [
-      "final"
-    ],
-    "testDailyLayout": [
-      "final"
-    ],
-    "testDailyLink": [
-      "final"
-    ],
-    "testDailyPhoto": [
-      "final"
+      "failed/testCompactPhoneHeaderAndTasks52.failed",
+      "touch/root-header"
     ],
     "testDailyServices": [
-      "final"
-    ],
-    "testDirectoryOrder": [
-      "final"
-    ],
-    "testDirectorySwipeAndProtection": [
-      "final"
-    ],
-    "testDismissCardToOriginalRow": [
-      "final"
-    ],
-    "testEveningAndLogbook": [
-      "final"
-    ],
-    "testFilterAndPureSelection260": [
-      "final"
-    ],
-    "testFloatingNavigationAndDetailAdd": [
-      "final"
-    ],
-    "testFundsAndSettings": [
-      "final"
+      "failed/testDailyServices.failed"
     ],
     "testHomeShortcutsClearFixedDock": [
-      "final"
-    ],
-    "testHomeSyncStatusAndReturnToEachTab": [
-      "final"
-    ],
-    "testInlineSwitchAndInbox": [
-      "final"
-    ],
-    "testInvestmentMarketAndVisibility": [
-      "final"
-    ],
-    "testInvestmentRootHeaderMotion": [
-      "final"
-    ],
-    "testInvestmentSearchAndTradeRevision": [
-      "final"
-    ],
-    "testLocalAuthorizationEntry": [
-      "final"
-    ],
-    "testLongDraftAnchor52": [
-      "final"
-    ],
-    "testLongProjectInteraction52": [
-      "final"
-    ],
-    "testLongTaskListInteraction52": [
-      "final"
-    ],
-    "testPeriodAndCompanyActions": [
-      "final"
-    ],
-    "testPlanDatesAndDrop": [
-      "final"
-    ],
-    "testPlanRenewalBeforeOpeningService": [
-      "final"
-    ],
-    "testPlanRenewalNeedsAction": [
-      "final"
-    ],
-    "testPlanRenewalOnForeground": [
-      "final"
-    ],
-    "testPlanRenewalWithDetailVisible": [
-      "final"
-    ],
-    "testProjectCalendarAndCardTools": [
-      "final"
+      "failed/testHomeShortcutsClearFixedDock.failed",
+      "touch/root-header"
     ],
     "testRootHeaderLargeTypeDarkAndNarrow": [
-      "final"
-    ],
-    "testRootHeaderShortContentAndHealthyStatus": [
-      "final"
-    ],
-    "testSAssistantTradeReviewDoesNotChangeManualDefault": [
-      "final"
-    ],
-    "testSelectionAnytime": [
-      "final"
-    ],
-    "testSelectionArea": [
-      "final"
-    ],
-    "testSelectionInbox": [
-      "final"
-    ],
-    "testSelectionLogbook": [
-      "final"
-    ],
-    "testSelectionProject": [
-      "final"
-    ],
-    "testSelectionSomeday": [
-      "final"
-    ],
-    "testSelectionTag": [
-      "final"
-    ],
-    "testSelectionToday": [
-      "final"
-    ],
-    "testSelectionTodayPreview": [
-      "final"
-    ],
-    "testSelectionUpcoming": [
-      "final"
-    ],
-    "testShortReplyAndMore260": [
-      "final"
-    ],
-    "testStableNavigation49": [
-      "final"
-    ],
-    "testStarStartsFresh260": [
-      "final"
-    ],
-    "testStudioCardOrderKeepsSelectedIdentity": [
-      "final"
-    ],
-    "testStudioFinancialReviewIsMandatory": [
-      "final"
-    ],
-    "testStudioFullScreenMixedReview": [
-      "final"
-    ],
-    "testStudioJournalNote": [
-      "final"
-    ],
-    "testStudioSingleTaskEditAndUndo": [
-      "final"
-    ],
-    "testStudioUnsignedBuildExplainsMissingLogin": [
-      "final"
-    ],
-    "testSwipeAndOrder": [
-      "final"
-    ],
-    "testTaskDirectoryCompactType": [
-      "final"
-    ],
-    "testTaskDirectoryRows": [
-      "final"
-    ],
-    "testTaskEntryDuringPlanRenewal53": [
-      "final"
-    ],
-    "testTaskMenusAndEditing": [
-      "final"
-    ],
-    "testTaskOrder": [
-      "final"
-    ],
-    "testTaskPageRoundTrips": [
-      "final"
-    ],
-    "testTaskPageTiming52": [
-      "final"
-    ],
-    "testTaskRouteControls53": [
-      "final"
-    ],
-    "testTaskRouteDarkLarge53": [
-      "final"
-    ],
-    "testTaskRouteDeferredQueries53": [
-      "final"
-    ],
-    "testTaskRouteLookups53": [
-      "final"
+      "failed/testRootHeaderLargeTypeDarkAndNarrow.failed",
+      "touch/root-header"
     ],
     "testTasksRootHeaderMotion": [
-      "final"
-    ],
-    "testTodayAndQuickEntry": [
-      "final"
-    ],
-    "testTodayHeadingAndTabTrack260": [
-      "final"
-    ],
-    "testTodayOwnerFits": [
-      "final"
+      "failed/testTasksRootHeaderMotion.failed",
+      "touch/root-header"
     ],
     "testTodayRootHeaderMotion": [
-      "final"
+      "failed/testTodayRootHeaderMotion.failed",
+      "touch/root-header"
     ],
-    "testTradeReviewAfterBackgroundRelock": [
-      "final"
+    "testInvestmentRootHeaderMotion": [
+      "touch/root-header"
     ],
-    "testVoiceReleaseAndCancelWithoutMicrophone": [
-      "final"
-    ],
-    "testVoiceReturnsToSameChat260": [
-      "final"
+    "testRootHeaderShortContentAndHealthyStatus": [
+      "touch/root-header"
     ]
   },
-  "history": {},
-  "hypothesis": "",
-  "compareRelease": true,
-  "key": "026737d5732023d8bd95eaab0f75bad67dbfffe1ab439bc8b2c2074c75704beb"
+  "history": {
+    "testAssistantExplicitSelectionAndDraftRecovery.failed": [
+      ""
+    ],
+    "testCompactPhoneHeaderAndTasks52.failed": [
+      ""
+    ],
+    "testDailyServices.failed": [
+      ""
+    ],
+    "testHomeShortcutsClearFixedDock.failed": [
+      ""
+    ],
+    "testRootHeaderLargeTypeDarkAndNarrow.failed": [
+      ""
+    ],
+    "testTasksRootHeaderMotion.failed": [
+      ""
+    ],
+    "testTodayRootHeaderMotion.failed": [
+      ""
+    ]
+  },
+  "hypothesis": "separate-heading-ink-and-wait-for-notice",
+  "compareRelease": false,
+  "key": "a1f60a73ca0b99fd76c4d894fa7759ee88b016bc395f2d23fcf50f5a6c054192"
 }
