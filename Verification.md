@@ -12,11 +12,11 @@
 
 在安装 iOS 模拟器的 Mac 上运行 `bash Tools/check-mac.sh`。脚本会校验 Xcode 工程、实际 Apple SDK 类型、业务逻辑和随机临时密钥的 Web Crypto 与 CryptoKit 双向读写。然后构建 arm64 真机包，检查归档、权限和包标识，在独立模拟器中运行 XCUITest 并导出截图。结束时只清理这次创建的模拟器。脚本使用 Python 3、Node.js 和系统 Xcode 工具。
 
-验证仅手动触发。建议在已推送的公开分支使用 `python3 Tools/request-check.py quick`，最后一项选择下表模式。工具会核对公开仓库和提交，拒绝重复排队或重复生成仍可下载的同提交 IPA。工作流按分支、提交及模式排队，不中止已有任务。直接手动选择时先查看正在运行的任务及已有制品。默认分支尚未采用新输入时请使用本分支脚本。
+验证仅手动触发。请使用 [打包与符号取回入口](Tools/IPA-Delivery.md)。在已推送的公开分支运行 `python3 -B Tools/request-check.py package`，由本机核对完整制品清单和同次构建的符号。
 
 |模式|用途|输出|
 |---|---|---|
-|quick|默认 Linux，语法、资源与脚本检查|无 IPA|
+|quick|默认 macOS，语法、资源与脚本检查|无 IPA|
 |package|常规打包，只构建设备包并验证身份、架构、许可证和完整性|一份 IPA|
 |regression|已有同版包时，业务、合成授权、旧版覆盖重开、全量 UI|无 IPA|
 |full|新版本一次性全验，先校验并保存包，再覆盖重开和全量 UI|一份 IPA|
