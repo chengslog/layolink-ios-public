@@ -502,7 +502,7 @@ struct TaskSlots: RandomAccessCollection {
 // Group by the local civil day. Format the public section ID and heading
 // once, even when many completions share a date. Use the calendar's weekday
 // for that same instant (historical Shanghai offsets are not all +08:00).
-private struct LogbookDay: Hashable {
+private struct LogbookDay: Equatable {
     let year: Int
     let month: Int
     let day: Int
@@ -642,19 +642,42 @@ extension Workspace {
             groups = PlanPeriod.groups(entries, day: day)
         case .list(.logbook):
             let calendar = DayBoundary.calendar
-            var positions: [LogbookDay?: Int] = [:]
+            // Reuse the section ID for consecutive completions on the same
+            // civil day. Only a long run needs the exact half-open interval.
+            var positions: [String: Int] = [:]
+            var last: (key: LogbookDay?, index: Int)?
+            // Stay on the per-stamp path for small groups. Resolving a
+            // calendar interval for every pair is slower than reading components.
+            var interval: DateInterval?
             for item in entries {
                 let raw = item.completedDate ?? item.updated
-                let parts = raw.map { calendar.dateComponents([.year, .month, .day, .weekday], from: DayBoundary.date($0)) }
+                let date = raw.map(DayBoundary.date)
+                if let date, let last, let interval, date >= interval.start && date < interval.end {
+                    groups[last.index].rows.append(item)
+                    continue
+                }
+                let parts = date.map { calendar.dateComponents([.year, .month, .day, .weekday], from: $0) }
                 let key = parts.map(LogbookDay.init)
-                if let index = positions[key] {
+                if let last, last.key == key {
+                    groups[last.index].rows.append(item)
+                    if let date, groups[last.index].rows.count == 16 {
+                        interval = calendar.dateInterval(of: .day, for: date)
+                    }
+                    continue
+                }
+                interval = nil
+                let id = key?.id ?? "log-unknown"
+                if let index = positions[id] {
+                    last = (key, index)
                     groups[index].rows.append(item)
-                } else if let key, let raw, let weekday = parts?.weekday {
-                    positions[key] = groups.count
-                    bucket(key.id, key.label(raw, weekday: weekday, today: day), [item])
                 } else {
-                    positions[key] = groups.count
-                    bucket("log-unknown", "更早", [item])
+                    last = (key, groups.count)
+                    positions[id] = groups.count
+                    if let key, let raw, let weekday = parts?.weekday {
+                        bucket(id, key.label(raw, weekday: weekday, today: day), [item])
+                    } else {
+                        bucket(id, "更早", [item])
+                    }
                 }
             }
         case .directory(.projects, let id):
